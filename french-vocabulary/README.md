@@ -19,6 +19,10 @@ npm run dev
 * **Archived Vocabulary** — restore words without losing notes or review history.
 * **Vocabulary Dashboard** — statistics, SQLite WebDAV backup/restore, and library health.
 
+## Headword Maintenance
+
+Dashboard → **Review Pronominal Spellings** lists explicit suffix annotations alongside any existing prefixed spelling and plain verb. **Normalize Pronominal Spelling** changes only an eligible annotated verb in place, for example `apprécier (s')` → `s'apprécier`. A prefixed spelling already in active vocabulary or Archive blocks the change. The plain verb is not automatically equivalent; review it before explicitly copying senses or archiving an entry. Dashboard → **Review Potential Duplicates** suggests active groups based on spelling and supported annotations. Compare entries, then archive one, or explicitly copy its distinct senses to a chosen destination and archive the source. Histories and other content stay on their original entries. Use **Ignore This Group** and **Show Ignored Groups → Restore to Review** for intentional variants. The review never renames or deletes words.
+
 ## Word Chat
 
 Use **⌘⇧H** to hide or show the history list. With the list hidden, the selected reply uses the full width. **Ask a Question** brings back the input. In Dashboard, **Backup & Restore → Browse Remote Word Chat Backups** lists backups for the current library without restoring or modifying them.

@@ -63,8 +63,11 @@ Check implementation and tests rather than restoring an outdated README behaviou
   Do not read CLI credential files or silently switch to a paid provider.
 - Do not perform actual WebDAV uploads, deletions, resets or restores as part of automated validation.
   Preserve existing safety backups and remote files.
-- Vocabulary deletion/Danger Zone and headword normalization tools were deliberately removed after a one-off cleanup.
-  Do not reintroduce them or reverse the user's completed deletion/reimport results unless requested.
+- Do not reintroduce vocabulary deletion, bulk renaming, or general headword normalization.
+  Dashboard pronominal review may normalize explicit verb annotations in place, blocking active and archived collisions.
+  Plain verbs are comparison context, not automatically equivalent. Browse does not scan or render this action.
+  Dashboard duplicate review never renames or deletes entries. Ignoring a group is reversible locally.
+  Explicit sense copying and source archiving are atomic; never move histories, relationships or other content.
   Existing archive/restore and unrelated collection/group management remain separate capabilities.
 
 ## Memory and performance

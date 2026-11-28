@@ -13,7 +13,15 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { emptyLibrary, Library, validateLibrary, now, Word } from "./model";
+import {
+  emptyLibrary,
+  Library,
+  validateLibrary,
+  now,
+  uid,
+  Word,
+} from "./model";
+import { sensesToCopy } from "./headword-review";
 
 export const sql = (s: string) =>
   `CAST(X'${Buffer.from(s, "utf8").toString("hex")}' AS TEXT)`;
@@ -359,6 +367,113 @@ export class Store {
       COMMIT;`,
     );
   }
+  async loadHeadwords() {
+    await this.init();
+    const rows = JSON.parse(
+      (await sqlite(
+        this.path,
+        `
+      SELECT NULL AS id, json_extract(value,'$.libraryId') AS word,
+        json_extract(value,'$.revision') AS archived FROM meta WHERE key='header'
+      UNION ALL SELECT id, word, archived FROM words;`,
+        true,
+      )) || "[]",
+    ) as { id: string | null; word: string; archived: number }[];
+    const [header, ...words] = rows;
+    if (!header || header.id !== null) throw Error("Library is unavailable.");
+    return {
+      libraryId: header.word,
+      revision: header.archived,
+      words: words.map(({ id, word, archived }) => ({
+        id: id!,
+        word,
+        archived: Boolean(archived),
+      })),
+    };
+  }
+
+  async loadDuplicateEntries(ids: readonly string[]) {
+    await this.init();
+    const rows = JSON.parse(
+      (await sqlite(
+        this.path,
+        `
+      SELECT value AS header, NULL AS data, 0 AS reviewed FROM meta WHERE key='header'
+      UNION ALL
+      SELECT NULL, w.data, EXISTS(SELECT 1 FROM reviews WHERE word_id=w.id)
+      FROM json_each(${sql(JSON.stringify(ids))}) AS requested JOIN words w ON w.id=requested.value;`,
+        true,
+      )) || "[]",
+    ) as { header: string | null; data: string | null; reviewed: number }[];
+    const [header, ...entries] = rows;
+    if (!header?.header) throw Error("Library is unavailable.");
+    const { libraryId, revision } = JSON.parse(header.header) as Pick<
+      Library,
+      "libraryId" | "revision"
+    >;
+    return {
+      libraryId,
+      revision,
+      entries: entries.map((row) => ({
+        word: JSON.parse(row.data!) as Word,
+        reviewed: Boolean(row.reviewed),
+      })),
+    };
+  }
+
+  async copySensesAndArchive(
+    libraryId: string,
+    revision: number,
+    sourceId: string,
+    targetId: string,
+  ) {
+    if (sourceId === targetId) throw Error("Choose a different destination.");
+    const snapshot = await this.loadDuplicateEntries([sourceId, targetId]);
+    const source = snapshot.entries.find(
+      ({ word }) => word.id === sourceId,
+    )?.word;
+    const target = snapshot.entries.find(
+      ({ word }) => word.id === targetId,
+    )?.word;
+    if (
+      snapshot.libraryId !== libraryId ||
+      snapshot.revision !== revision ||
+      !source ||
+      !target ||
+      source.archived ||
+      target.archived
+    )
+      throw Error("Entries changed. Reload and compare again.");
+    const added = sensesToCopy(source, target);
+    if (!added.length)
+      throw Error(
+        "No distinct senses to copy. Use Archive This Entry if intended.",
+      );
+    target.senses.push(...added.map((sense) => ({ ...sense, id: uid() })));
+    const candidate = emptyLibrary();
+    candidate.words = [target];
+    validateLibrary(candidate);
+    const at = sql(now());
+    try {
+      await sqlite(
+        this.path,
+        `BEGIN IMMEDIATE;
+        CREATE TEMP TABLE copy_guard(ok INTEGER CHECK(ok=1));
+        INSERT INTO copy_guard VALUES(EXISTS(SELECT 1 FROM meta WHERE key='header' AND json_extract(value,'$.libraryId')=${sql(libraryId)} AND json_extract(value,'$.revision')=${sql(String(revision))}+0));
+        UPDATE words SET updated_at=${at}, data=json_set(data,'$.senses',json(${sql(JSON.stringify(target.senses))}),'$.updatedAt',${at}) WHERE id=${sql(targetId)} AND archived=0;
+        INSERT INTO copy_guard VALUES(changes());
+        UPDATE words SET archived=1, updated_at=${at}, data=json_set(data,'$.archived',json('true'),'$.updatedAt',${at}) WHERE id=${sql(sourceId)} AND archived=0;
+        INSERT INTO copy_guard VALUES(changes());
+        UPDATE meta SET value=json_set(value,'$.revision',json_extract(value,'$.revision')+1) WHERE key='header';
+        COMMIT;`,
+      );
+    } catch (error) {
+      if (String(error).includes("CHECK constraint"))
+        throw Error("Entries changed. Reload and compare again.");
+      throw error;
+    }
+  }
+
   async loadWordContent(id: string): Promise<Library> {
     await this.init();
     const rows = JSON.parse(
@@ -382,6 +497,7 @@ export class Store {
     id: string,
     edit: (w: Word) => void | Promise<void>,
     libraryId?: string,
+    expectedRevision?: number,
   ) {
     await this.init();
     const rows = JSON.parse(
@@ -405,7 +521,8 @@ export class Store {
         this.path,
         `BEGIN IMMEDIATE;
       UPDATE words SET word=${sql(word.word)},archived=${+word.archived},practice=${+word.practice},familiarity=${sql(word.familiarity)},updated_at=${sql(word.updatedAt)},data=CASE WHEN json_extract(data,'$.lastViewedAt') IS NULL THEN ${data} ELSE json_set(${data},'$.lastViewedAt',json_extract(data,'$.lastViewedAt')) END WHERE id=${sql(id)} AND json_remove(data,'$.lastViewedAt')=json_remove(${sql(before)},'$.lastViewedAt')
-      ${libraryId === undefined ? "" : `AND EXISTS(SELECT 1 FROM meta WHERE key='header' AND json_extract(value,'$.libraryId')=${sql(libraryId)})`};
+      ${libraryId === undefined ? "" : `AND EXISTS(SELECT 1 FROM meta WHERE key='header' AND json_extract(value,'$.libraryId')=${sql(libraryId)})`}
+      ${expectedRevision === undefined ? "" : `AND EXISTS(SELECT 1 FROM meta WHERE key='header' AND json_extract(value,'$.revision')=${sql(String(expectedRevision))} + 0)`};
       CREATE TEMP TABLE edit_guard(ok INTEGER CHECK(ok=1));INSERT INTO edit_guard VALUES(changes());
       UPDATE meta SET value=json_set(value,'$.revision',json_extract(value,'$.revision')+1) WHERE key='header';COMMIT;`,
       );

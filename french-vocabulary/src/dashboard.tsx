@@ -48,6 +48,10 @@ import {
 import { escapeMD, WordActions, wordMarkdown } from "./components/word";
 import { modeSettings, practiceModes } from "./core/practice-settings";
 import ManageElevenLabsKeys from "./manage-elevenlabs-keys";
+import {
+  ReviewPotentialDuplicates,
+  ReviewPronominalSpellings,
+} from "./components/duplicate-review";
 import { IndicatorColorSettings } from "./components/indicator-colors";
 import { AIUsage } from "./ai/usage-view";
 import { AISettings } from "./ai/settings";
@@ -452,6 +456,32 @@ export default function Dashboard() {
                 title="Open Pronunciation Preferences"
                 icon={Icon.Gear}
                 onAction={openExtensionPreferences}
+              />
+            </ActionPanel>
+          }
+        />
+      </List.Section>
+      <List.Section title="Vocabulary Maintenance">
+        <List.Item
+          title="Review Pronominal Spellings"
+          icon={Icon.Pencil}
+          actions={
+            <ActionPanel>
+              <Action.Push
+                title="Review Pronominal Spellings"
+                target={<ReviewPronominalSpellings onArchived={reload} />}
+              />
+            </ActionPanel>
+          }
+        />
+        <List.Item
+          title="Review Potential Duplicates"
+          icon={Icon.MagnifyingGlass}
+          actions={
+            <ActionPanel>
+              <Action.Push
+                title="Review Potential Duplicates"
+                target={<ReviewPotentialDuplicates onArchived={reload} />}
               />
             </ActionPanel>
           }
