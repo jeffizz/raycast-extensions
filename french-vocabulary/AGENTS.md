@@ -119,7 +119,10 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
 - Recall dimensions have independent schedules. Copy Spelling/reinforcement must not create normal FSRS ratings.
 - Preserve current session order, answer/reveal state and progress during unrelated content/relationship edits.
   Archive/global practice exclusions apply independently of source filters.
-- Reinforcement is opt-in, delayed, ungraded and persisted; selection movement alone must never submit an answer.
+- Recall Meaning reinforcement is configurable (Again 0–3, Hard 0–2; defaults 2/1). Both zero clears the queue.
+  Sample 2–7 completed normal questions per appearance and keep a global gap of at least 3 normal questions.
+  Count repeated words, persist remaining counts and delays across sessions, and never force immature choices at the end.
+  Multiple-choice answers are ungraded; selection movement alone must never submit an answer.
   Return on the multiple-choice question row speaks the prompt before answering and resumes practice after feedback.
 - Recall Meaning familiarity linkage is opt-in, default Off:
   first success on Unmarked gives Know; failure gives Fuzzy; Fuzzy needs two consecutive Good/Easy successes.

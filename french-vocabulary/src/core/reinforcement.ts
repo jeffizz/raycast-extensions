@@ -1,56 +1,87 @@
 import { Library, searchKey, Word } from "./model";
 
-export type ReinforcementTask = { wordId: string; others: string[] };
+export type ReinforcementTask = {
+  wordId: string;
+  remaining: number;
+  delay: number;
+};
 export type ReinforcementState = {
   libraryId: string;
   tasks: ReinforcementTask[];
   gap: number;
 };
+type LegacyState = Omit<ReinforcementState, "tasks"> & {
+  tasks: { wordId: string; others: string[] }[];
+};
+export type MultipleChoiceSettings = { again: number; hard: number };
+export const defaultMultipleChoiceSettings: MultipleChoiceSettings = {
+  again: 2,
+  hard: 1,
+};
 export type Choice = { wordId: string; word: string; meaning: string };
+
 export function reinforcementState(
   lib: Pick<Library, "libraryId">,
-  saved?: ReinforcementState,
+  saved?: ReinforcementState | LegacyState,
 ): ReinforcementState {
-  return saved?.libraryId === lib.libraryId
-    ? {
-        ...saved,
-        tasks: saved.tasks.map((task) => ({
-          ...task,
-          others: task.others.slice(0, 5),
-        })),
-      }
-    : { libraryId: lib.libraryId, tasks: [], gap: 3 };
+  if (saved?.libraryId !== lib.libraryId)
+    return { libraryId: lib.libraryId, tasks: [], gap: 3 };
+  return {
+    ...saved,
+    tasks: saved.tasks.map((task) =>
+      "others" in task
+        ? {
+            wordId: task.wordId,
+            remaining: 1,
+            delay: Math.max(0, 5 - task.others.length),
+          }
+        : task,
+    ),
+  };
 }
+
+const sampleDelay = (random: () => number) => 2 + Math.floor(random() * 6);
+
 export function reinforceAfterRecall(
   state: ReinforcementState,
   wordId: string,
-  again: boolean,
-) {
-  const next = structuredClone(state);
-  next.gap = Math.min(3, next.gap + 1);
-  for (const task of next.tasks)
-    if (
-      task.others.length < 5 &&
-      task.wordId !== wordId &&
-      !task.others.includes(wordId)
-    )
-      task.others.push(wordId);
-  if (again) {
-    next.tasks = next.tasks.filter((t) => t.wordId !== wordId);
-    next.tasks.push({ wordId, others: [] });
+  count: number | undefined,
+  random = Math.random,
+): ReinforcementState {
+  const due: ReinforcementTask[] = [];
+  const waiting: ReinforcementTask[] = [];
+  for (const task of state.tasks) {
+    if (count !== undefined && task.wordId === wordId) continue;
+    const delay = Math.max(0, task.delay - 1);
+    (delay === 0 ? due : waiting).push({ ...task, delay });
   }
-  return next;
+  if (count)
+    waiting.push({ wordId, remaining: count, delay: sampleDelay(random) });
+  return {
+    ...state,
+    gap: Math.min(3, state.gap + 1),
+    tasks: [...due, ...waiting],
+  };
 }
+
+export function eligibleReinforcements(state: ReinforcementState) {
+  return state.gap >= 3 ? state.tasks.filter(({ delay }) => delay === 0) : [];
+}
+
 export function reinforceAfterChoice(
   state: ReinforcementState,
   wordId: string,
-  correct: boolean,
-) {
-  const next = structuredClone(state);
-  next.tasks = next.tasks.filter((t) => t.wordId !== wordId);
-  if (!correct) next.tasks.push({ wordId, others: [] });
-  next.gap = 0;
-  return next;
+  random = Math.random,
+): ReinforcementState {
+  const current = state.tasks.find((task) => task.wordId === wordId);
+  const tasks = state.tasks.filter((task) => task.wordId !== wordId);
+  if (current && current.remaining > 1)
+    tasks.push({
+      wordId,
+      remaining: current.remaining - 1,
+      delay: sampleDelay(random),
+    });
+  return { ...state, tasks, gap: 0 };
 }
 function normalized(value: string) {
   return searchKey(value).replace(/[\p{P}\p{Z}\s]/gu, "");

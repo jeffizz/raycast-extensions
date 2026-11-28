@@ -16,6 +16,9 @@ import { RelatedConfusionGroups } from "./components/related-confusion-groups";
 import { ReinforcementQuestion } from "./components/reinforcement-question";
 import {
   Choice,
+  defaultMultipleChoiceSettings,
+  eligibleReinforcements,
+  type MultipleChoiceSettings,
   ReinforcementState,
   reinforcementState,
   reinforceAfterRecall,
@@ -285,7 +288,6 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
   );
 }
 type CopyProgress = {
-  reinforcementAttempts?: Record<string, number>;
   libraryId: string;
   queue: Question[];
   index: number;
@@ -654,8 +656,21 @@ function ActivePracticeSession({
       togglingAudio.current = false;
     }
   };
-  const { value: mixChoices = false, setValue: setMixChoices } =
-    useLocalStorage<boolean>("meaning-mix-multiple-choice", false);
+  const { value: legacyMixChoices, isLoading: loadingLegacyChoices } =
+    useLocalStorage<boolean>("meaning-mix-multiple-choice");
+  const {
+    value: savedChoices,
+    setValue: setChoiceSettings,
+    isLoading: loadingChoices,
+  } = useLocalStorage<MultipleChoiceSettings>(
+    "meaning-multiple-choice-settings",
+  );
+  const choiceSettings =
+    savedChoices ??
+    (legacyMixChoices === false
+      ? { again: 0, hard: 0 }
+      : defaultMultipleChoiceSettings);
+  const choicesEnabled = choiceSettings.again > 0 || choiceSettings.hard > 0;
   const {
     value: updateFamiliarityFromRating = false,
     setValue: setUpdateFamiliarityFromRating,
@@ -663,9 +678,6 @@ function ActivePracticeSession({
   } = useLocalStorage<boolean>("meaning-update-familiarity-from-rating", false);
   const familiarityToggleLock = useRef(false);
   const reinforcement = useRef<ReinforcementState | undefined>(undefined);
-  const attempts = useRef<Record<string, number>>(
-    initialProgress?.reinforcementAttempts ?? {},
-  );
   const [challenge, setChallenge] = useState<{
     word: Word;
     choices: Choice[];
@@ -680,28 +692,35 @@ function ActivePracticeSession({
     void store
       .getMeta<ReinforcementState>("meaning-reinforcement")
       .then((state) => {
-        if (active && state?.libraryId === sessionLibraryId)
-          setPendingCount(state.tasks.length);
+        if (active)
+          setPendingCount(
+            choicesEnabled && state?.libraryId === sessionLibraryId
+              ? state.tasks.length
+              : 0,
+          );
       })
       .catch(report);
     return () => {
       active = false;
     };
-  }, [sessionLibraryId]);
-  const updateReinforcement = async (wordId: string, again: boolean) => {
+  }, [sessionLibraryId, choicesEnabled]);
+  const updateReinforcement = async (wordId: string, grade: Grade) => {
+    if (!choicesEnabled) return;
     const previous = reinforcementState(
       { libraryId: sessionLibraryId },
       await store.getMeta<ReinforcementState>("meaning-reinforcement"),
     );
-    const next = reinforceAfterRecall(previous, wordId, again);
+    const count =
+      grade === 1
+        ? choiceSettings.again
+        : grade === 2
+          ? choiceSettings.hard
+          : undefined;
+    const next = reinforceAfterRecall(previous, wordId, count);
     await store.setMeta("meaning-reinforcement", next);
     reinforcement.current = next;
     setPendingCount(next.tasks.length);
-    if (!mixChoices || next.gap < 3) return;
-    const eligible = next.tasks.filter(
-      (task) =>
-        task.others.length >= 5 && (attempts.current[task.wordId] ?? 0) < 2,
-    );
+    const eligible = eligibleReinforcements(next);
     if (!eligible.length) return;
     const lib = await store.load(false);
     if (lib.libraryId !== sessionLibraryId) return;
@@ -719,10 +738,15 @@ function ActivePracticeSession({
         word,
         preferences().languageMode === "en-only",
       );
-      if (choices) {
+      if (choices && !ending.current) {
+        // Count spacing from presentation, even if the user leaves without answering.
+        const presented = { ...next, gap: 0 };
+        await store.setMeta("meaning-reinforcement", presented);
+        reinforcement.current = presented;
+        if (ending.current) return;
         selectionEpoch.current++;
         setChallenge({ word, choices });
-        break;
+        return true;
       }
     }
   };
@@ -732,7 +756,6 @@ function ActivePracticeSession({
   const progressWrites = useRef<Promise<unknown>>(Promise.resolve());
   const persistProgress = (nextIndex: number, text = "", shown = false) => {
     const snapshot = {
-      reinforcementAttempts: { ...attempts.current },
       queue: compactCopyQueue(queue),
       index: nextIndex,
       saved: [...saved.current],
@@ -873,7 +896,8 @@ function ActivePracticeSession({
       !q ||
       working.current ||
       ending.current ||
-      (q.mode === "meaning" && familiaritySettingLoading)
+      (q.mode === "meaning" &&
+        (familiaritySettingLoading || loadingLegacyChoices || loadingChoices))
     )
       return;
     working.current = true;
@@ -885,6 +909,7 @@ function ActivePracticeSession({
     // Input errors cannot be scored Good/Easy, and copying never updates FSRS.
     const grade: Grade = q.mode !== "meaning" && !correct ? 1 : rating;
     try {
+      let presentedChoice = false;
       if (!saved.current.has(q.id)) {
         const save = store.savePracticeAnswer(sessionLibraryId, q, {
           rating: grade,
@@ -909,7 +934,13 @@ function ActivePracticeSession({
         setResults(resultLog.current);
         if (q.mode === "meaning") {
           try {
-            await updateReinforcement(q.word.id, grade === 1);
+            const update = updateReinforcement(q.word.id, grade);
+            pending.current = update;
+            try {
+              presentedChoice = (await update) === true;
+            } finally {
+              pending.current = Promise.resolve();
+            }
           } catch (error) {
             await report(error);
           }
@@ -944,7 +975,7 @@ function ActivePracticeSession({
       setAnswer("");
       setRevealed(false);
       stopSpeech();
-      if (nextIndex === queue.length) {
+      if (nextIndex === queue.length && !presentedChoice) {
         await autoBackup();
         await onFinished();
       }
@@ -966,18 +997,12 @@ function ActivePracticeSession({
         correctId={challenge.word.id}
         onEnd={finish}
         choices={challenge.choices}
-        onAnswer={async (choice) => {
+        onAnswer={async () => {
           const state = reinforcement.current;
           if (!state) throw Error("Reinforcement state unavailable.");
-          const next = reinforceAfterChoice(
-            state,
-            challenge.word.id,
-            choice.wordId === challenge.word.id,
-          );
+          const next = reinforceAfterChoice(state, challenge.word.id);
           await store.setMeta("meaning-reinforcement", next);
           reinforcement.current = next;
-          attempts.current[challenge.word.id] =
-            (attempts.current[challenge.word.id] ?? 0) + 1;
           setPendingCount(next.tasks.length);
           await persistProgress(index, answer, revealed);
           if (autoSpeak) void speakWord(challenge.word).catch(report);
@@ -988,6 +1013,7 @@ function ActivePracticeSession({
           setReturnToQuestionPending(!!queue[index]);
           setSelected(queue[window.start]?.id);
           setChallenge(undefined);
+          if (done) void autoBackup().then(onFinished).catch(report);
         }}
       />
     );
@@ -1307,20 +1333,52 @@ function ActivePracticeSession({
         />
       )}
       {q.mode === "meaning" && (
-        <Action
-          title={
-            mixChoices
-              ? "Disable Multiple Choice Reinforcement"
-              : "Mix in Multiple Choice"
-          }
-          onAction={async () => {
-            try {
-              await setMixChoices(!mixChoices);
-            } catch (error) {
-              await report(error);
-            }
-          }}
-        />
+        <ActionPanel.Submenu
+          title={`Multiple Choice Settings · Again ${choiceSettings.again}, Hard ${choiceSettings.hard}`}
+        >
+          {(["again", "hard"] as const).map((key) => (
+            <ActionPanel.Submenu
+              key={key}
+              title={key === "again" ? "Again" : "Hard"}
+            >
+              {Array.from({ length: key === "again" ? 4 : 3 }, (_, count) => (
+                <Action
+                  key={count}
+                  title={count === 1 ? "1 Question" : `${count} Questions`}
+                  icon={
+                    choiceSettings[key] === count ? Icon.Checkmark : undefined
+                  }
+                  onAction={async () => {
+                    if (
+                      working.current ||
+                      ending.current ||
+                      loadingChoices ||
+                      loadingLegacyChoices
+                    )
+                      return;
+                    working.current = true;
+                    try {
+                      const next = { ...choiceSettings, [key]: count };
+                      if (!next.again && !next.hard) {
+                        const cleared = reinforcementState({
+                          libraryId: sessionLibraryId,
+                        });
+                        await store.setMeta("meaning-reinforcement", cleared);
+                        reinforcement.current = cleared;
+                        setPendingCount(0);
+                      }
+                      await setChoiceSettings(next);
+                    } catch (error) {
+                      await report(error);
+                    } finally {
+                      working.current = false;
+                    }
+                  }}
+                />
+              ))}
+            </ActionPanel.Submenu>
+          ))}
+        </ActionPanel.Submenu>
       )}
       {layoutAction}
       {revealed && q.mode === "meaning" && (

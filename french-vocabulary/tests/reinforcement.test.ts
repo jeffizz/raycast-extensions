@@ -4,47 +4,48 @@ import { emptyLibrary } from "../src/core/model";
 import { applyImport } from "../src/core/importer";
 import {
   reinforcementState,
+  eligibleReinforcements,
   reinforceAfterRecall,
   reinforceAfterChoice,
   reinforcementChoices,
 } from "../src/core/reinforcement";
 
-test("long sessions keep reinforcement spacing bounded and compact legacy progress", () => {
+test("raw completions include repeated words; sampled delays survive resume", () => {
   const lib = emptyLibrary();
-  let state = reinforcementState(lib);
-  for (let i = 0; i < 500; i++)
-    state = reinforceAfterRecall(state, `word-${i}`, true);
-  for (let i = 500; i < 783; i++)
-    state = reinforceAfterRecall(state, `word-${i}`, false);
-  assert.equal(state.tasks.length, 500);
-  assert.ok(state.tasks.every((task) => task.others.length === 5));
-  state.tasks[0].others = Array.from({ length: 783 }, (_, i) => `legacy-${i}`);
-  const compact = reinforcementState(lib, state);
-  assert.equal(compact.tasks[0].others.length, 5);
-  assert.equal(state.tasks[0].others.length, 783);
+  let state = reinforceAfterRecall(
+    reinforcementState(lib),
+    "target",
+    2,
+    () => 0,
+  );
+  assert.equal(state.tasks[0].delay, 2);
+  state = reinforceAfterRecall(state, "target", undefined);
+  assert.deepEqual(eligibleReinforcements(state), []);
+  state = reinforcementState(lib, JSON.parse(JSON.stringify(state)));
+  assert.equal(state.tasks[0].delay, 1);
+  state = reinforceAfterRecall(state, "target", undefined);
+  assert.equal(eligibleReinforcements(state)[0].wordId, "target");
+
+  state = reinforceAfterChoice(state, "target", () => 0.999);
+  assert.deepEqual(state.tasks, [{ wordId: "target", remaining: 1, delay: 7 }]);
+  for (let i = 0; i < 6; i++)
+    state = reinforceAfterRecall(state, "other", undefined);
+  assert.deepEqual(eligibleReinforcements(state), []);
+  state = reinforceAfterRecall(state, "other", undefined);
+  assert.equal(eligibleReinforcements(state).length, 1);
+  assert.deepEqual(reinforceAfterChoice(state, "target").tasks, []);
+  assert.equal(reinforcementState(emptyLibrary(), state).tasks.length, 0);
 });
 
-test("Again waits for five distinct other normal words; wrong choices restart spacing", () => {
+test("legacy work migrates without retaining arrays of word IDs", () => {
   const lib = emptyLibrary();
-  let state = reinforceAfterRecall(reinforcementState(lib), "target", true);
-  assert.equal(state.tasks[0].others.length, 0);
-  for (let i = 0; i < 10; i++) state = reinforceAfterRecall(state, "a", false);
-  assert.equal(state.tasks[0].others.length, 1);
-  for (const id of ["b", "c", "d", "e"])
-    state = reinforceAfterRecall(state, id, false);
-  assert.equal(state.tasks[0].others.length, 5);
-  const before = JSON.stringify(state);
-  const failed = reinforceAfterChoice(state, "target", false);
-  assert.equal(failed.gap, 0);
-  assert.deepEqual(failed.tasks[0].others, []);
-  assert.equal(JSON.stringify(state), before);
-  const passed = reinforceAfterChoice(state, "target", true);
-  assert.equal(passed.tasks.length, 0);
-  assert.deepEqual(
-    reinforcementState(lib, JSON.parse(JSON.stringify(failed))),
-    failed,
-  );
-  assert.equal(reinforcementState(emptyLibrary(), failed).tasks.length, 0);
+  const compact = reinforcementState(lib, {
+    libraryId: lib.libraryId,
+    gap: 2,
+    tasks: [{ wordId: "old", others: ["a", "b", "c", "d"] }],
+  });
+  assert.deepEqual(compact.tasks, [{ wordId: "old", remaining: 1, delay: 1 }]);
+  assert.equal(compact.gap, 2);
 });
 
 test("choices deduplicate overlapping meanings and never mutate library or FSRS", () => {
@@ -72,15 +73,29 @@ test("choices deduplicate overlapping meanings and never mutate library or FSRS"
   assert.equal(reinforcementChoices(lib, lib.words[0], false), undefined);
 });
 
-test("repeated Again resets only its task; choice answers do not count as normal cards", () => {
+test("mature tasks line up, and choice answers do not advance other tasks", () => {
   const lib = emptyLibrary();
-  let state = reinforceAfterRecall(reinforcementState(lib), "a", true);
-  state = reinforceAfterRecall(state, "b", true);
-  state = reinforceAfterRecall(state, "a", true);
-  assert.equal(state.tasks.length, 2);
-  assert.deepEqual(state.tasks.find((t) => t.wordId === "a")!.others, []);
-  const next = reinforceAfterChoice(state, "a", false);
-  assert.deepEqual(next.tasks.find((t) => t.wordId === "b")!.others, ["a"]);
+  let state = reinforceAfterRecall(reinforcementState(lib), "a", 3, () => 0);
+  state = reinforceAfterRecall(state, "b", 1, () => 0);
+  state = reinforceAfterRecall(state, "other", undefined);
+  assert.equal(eligibleReinforcements(state)[0].wordId, "a");
+  state = reinforceAfterChoice(state, "a", () => 0);
+  assert.equal(state.tasks.find(({ wordId }) => wordId === "b")?.delay, 1);
+  for (let i = 0; i < 2; i++)
+    state = reinforceAfterRecall(state, "other", undefined);
+  assert.deepEqual(eligibleReinforcements(state), []);
+  state = reinforceAfterRecall(state, "other", undefined);
+  assert.deepEqual(
+    eligibleReinforcements(state).map(({ wordId }) => wordId),
+    ["b", "a"],
+  );
+  state = reinforceAfterRecall(state, "a", 1, () => 0);
+  assert.deepEqual(state.tasks.at(-1), { wordId: "a", remaining: 1, delay: 2 });
+  state = reinforceAfterRecall(state, "a", 0);
+  assert.deepEqual(
+    state.tasks.map(({ wordId }) => wordId),
+    ["b"],
+  );
   assert.equal(lib.cards.length, 0);
   assert.equal(lib.reviews.length, 0);
 });
