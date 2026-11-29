@@ -23,6 +23,9 @@ do not reconstruct missing requirements from assumptions about previous conversa
 - Do not run `ray develop` in the normal workflow. Use a temporary background process only for necessary
   runtime debugging and stop it afterward.
 - Avoid broad refactors, dependency additions or schema changes for small UI tasks.
+- Multiple-choice candidates use bounded SQLite pages. Reject overlapping glosses across all target senses.
+  Optional background AI may choose existing sense IDs only, never supply option text. Do not block practice on AI.
+  Limit automatic requests per open session and report their usage separately.
 - When a change introduces or supersedes a stable rule, update this guide and relevant documentation/tests.
   Do not accumulate transcripts, temporary status, commit hashes or exhaustive feature history here.
 

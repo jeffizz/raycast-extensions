@@ -99,6 +99,13 @@ export async function generate(
       "Historical retrieval currently requires an OpenAI model supporting Responses web search. Activate OpenAI explicitly in Dashboard; no provider fallback is used.",
     );
   const independent = task === "examples" || task === "collocations";
+  const quiz = task === "multiple-choice";
+  const cacheable = task !== "chat" && !quiz;
+  const log = (
+    provider: string,
+    model: string,
+    raw?: Record<string, unknown>,
+  ) => recordUsage(provider, model, raw, quiz);
   const dir = join(
     environment.supportPath,
     task === "family"
@@ -127,8 +134,8 @@ export async function generate(
     )
     .digest("hex");
   const path = join(dir, hash + ".json");
-  if (task !== "chat") await mkdir(dir, { recursive: true, mode: 0o700 });
-  if (task !== "chat" && !force) {
+  if (cacheable) await mkdir(dir, { recursive: true, mode: 0o700 });
+  if (cacheable && !force) {
     try {
       const raw = await readFile(path, "utf8").catch(async (error) => {
         if (task !== "family") throw error;
@@ -160,17 +167,17 @@ export async function generate(
         config.model === "CLI default" ? undefined : config.model,
       );
     } catch (error) {
-      await recordUsage("codex-cli", config.model);
+      await log("codex-cli", config.model);
       throw error;
     }
-    await recordUsage("codex-cli", config.model, generated.usage);
+    await log("codex-cli", config.model, generated.usage);
     const result = {
       items: generated.items,
       usage: JSON.stringify(generated.usage),
       generatedAt: new Date().toISOString(),
     };
     signal.throwIfAborted();
-    if (task === "chat") return result;
+    if (!cacheable) return result;
     await writeFile(path, JSON.stringify({ at: Date.now(), result }), {
       mode: 0o600,
     });
@@ -217,7 +224,7 @@ export async function generate(
                 contents: [{ role: "user", parts: [{ text: input }] }],
                 generationConfig: {
                   responseMimeType: "application/json",
-                  maxOutputTokens: 3000,
+                  maxOutputTokens: quiz ? 192 : 3000,
                 },
               }
             : {
@@ -229,8 +236,8 @@ export async function generate(
                 response_format: { type: "json_object" },
                 ...vocabularyRequestOptions(config.provider),
                 ...(config.provider === "openai"
-                  ? { max_completion_tokens: 3000 }
-                  : { max_tokens: 3000 }),
+                  ? { max_completion_tokens: quiz ? 192 : 3000 }
+                  : { max_tokens: quiz ? 192 : 3000 }),
                 ...(config.provider === "openrouter"
                   ? { provider: { allow_fallbacks: false } }
                   : {}),
@@ -238,11 +245,11 @@ export async function generate(
       ),
     },
   ).catch(async (error) => {
-    await recordUsage(config.provider, config.model);
+    await log(config.provider, config.model);
     throw error;
   });
   if (!response.ok) {
-    await recordUsage(config.provider, config.model);
+    await log(config.provider, config.model);
     const detail = await providerErrorDetail(response, config.key);
     throw new AIRequestError(
       response.status,
@@ -268,10 +275,10 @@ export async function generate(
     }
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   })().catch(async (error) => {
-    await recordUsage(config.provider, config.model);
+    await log(config.provider, config.model);
     throw error;
   });
-  await recordUsage(
+  await log(
     config.provider,
     config.model,
     gemini ? (data.usageMetadata ?? {}) : (data.usage ?? {}),
@@ -295,7 +302,7 @@ export async function generate(
     ),
   };
   signal.throwIfAborted();
-  if (task === "chat") return result;
+  if (!cacheable) return result;
   await writeFile(path, JSON.stringify({ at: Date.now(), result }), {
     mode: 0o600,
   });

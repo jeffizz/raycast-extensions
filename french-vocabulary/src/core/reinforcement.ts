@@ -19,6 +19,19 @@ export const defaultMultipleChoiceSettings: MultipleChoiceSettings = {
   hard: 1,
 };
 export type Choice = { wordId: string; word: string; meaning: string };
+export const choiceHintLimit = 5;
+
+export function mergeChoiceHints<T extends { wordId: string }>(
+  fresh: readonly T[],
+  retained: readonly T[],
+) {
+  const hints = new Map<string, T>();
+  for (const hint of [...fresh, ...retained]) {
+    if (!hints.has(hint.wordId)) hints.set(hint.wordId, hint);
+    if (hints.size === choiceHintLimit) break;
+  }
+  return [...hints.values()];
+}
 
 export function reinforcementState(
   lib: Pick<Library, "libraryId">,
@@ -83,30 +96,116 @@ export function reinforceAfterChoice(
     });
   return { ...state, tasks, gap: 0 };
 }
-function normalized(value: string) {
-  return searchKey(value).replace(/[\p{P}\p{Z}\s]/gu, "");
-}
-function meanings(word: Word, english: boolean) {
-  return word.senses
-    .flatMap((s) => (english ? s.en : s.zh).split(/[;；\n]/))
-    .map(normalized)
+type ChoiceWord = Pick<Word, "id" | "word" | "senses">;
+export type SenseChoice = Choice & { senseId: string; en: string; zh: string };
+const glosses = (text: string) =>
+  text
+    .split(/[;；,，/、\n]/)
+    .map((value) => searchKey(value).replace(/[\p{P}\p{Z}\s]/gu, ""))
     .filter(Boolean);
+const overlaps = (a: string[], b: string[]) =>
+  a.some((x) => b.some((y) => x === y || x.includes(y) || y.includes(x)));
+const matches = (a: Pick<Word["senses"][number], "en" | "zh">, b: typeof a) =>
+  overlaps(glosses(a.zh), glosses(b.zh)) ||
+  overlaps(glosses(a.en), glosses(b.en));
+
+export const choiceSense = (word: ChoiceWord, english: boolean) =>
+  word.senses.find((sense) => (english ? sense.en : sense.zh).trim());
+
+export function choiceSpellingSimilarity(left: string, right: string) {
+  const a = [...searchKey(left).replace(/[^\p{L}]/gu, "")];
+  const b = [...searchKey(right).replace(/[^\p{L}]/gu, "")];
+  const length = Math.max(a.length, b.length);
+  if (!Math.min(a.length, b.length) || length > 64) return 0;
+  let previous = b.map((_, i) => i + 1);
+  previous.unshift(0);
+  for (const [i, char] of a.entries()) {
+    const current = [i + 1];
+    for (const [j, other] of b.entries())
+      current.push(
+        Math.min(
+          current[j] + 1,
+          previous[j + 1] + 1,
+          previous[j] + Number(char !== other),
+        ),
+      );
+    previous = current;
+  }
+  const distance = previous[b.length];
+  return Math.min(a.length, b.length) <= 4 && distance > 1
+    ? 0
+    : (length - distance) / length;
 }
-function overlaps(a: string[], b: string[]) {
-  return a.some((x) =>
-    b.some((y) => x === y || x.includes(y) || y.includes(x)),
-  );
+
+export function choicePool(
+  target: ChoiceWord,
+  candidates: Iterable<ChoiceWord>,
+  english: boolean,
+  limit = 8,
+) {
+  const sense = choiceSense(target, english);
+  if (!sense) return [];
+  const pool: SenseChoice[] = [];
+  const selected: Word["senses"] = [];
+  for (const candidate of candidates) {
+    if (
+      candidate.id === target.id ||
+      searchKey(candidate.word) === searchKey(target.word)
+    )
+      continue;
+    const option = choiceSense(candidate, english);
+    if (
+      !option ||
+      option.pos !== sense.pos ||
+      target.senses.some((other) => matches(other, option)) ||
+      selected.some((other) => matches(other, option))
+    )
+      continue;
+    selected.push(option);
+    pool.push({
+      wordId: candidate.id,
+      word: candidate.word,
+      senseId: option.id,
+      en: option.en,
+      zh: option.zh,
+      meaning: english ? option.en : option.zh,
+    });
+    if (pool.length >= limit) break;
+  }
+  return pool;
 }
+
+export function choicesFromPool(
+  word: ChoiceWord,
+  pool: readonly SenseChoice[],
+  english: boolean,
+  random = Math.random,
+) {
+  const sense = choiceSense(word, english);
+  if (!sense || pool.length < 3) return;
+  const choices: Choice[] = [
+    {
+      wordId: word.id,
+      word: word.word,
+      meaning: english ? sense.en : sense.zh,
+    },
+    ...pool
+      .slice(0, 3)
+      .map(({ wordId, word, meaning }) => ({ wordId, word, meaning })),
+  ];
+  for (let i = choices.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [choices[i], choices[j]] = [choices[j], choices[i]];
+  }
+  return choices;
+}
+
 export function reinforcementChoices(
   lib: Library,
   word: Word,
   english: boolean,
   random = Math.random,
-): Choice[] | undefined {
-  const sense = word.senses.find((s) => (english ? s.en : s.zh).trim());
-  if (!sense) return;
-  const text = (w: Word) =>
-    w.senses.find((s) => (english ? s.en : s.zh).trim());
+) {
   const linked = new Set(
     lib.groups
       .filter((g) => g.wordIds.includes(word.id))
@@ -118,38 +217,18 @@ export function reinforcementChoices(
       .flatMap((c) => c.wordIds),
   );
   const candidates = lib.words
-    .filter(
-      (w) =>
-        w.id !== word.id &&
-        !w.archived &&
-        w.practice &&
-        text(w)?.pos === sense.pos,
-    )
+    .filter((w) => !w.archived && w.practice)
     .map((w) => ({
       w,
       rank: linked.has(w.id) ? 0 : peers.has(w.id) ? 1 : 2,
       tie: random(),
     }))
-    .sort((a, b) => a.rank - b.rank || a.tie - b.tie);
-  const selected = [word];
-  const selectedMeanings = [meanings(word, english)];
-  for (const { w } of candidates) {
-    const candidateMeanings = meanings(w, english);
-    if (selectedMeanings.some((other) => overlaps(other, candidateMeanings)))
-      continue;
-    selected.push(w);
-    selectedMeanings.push(candidateMeanings);
-    if (selected.length === 4) break;
-  }
-  if (selected.length !== 4) return;
-  const result = selected.map((w) => ({
-    wordId: w.id,
-    word: w.word,
-    meaning: english ? text(w)!.en : text(w)!.zh,
-  }));
-  for (let i = result.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
-    [result[i], result[j]] = [result[j], result[i]];
-  }
-  return result;
+    .sort((a, b) => a.rank - b.rank || a.tie - b.tie)
+    .map(({ w }) => w);
+  return choicesFromPool(
+    word,
+    choicePool(word, candidates, english, 3),
+    english,
+    random,
+  );
 }

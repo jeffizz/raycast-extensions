@@ -11,6 +11,11 @@ import {
 } from "@raycast/api";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Grade } from "ts-fsrs";
+import {
+  prepareChoice,
+  preparedChoices,
+  readChoiceMaterial,
+} from "./ai/choice-preparation";
 import { AIWordActions } from "./ai/workflow";
 import { RelatedConfusionGroups } from "./components/related-confusion-groups";
 import { ReinforcementQuestion } from "./components/reinforcement-question";
@@ -23,9 +28,8 @@ import {
   reinforcementState,
   reinforceAfterRecall,
   reinforceAfterChoice,
-  reinforcementChoices,
+  choicesFromPool,
 } from "./core/reinforcement";
-import { modeIncludes } from "./core/practice-settings";
 import {
   practiceLayoutKey,
   optionalMeaningSpelling,
@@ -672,6 +676,64 @@ function ActivePracticeSession({
       : defaultMultipleChoiceSettings);
   const choicesEnabled = choiceSettings.again > 0 || choiceSettings.hard > 0;
   const {
+    value: aiChoices = false,
+    setValue: setAIChoices,
+    isLoading: loadingAIChoices,
+  } = useLocalStorage<boolean>("meaning-ai-multiple-choice", false);
+  const preparation = useRef<AbortController | undefined>(undefined);
+  const preparationCalls = useRef(0);
+  const preparationChecks = useRef(new Set<string>());
+  useEffect(
+    () => () => {
+      preparation.current?.abort();
+    },
+    [sessionLibraryId, aiChoices, choicesEnabled],
+  );
+  const warmChoices = (state: ReinforcementState, english: boolean) => {
+    if (
+      !aiChoices ||
+      !choicesEnabled ||
+      preparation.current ||
+      preparationCalls.current >= 2 ||
+      preparationChecks.current.size >= 8 ||
+      ending.current
+    )
+      return;
+    const task = state.tasks.find(
+      ({ wordId, delay }) =>
+        delay > 0 && !preparationChecks.current.has(wordId),
+    );
+    if (!task) return;
+    const controller = new AbortController();
+    preparation.current = controller;
+    void prepareChoice(
+      () => {
+        preparationChecks.current.add(task.wordId);
+        return readChoiceMaterial(
+          store,
+          sessionLibraryId,
+          task.wordId,
+          english,
+          true,
+          controller.signal,
+        );
+      },
+      () => {
+        if (controller.signal.aborted || preparationCalls.current >= 2)
+          return false;
+        preparationCalls.current++;
+        return true;
+      },
+      AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]),
+    )
+      .catch(() => {
+        // AI preparation never interrupts the local practice flow.
+      })
+      .finally(() => {
+        if (preparation.current === controller) preparation.current = undefined;
+      });
+  };
+  const {
     value: updateFamiliarityFromRating = false,
     setValue: setUpdateFamiliarityFromRating,
     isLoading: familiaritySettingLoading,
@@ -720,24 +782,28 @@ function ActivePracticeSession({
     await store.setMeta("meaning-reinforcement", next);
     reinforcement.current = next;
     setPendingCount(next.tasks.length);
-    const eligible = eligibleReinforcements(next);
-    if (!eligible.length) return;
-    const lib = await store.load(false);
-    if (lib.libraryId !== sessionLibraryId) return;
+    const english = preferences().languageMode === "en-only";
+    const eligible = eligibleReinforcements(next).slice(0, 3);
     for (const task of eligible) {
-      const word = lib.words.find((w) => w.id === task.wordId);
-      if (
-        !word ||
-        word.archived ||
-        !word.practice ||
-        !modeIncludes(lib, "meaning", word.id, undefined, word)
-      )
-        continue;
-      const choices = reinforcementChoices(
-        lib,
-        word,
-        preferences().languageMode === "en-only",
+      const material = await readChoiceMaterial(
+        store,
+        sessionLibraryId,
+        task.wordId,
+        english,
+        aiChoices,
       );
+      if (!material) {
+        // Avoid reopening candidate pages on every normal answer for an unbuildable question.
+        task.delay = 3;
+        continue;
+      }
+      const { word, pool } = material;
+      const prepared = aiChoices ? await preparedChoices(material) : undefined;
+      const choices = choicesFromPool(word, prepared ?? pool, english);
+      if (!choices) {
+        task.delay = 3;
+        continue;
+      }
       if (choices && !ending.current) {
         // Count spacing from presentation, even if the user leaves without answering.
         const presented = { ...next, gap: 0 };
@@ -746,9 +812,13 @@ function ActivePracticeSession({
         if (ending.current) return;
         selectionEpoch.current++;
         setChallenge({ word, choices });
+        warmChoices(presented, english);
         return true;
       }
     }
+    if (eligible.some(({ delay }) => delay > 0))
+      await store.setMeta("meaning-reinforcement", next);
+    warmChoices(next, english);
   };
   const saved = useRef(new Set<string>(initialProgress?.saved));
   const resultLog = useRef(initialProgress?.results ?? []);
@@ -873,6 +943,7 @@ function ActivePracticeSession({
   const finish = async () => {
     if (ending.current) return;
     ending.current = true;
+    preparation.current?.abort();
     submissionVersion.current++;
     stopSpeech();
     try {
@@ -1336,6 +1407,22 @@ function ActivePracticeSession({
         <ActionPanel.Submenu
           title={`Multiple Choice Settings · Again ${choiceSettings.again}, Hard ${choiceSettings.hard}`}
         >
+          <Action
+            title={
+              aiChoices
+                ? "Disable AI-Assisted Questions"
+                : "Enable AI-Assisted Questions"
+            }
+            onAction={async () => {
+              if (loadingAIChoices || working.current || ending.current) return;
+              try {
+                if (aiChoices) preparation.current?.abort();
+                await setAIChoices(!aiChoices);
+              } catch (error) {
+                await report(error);
+              }
+            }}
+          />
           {(["again", "hard"] as const).map((key) => (
             <ActionPanel.Submenu
               key={key}
@@ -1360,6 +1447,7 @@ function ActivePracticeSession({
                     try {
                       const next = { ...choiceSettings, [key]: count };
                       if (!next.again && !next.hard) {
+                        preparation.current?.abort();
                         const cleared = reinforcementState({
                           libraryId: sessionLibraryId,
                         });

@@ -1,5 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseCandidates } from "../src/ai/core";
+import { Store } from "../src/core/sqlite";
 import { emptyLibrary } from "../src/core/model";
 import { applyImport } from "../src/core/importer";
 import {
@@ -8,7 +13,34 @@ import {
   reinforceAfterRecall,
   reinforceAfterChoice,
   reinforcementChoices,
+  choicePool,
+  mergeChoiceHints,
+  choiceSpellingSimilarity,
+  choicesFromPool,
 } from "../src/core/reinforcement";
+
+test("accumulates up to five unique choice hints with new suggestions first", () => {
+  const hints = (...ids: string[]) =>
+    ids.map((wordId) => ({ wordId, senseId: wordId }));
+  const initial = mergeChoiceHints(hints("a", "b"), []);
+  const next = mergeChoiceHints(hints("c", "d"), initial);
+  assert.deepEqual(
+    next.map(({ wordId }) => wordId),
+    ["c", "d", "a", "b"],
+  );
+  const fresh = [
+    { wordId: "e", senseId: "e" },
+    { wordId: "a", senseId: "updated" },
+  ];
+  assert.deepEqual(mergeChoiceHints(fresh, next), [
+    ...fresh,
+    ...hints("c", "d", "b"),
+  ]);
+  assert.deepEqual(
+    mergeChoiceHints(hints("e", "f"), next),
+    hints("e", "f", "c", "d", "a"),
+  );
+});
 
 test("raw completions include repeated words; sampled delays survive resume", () => {
   const lib = emptyLibrary();
@@ -46,6 +78,132 @@ test("legacy work migrates without retaining arrays of word IDs", () => {
   });
   assert.deepEqual(compact.tasks, [{ wordId: "old", remaining: 1, delay: 1 }]);
   assert.equal(compact.gap, 2);
+});
+
+test("AI may select three existing indices or decline, never generate options", () => {
+  const parse = (item: unknown) =>
+    parseCandidates(JSON.stringify({ items: [item] }), "multiple-choice");
+  assert.deepEqual(parse({ picks: [8, 1, 3] }), [{ text: "[8,1,3]" }]);
+  assert.deepEqual(parse({ picks: [] }), [{ text: "[]" }]);
+  assert.deepEqual(
+    parse({
+      picks: [1, 12, 3],
+      suggestions: ["assumer", "assurer", "résumer"],
+    }),
+    [{ text: "[1,12,3]", suggestions: ["assumer", "assurer"] }],
+  );
+  assert.deepEqual(parse({ picks: [], suggestions: ["not a gloss: x", 7] }), [
+    { text: "[]" },
+  ]);
+  for (const picks of [
+    [1, 1, 2],
+    [1, 2, 13],
+    ["1", 2, 3],
+    [1, 2],
+  ]) {
+    assert.throws(() => parse({ picks }), /Invalid multiple-choice selection/);
+  }
+  assert.throws(
+    () => parse({ text: "Invented meaning" }),
+    /Invalid multiple-choice selection/,
+  );
+});
+
+test("spelling similarity is normalized and conservative for short words", () => {
+  assert.ok(choiceSpellingSimilarity("attention", "intention") > 0.6);
+  assert.ok(choiceSpellingSimilarity("chat", "chut") > 0.6);
+  assert.equal(choiceSpellingSimilarity("chat", "chou"), 0);
+  assert.equal(choiceSpellingSimilarity("a".repeat(65), "a".repeat(65)), 0);
+});
+
+test("bounded candidate pages prioritize confusion members but reject any matching target sense", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "fv-choice-pool-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = new Store(root);
+  const lib = emptyLibrary();
+  applyImport(
+    lib,
+    [
+      ["chat", "n.m.", "猫", "cat"],
+      ["félin", "n.m.", "猫科动物", "feline"],
+      ["chien", "n.m.", "狗", "dog"],
+      ["arbre", "n.m.", "树", "tree"],
+      ["livre", "n.m.", "书", "book"],
+      ["cheval", "n.m.", "马", "horse"],
+      ["vite", "adv.", "快", "quickly"],
+    ],
+    ["word", "pos", "zh", "en"],
+  );
+  const [target, duplicate, linked, a, b, archived] = lib.words;
+  // Only the target's later sense overlaps the candidate's English gloss.
+  duplicate.senses[0].zh = "一种动物";
+  target.senses.push({
+    ...duplicate.senses[0],
+    id: target.senses[0].id + "-extra",
+    zh: "猫科",
+  });
+  archived.archived = true;
+  lib.groups.push({
+    id: "g",
+    name: "Related",
+    notes: "",
+    updatedAt: target.updatedAt,
+    wordIds: [target.id, duplicate.id, linked.id],
+  });
+  const libraryId = await store.mutate((saved) => {
+    saved.words = lib.words;
+    saved.groups = lib.groups;
+    return saved.libraryId;
+  });
+  store.load = async () => {
+    throw Error("Full library read");
+  };
+  const rows = await store.loadChoiceCandidatePage(
+    libraryId,
+    target.id,
+    "n.m.",
+    false,
+    0,
+  );
+  assert.deepEqual(
+    new Set(rows.slice(0, 2).map(({ id }) => id)),
+    new Set([duplicate.id, linked.id]),
+  );
+  assert.deepEqual(
+    await store.loadChoiceCandidatePage(
+      "other-library",
+      target.id,
+      "n.m.",
+      false,
+      0,
+    ),
+    [],
+  );
+  assert.deepEqual(Object.keys(rows[0]), ["id", "word", "rank", "senses"]);
+  const exact = await store.loadChoiceReferences(libraryId, "word", [
+    linked.word,
+    "missing",
+  ]);
+  assert.deepEqual(
+    exact.map(({ id }) => id),
+    [linked.id],
+  );
+  assert.deepEqual(
+    await store.loadChoiceReferences("other-library", "id", [linked.id]),
+    [],
+  );
+  const pool = choicePool(target, rows, false);
+  assert.deepEqual(
+    new Set(pool.map(({ wordId }) => wordId)),
+    new Set([linked.id, a.id, b.id]),
+  );
+  const choices = choicesFromPool(target, pool, false)!;
+  assert.ok(
+    choices.every(
+      ({ wordId, meaning }) =>
+        lib.words.find(({ id }) => id === wordId)?.senses[0].zh === meaning,
+    ),
+  );
 });
 
 test("choices deduplicate overlapping meanings and never mutate library or FSRS", () => {

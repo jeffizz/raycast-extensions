@@ -474,6 +474,92 @@ export class Store {
     }
   }
 
+  async loadChoiceCandidatePage(
+    libraryId: string,
+    targetId: string,
+    pos: string,
+    english: boolean,
+    page: number,
+  ): Promise<(Pick<Word, "id" | "word" | "senses"> & { rank: number })[]> {
+    await this.init();
+    const gloss = english ? "$.en" : "$.zh";
+    const limit = 24;
+    const offset = Math.min(2, Math.max(0, Math.trunc(page))) * limit;
+    const rows = JSON.parse(
+      (await sqlite(
+        this.path,
+        `
+      WITH linked AS (
+        SELECT DISTINCT peer.value AS id FROM groups_data g, json_each(g.data,'$.wordIds') peer
+        WHERE EXISTS (SELECT 1 FROM json_each(g.data,'$.wordIds') m WHERE m.value=${sql(targetId)})
+      ), target AS (
+        SELECT word, data FROM words WHERE id=${sql(targetId)}
+      ), family AS (
+        SELECT DISTINCT json_extract(f.value,'$.targetWordId') AS id
+        FROM target, json_each(target.data,'$.familyLinks') f
+      ), peers AS (
+        SELECT DISTINCT peer.value AS id
+        FROM meta h, json_each(h.value,'$.settings.collections') c, json_each(c.value,'$.wordIds') peer
+        WHERE h.key='header'
+          AND EXISTS (SELECT 1 FROM json_each(c.value,'$.wordIds') m WHERE m.value=${sql(targetId)})
+      )
+      SELECT w.id, w.word, json_extract(w.data,'$.senses') AS senses,
+        CASE WHEN linked.id IS NOT NULL THEN 0 WHEN family.id IS NOT NULL THEN 1
+          WHEN abs(length(w.word)-length(target.word))*5 < max(length(w.word),length(target.word))*2
+            AND (substr(w.word,1,2)=substr(target.word,1,2) COLLATE NOCASE
+              OR substr(w.word,-2)=substr(target.word,-2) COLLATE NOCASE) THEN 2
+          WHEN peers.id IS NOT NULL THEN 3 ELSE 4 END AS rank
+      FROM words w CROSS JOIN target
+      LEFT JOIN linked ON linked.id=w.id LEFT JOIN family ON family.id=w.id LEFT JOIN peers ON peers.id=w.id
+      WHERE w.archived=0 AND w.practice=1 AND w.id<>${sql(targetId)}
+        AND length(json_extract(w.data,'$.senses'))<=12000
+        AND EXISTS (SELECT 1 FROM meta WHERE key='header' AND json_extract(value,'$.libraryId')=${sql(libraryId)})
+        AND (SELECT json_extract(s.value,'$.pos') FROM json_each(w.data,'$.senses') s
+          WHERE trim(json_extract(s.value,'${gloss}'))<>'' ORDER BY s.key LIMIT 1)=${sql(pos)}
+      ORDER BY rank, w.id LIMIT ${limit} OFFSET ${offset};`,
+        true,
+      )) || "[]",
+    ) as { id: string; word: string; senses: string; rank: number }[];
+    return rows.map(({ senses, ...row }) => ({
+      ...row,
+      senses: JSON.parse(senses),
+    }));
+  }
+
+  async loadChoiceReferences(
+    libraryId: string,
+    by: "id" | "word",
+    values: readonly string[],
+  ) {
+    if (values.length > 5) throw Error("Too many choice references.");
+    if (!values.length) return [];
+    await this.init();
+    const rows = JSON.parse(
+      (await sqlite(
+        this.path,
+        `
+      SELECT w.id, w.word, CASE WHEN length(json_extract(w.data,'$.senses'))<=12000
+        THEN json_extract(w.data,'$.senses') ELSE '' END AS senses,
+        w.archived, w.practice
+      FROM words w WHERE w.${by} IN (${values.map(sql).join(",")})
+        AND EXISTS (SELECT 1 FROM meta WHERE key='header' AND json_extract(value,'$.libraryId')=${sql(libraryId)})
+      LIMIT 6;`,
+        true,
+      )) || "[]",
+    ) as {
+      id: string;
+      word: string;
+      senses: string;
+      archived: number;
+      practice: number;
+    }[];
+    if (rows.length > 5 || rows.some(({ senses }) => !senses)) return [];
+    return rows.map(({ senses, ...row }) => ({
+      ...row,
+      senses: JSON.parse(senses) as Word["senses"],
+    }));
+  }
+
   async loadWordContent(id: string): Promise<Library> {
     await this.init();
     const rows = JSON.parse(
