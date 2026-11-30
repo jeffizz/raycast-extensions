@@ -209,7 +209,7 @@ export function StudyWord({
   const [fetched, setFetched] = useState<Partial<Record<NoteTask, string>>>({});
   const [preview, setPreview] = useState<Example[]>([]);
   const [senseCandidates, setSenseCandidates] = useState<Candidate[]>([]);
-  const { isLoading: notesLoading } = usePromise(
+  const { data: loadedNotes, isLoading: notesLoading } = usePromise(
     async (word: Word | undefined) => {
       if (!word) return {};
       const signal = notesAbort.current!.signal;
@@ -347,9 +347,7 @@ export function StudyWord({
       ? "**AI Candidates · Not Saved**\n\n" +
         newSenses.map(senseLine).join("\n")
       : "",
-    !otherSenses.length && !newSenses.length && !notesLoading
-      ? "No other senses to show."
-      : "",
+    !otherSenses.length && !newSenses.length ? "No other senses to show." : "",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -377,12 +375,15 @@ export function StudyWord({
                     ? table
                     : "AI examples · Not saved\n\n" + table
                   : "No saved examples for this sense.",
-                ...noteTasks.map((task) =>
-                  fetched[task]
-                    ? "### " + noteLabels[task] + "\n\n" + fetched[task]
-                    : "",
-                ),
-                otherSensesMarkdown,
+                fetched.mnemonic,
+                ...noteTasks
+                  .filter((task) => task !== "mnemonic")
+                  .map((task) =>
+                    fetched[task]
+                      ? "### " + noteLabels[task] + "\n\n" + fetched[task]
+                      : "",
+                  ),
+                loadedNotes && !notesLoading ? otherSensesMarkdown : "",
               ]
                 .filter(Boolean)
                 .join("\n\n")

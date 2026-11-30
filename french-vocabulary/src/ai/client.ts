@@ -107,7 +107,11 @@ export async function generate(
     model: string,
     raw?: Record<string, unknown>,
   ) => recordUsage(provider, model, raw, quiz);
-  const studyCache = independent || task === "family" || task === "mnemonic";
+  const studyCache =
+    independent ||
+    task === "family" ||
+    task === "mnemonic" ||
+    task === "senses";
   const dir = join(
     environment.supportPath,
     studyCache ? `ai-${task}-cache` : "ai-cache",
