@@ -132,12 +132,18 @@ const schema = `PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS words(id TEXT PRIMARY KEY,word TEXT NOT NULL,archived INTEGER NOT NULL,practice INTEGER NOT NULL,familiarity TEXT NOT NULL,updated_at TEXT NOT NULL,data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS words_lookup ON words(word);
+CREATE TABLE IF NOT EXISTS collocation_word_views(
+  word_id TEXT PRIMARY KEY REFERENCES words(id) ON DELETE CASCADE,
+  viewed_at TEXT NOT NULL,
+  view_count INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS groups_data(id TEXT PRIMARY KEY,data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cards(id TEXT PRIMARY KEY,word_id TEXT NOT NULL REFERENCES words(id),data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY,word_id TEXT NOT NULL REFERENCES words(id),at TEXT NOT NULL,data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS reviews_word ON reviews(word_id,at);
 PRAGMA user_version=1;`;
 export const COLLOCATION_PAGE_SIZE = 40;
+export type CollocationSort = "recent" | "frequent" | "alphabetical";
 type CollocationRow = {
   wordId: string;
   word: string;
@@ -146,7 +152,6 @@ type CollocationRow = {
   meaning: string;
   french: string;
   translation: string;
-  preposition: string | null;
   senseId: string | null;
   pos: string | null;
   zh: string | null;
@@ -588,7 +593,28 @@ export class Store {
     }));
   }
 
-  async loadCollocationPage(query: string, page: number, signal?: AbortSignal) {
+  async recordCollocationView(wordId: string, collocationId: string) {
+    await this.init();
+    await sqlite(
+      this.path,
+      `INSERT INTO collocation_word_views(word_id, viewed_at, view_count)
+      SELECT w.id, ${sql(now())}, 1 FROM words w
+      WHERE w.id=${sql(wordId)} AND w.archived=0 AND EXISTS (
+        SELECT 1 FROM json_each(w.data,'$.collocationEntries') j
+        WHERE j.value ->> '$.id'=${sql(collocationId)}
+      )
+      ON CONFLICT(word_id) DO UPDATE SET
+        viewed_at=max(collocation_word_views.viewed_at, excluded.viewed_at),
+        view_count=collocation_word_views.view_count+1;`,
+    );
+  }
+
+  async loadCollocationPage(
+    query: string,
+    page: number,
+    sort: CollocationSort = "recent",
+    signal?: AbortSignal,
+  ) {
     await this.init();
     const search = query.trim().slice(0, 512);
     const offset = page * COLLOCATION_PAGE_SIZE;
@@ -612,6 +638,14 @@ export class Store {
           .join(" OR ")
       : "1";
 
+    const order = (prefix = "") =>
+      [
+        ...(sort === "frequent" ? [`${prefix}viewCount DESC`] : []),
+        ...(sort !== "alphabetical" ? [`${prefix}viewedAt DESC`] : []),
+        `${prefix}word COLLATE NOCASE`,
+        `${prefix}wordId`,
+        `${prefix}slot`,
+      ].join(", ");
     const raw = await sqlite(
       this.path,
       `WITH matching AS NOT MATERIALIZED (
@@ -619,8 +653,9 @@ export class Store {
         FROM words w JOIN json_each(w.data,'$.collocationEntries') j
         WHERE w.archived=0 AND (${condition})
       ), page AS (
-        SELECT * FROM matching
-        ORDER BY word COLLATE NOCASE, wordId, slot
+        SELECT m.*, v.viewed_at AS viewedAt, v.view_count AS viewCount
+        FROM matching m LEFT JOIN collocation_word_views v ON v.word_id=m.wordId
+        ORDER BY ${order()}
         LIMIT ${COLLOCATION_PAGE_SIZE} OFFSET ${offset}
       )
       SELECT
@@ -630,16 +665,16 @@ export class Store {
         ${search ? "(SELECT count(*) FROM matching)" : "NULL"} AS matchingCollocations,
         (SELECT json_group_array(json(row_data)) FROM (
           SELECT json_object(
-          'wordId',p.wordId,'word',p.word,'id',p.entry ->> '$.id',
-          'pattern',p.entry ->> '$.pattern','meaning',p.entry ->> '$.meaning',
-          'french',p.entry ->> '$.french','translation',p.entry ->> '$.translation',
-          'preposition',p.entry ->> '$.preposition','senseId',s.value ->> '$.id',
-          'pos',s.value ->> '$.pos','zh',s.value ->> '$.zh','en',s.value ->> '$.en'
+            'wordId',p.wordId,'word',p.word,'id',p.entry ->> '$.id',
+            'pattern',p.entry ->> '$.pattern','meaning',p.entry ->> '$.meaning',
+            'french',p.entry ->> '$.french','translation',p.entry ->> '$.translation',
+            'senseId',s.value ->> '$.id',
+            'pos',s.value ->> '$.pos','zh',s.value ->> '$.zh','en',s.value ->> '$.en'
           ) AS row_data
           FROM page p JOIN words w ON w.id=p.wordId
-        LEFT JOIN json_each(w.data,'$.senses') s
-          ON s.value ->> '$.id' = p.entry ->> '$.senseId'
-          ORDER BY p.word COLLATE NOCASE, p.wordId, p.slot
+          LEFT JOIN json_each(w.data,'$.senses') s
+            ON s.value ->> '$.id' = p.entry ->> '$.senseId'
+          ORDER BY ${order("p.")}
         )) AS rows;`,
       true,
       "json",
@@ -657,6 +692,7 @@ export class Store {
     return {
       query,
       page,
+      sort,
       totalWords: result.totalWords,
       totalCollocations: result.totalCollocations,
       matchingWords: result.matchingWords ?? result.totalWords,
@@ -892,7 +928,7 @@ export class Store {
     // Backup status belongs to this computer, not to the portable library.
     await sqlite(
       path,
-      "DELETE FROM meta WHERE key <> 'header'; PRAGMA journal_mode=DELETE; VACUUM;",
+      "DELETE FROM meta WHERE key <> 'header'; DROP TABLE IF EXISTS collocation_word_views; PRAGMA journal_mode=DELETE; VACUUM;",
     );
     return path;
   }

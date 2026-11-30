@@ -10,6 +10,7 @@ import {
   COLLOCATION_PAGE_SIZE,
   Store,
   readSQLiteBackup,
+  sqlite,
 } from "../src/core/sqlite";
 import { baseline, makeDelta, applyDelta } from "../src/core/delta";
 const sense = { pos: "n.m.", ipa: "a.mi", zh: "朋友", en: "friend" };
@@ -149,9 +150,83 @@ test("collocation browsing counts and pages only active structured records", asy
     }
     const cancelled = new AbortController();
     cancelled.abort();
-    await assert.rejects(db.loadCollocationPage("", 0, cancelled.signal), {
-      name: "AbortError",
-    });
+    await assert.rejects(
+      db.loadCollocationPage("", 0, "recent", cancelled.signal),
+      { name: "AbortError" },
+    );
+
+    const beforeViews = await db.load(false);
+    const getId = (word: string) =>
+      beforeViews.words.find((entry) => entry.word === word)!.id;
+    const z = getId("zèle");
+    const tenir = getId("tenir");
+    await db.recordCollocationView(z, "0");
+    await db.recordCollocationView(z, "0");
+    await db.recordCollocationView(tenir, "0");
+    await db.recordCollocationView(tenir, "missing");
+    await db.recordCollocationView(getId("archived"), "0");
+    await db.recordCollocationView(getId("legacy"), "0");
+    assert.deepEqual(await db.load(false), beforeViews);
+
+    const stats = JSON.parse(
+      await sqlite(
+        db.path,
+        "SELECT view_count AS count FROM collocation_word_views ORDER BY view_count;",
+        true,
+      ),
+    );
+    assert.deepEqual(stats, [{ count: 1 }, { count: 2 }]);
+    // Fix distinct timestamps so the ordering assertion is independent of clock resolution.
+    await sqlite(
+      db.path,
+      "UPDATE collocation_word_views SET viewed_at=printf('%02d', 10-view_count);",
+    );
+
+    const reopened = new Store(root);
+    const recent = await reopened.loadCollocationPage("", 0);
+    const frequent = await reopened.loadCollocationPage("", 0, "frequent");
+    const alphabetical = await reopened.loadCollocationPage(
+      "",
+      0,
+      "alphabetical",
+    );
+    assert.equal(recent.rows[0].wordId, tenir);
+    assert.deepEqual(
+      [...new Set(frequent.rows.map((row) => row.wordId))],
+      [z, tenir],
+    );
+    assert.equal(alphabetical.rows[0].wordId, first.rows[0].wordId);
+    const secondFrequent = await reopened.loadCollocationPage(
+      "",
+      1,
+      "frequent",
+    );
+    assert.equal(
+      new Set(
+        [...frequent.rows, ...secondFrequent.rows].map(
+          (row) => `${row.wordId}:${row.id}`,
+        ),
+      ).size,
+      COLLOCATION_PAGE_SIZE + 4,
+    );
+    assert.equal(
+      (await reopened.loadCollocationPage("zèle", 0, "recent")).rows[0].wordId,
+      z,
+    );
+
+    const portable = await db.exportSQLite(join(root, "portable.sqlite"));
+    assert.equal(
+      await sqlite(
+        portable,
+        "SELECT name FROM sqlite_master WHERE name='collocation_word_views';",
+        true,
+      ),
+      "",
+    );
+    assert.equal(
+      (await readSQLiteBackup(await readFile(portable))).words.length,
+      beforeViews.words.length,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
