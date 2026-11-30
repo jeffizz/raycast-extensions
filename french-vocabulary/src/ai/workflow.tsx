@@ -101,7 +101,7 @@ export function AIWordActions(props: WordToolProps) {
   });
 }
 
-function AIWordTool({
+export function AIWordTool({
   initialTool,
   word,
   selectedSenseId,

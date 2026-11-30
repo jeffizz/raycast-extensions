@@ -19,7 +19,10 @@ export const md = (s: string) =>
       : "\\" + char,
   );
 const cell = (s: string) => md(s).replace(/\r?\n/g, "<br>");
-export function translationValues(s: Sense, mode: LanguageMode = "zh-first") {
+export function translationValues(
+  s: Pick<Sense, "zh" | "en">,
+  mode: LanguageMode = "zh-first",
+) {
   const zh = s.zh.trim(),
     en = s.en.trim();
   return mode === "zh-only"
@@ -31,7 +34,7 @@ export function translationValues(s: Sense, mode: LanguageMode = "zh-first") {
         : [zh, en];
 }
 export function translations(
-  s: Sense,
+  s: Pick<Sense, "zh" | "en">,
   mode: LanguageMode = "zh-first",
   empty = false,
 ) {

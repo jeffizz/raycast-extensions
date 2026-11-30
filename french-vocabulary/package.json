@@ -23,6 +23,12 @@
       "mode": "view"
     },
     {
+      "name": "browse-collocations",
+      "title": "Browse Collocations",
+      "description": "Search saved French collocations and speak their example sentences",
+      "mode": "view"
+    },
+    {
       "name": "practice",
       "title": "Practice Vocabulary",
       "description": "Practice spelling, meanings, and noun genders",

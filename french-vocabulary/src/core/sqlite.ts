@@ -30,8 +30,11 @@ export function sqlite(
   query: string,
   readonly = false,
   outputMode: "json" | "list" = "json",
+  options: { signal?: AbortSignal; maxBytes?: number } = {},
 ): Promise<string> {
   return new Promise((resolve, reject) => {
+    const { signal, maxBytes = 256 * 1024 * 1024 } = options;
+    signal?.throwIfAborted();
     const p = spawn(
       "/usr/bin/sqlite3",
       [
@@ -50,9 +53,18 @@ export function sqlite(
       p.kill();
       reject(Error("SQLite operation timed out."));
     }, 60000);
+    const abort = () => {
+      p.kill();
+      reject(signal?.reason);
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
     p.stdout.on("data", (b) => {
       size += b.length;
-      if (size > 256 * 1024 * 1024) {
+      if (size > maxBytes) {
         p.kill();
         reject(Error("Database result is too large."));
       }
@@ -60,12 +72,12 @@ export function sqlite(
     });
     p.stderr.on("data", (b) => errors.push(Buffer.from(b)));
     p.on("error", (e) => {
-      clearTimeout(timer);
+      cleanup();
       reject(e);
     });
     p.stdin.on("error", () => {});
     p.on("close", (code) => {
-      clearTimeout(timer);
+      cleanup();
       if (code === 0) resolve(Buffer.concat(output).toString("utf8").trim());
       else
         reject(
@@ -125,6 +137,22 @@ CREATE TABLE IF NOT EXISTS cards(id TEXT PRIMARY KEY,word_id TEXT NOT NULL REFER
 CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY,word_id TEXT NOT NULL REFERENCES words(id),at TEXT NOT NULL,data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS reviews_word ON reviews(word_id,at);
 PRAGMA user_version=1;`;
+export const COLLOCATION_PAGE_SIZE = 40;
+type CollocationRow = {
+  wordId: string;
+  word: string;
+  id: string;
+  pattern: string;
+  meaning: string;
+  french: string;
+  translation: string;
+  preposition: string | null;
+  senseId: string | null;
+  pos: string | null;
+  zh: string | null;
+  en: string | null;
+};
+
 export class Store {
   path: string;
   /** Internal initialization latch; set for isolated read-only backup validation. */
@@ -558,6 +586,84 @@ export class Store {
       ...row,
       senses: JSON.parse(senses) as Word["senses"],
     }));
+  }
+
+  async loadCollocationPage(query: string, page: number, signal?: AbortSignal) {
+    await this.init();
+    const search = query.trim().slice(0, 512);
+    const offset = page * COLLOCATION_PAGE_SIZE;
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(page))
+      throw Error("Invalid collocation page.");
+
+    // SQLite's built-in case folding is ASCII-only. Match French variants
+    // with GLOB classes, escaping all metacharacters from user input.
+    const variants = ["aàâä", "cç", "eéèêë", "iîï", "oôö", "uùûü", "yÿ", "'’‘"];
+    const needle = sql(
+      `*${Array.from(search.normalize("NFC").toLowerCase(), (char) => {
+        if ("*?[".includes(char)) return `[${char}]`;
+        const group = variants.find((set) => set.includes(char)) ?? char;
+        const chars = new Set(group + group.toUpperCase());
+        return chars.size > 1 ? `[${[...chars].join("")}]` : char;
+      }).join("")}*`,
+    );
+    const condition = search
+      ? ["w.word", "j.value ->> '$.pattern'", "j.value ->> '$.meaning'"]
+          .map((expr) => `(${expr}) GLOB ${needle}`)
+          .join(" OR ")
+      : "1";
+
+    const raw = await sqlite(
+      this.path,
+      `WITH matching AS NOT MATERIALIZED (
+        SELECT w.id AS wordId, w.word, j.key AS slot, j.value AS entry
+        FROM words w JOIN json_each(w.data,'$.collocationEntries') j
+        WHERE w.archived=0 AND (${condition})
+      ), page AS (
+        SELECT * FROM matching
+        ORDER BY word COLLATE NOCASE, wordId, slot
+        LIMIT ${COLLOCATION_PAGE_SIZE} OFFSET ${offset}
+      )
+      SELECT
+        (SELECT count(*) FROM words WHERE archived=0 AND json_array_length(data,'$.collocationEntries')>0) AS totalWords,
+        (SELECT coalesce(sum(json_array_length(data,'$.collocationEntries')),0) FROM words WHERE archived=0) AS totalCollocations,
+        ${search ? "(SELECT count(DISTINCT wordId) FROM matching)" : "NULL"} AS matchingWords,
+        ${search ? "(SELECT count(*) FROM matching)" : "NULL"} AS matchingCollocations,
+        (SELECT json_group_array(json(row_data)) FROM (
+          SELECT json_object(
+          'wordId',p.wordId,'word',p.word,'id',p.entry ->> '$.id',
+          'pattern',p.entry ->> '$.pattern','meaning',p.entry ->> '$.meaning',
+          'french',p.entry ->> '$.french','translation',p.entry ->> '$.translation',
+          'preposition',p.entry ->> '$.preposition','senseId',s.value ->> '$.id',
+          'pos',s.value ->> '$.pos','zh',s.value ->> '$.zh','en',s.value ->> '$.en'
+          ) AS row_data
+          FROM page p JOIN words w ON w.id=p.wordId
+        LEFT JOIN json_each(w.data,'$.senses') s
+          ON s.value ->> '$.id' = p.entry ->> '$.senseId'
+          ORDER BY p.word COLLATE NOCASE, p.wordId, p.slot
+        )) AS rows;`,
+      true,
+      "json",
+      { signal, maxBytes: 2 * 1024 * 1024 },
+    );
+    const [result] = JSON.parse(raw) as [
+      {
+        totalWords: number;
+        totalCollocations: number;
+        matchingWords: number | null;
+        matchingCollocations: number | null;
+        rows: string;
+      },
+    ];
+    return {
+      query,
+      page,
+      totalWords: result.totalWords,
+      totalCollocations: result.totalCollocations,
+      matchingWords: result.matchingWords ?? result.totalWords,
+      matchingCollocations:
+        result.matchingCollocations ?? result.totalCollocations,
+      rows: JSON.parse(result.rows) as CollocationRow[],
+    };
   }
 
   async loadWordContent(id: string): Promise<Library> {

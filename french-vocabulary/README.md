@@ -13,6 +13,7 @@ npm run dev
 ## Commands
 
 * **Browse Vocabulary** — compact two-pane vocabulary, editing, filters, batch selection, pronunciation, and practice inclusion.
+* **Browse Collocations** — search saved structured collocations from active words, grouped by headword. Press Return to expand an example and again to speak it. Use Open AI Collocation Candidates to review or generate candidates with the existing AI tool.
 * **Import Vocabulary** — paste Excel TSV or CSV; confirm column mapping and duplicate preview before saving.
 * **Practice Vocabulary** — Copy Spelling, Recall Meaning, Recall Spelling, and Noun Gender, with independent FSRS schedules.
 * **Confusion Groups** — manually link any words and compare spelling/POS/EN/CN side by side.
