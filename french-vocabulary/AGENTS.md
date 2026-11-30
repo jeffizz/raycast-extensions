@@ -125,6 +125,7 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
   Multiple-choice hints use saved examples for the actual answer sense only and never generate examples.
   Study This Word loads missing notes sequentially on open, preferring saved data and then the shared AI tool cache.
   Senses, Examples, Mnemonic, Collocations and Word Family each have a bounded local disk cache (90 days, 400 entries).
+  AI generation cache hits refresh the last-used timestamp. Expiry and capacity eviction use that timestamp.
   Never persist study previews except the first examples for an otherwise empty word.
 - Preserve current session order, answer/reveal state and progress during unrelated content/relationship edits.
   Archive/global practice exclusions apply independently of source filters.

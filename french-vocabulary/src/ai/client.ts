@@ -1,13 +1,6 @@
 import { LocalStorage, environment } from "@raycast/api";
 import { createHash } from "node:crypto";
-import {
-  mkdir,
-  readFile,
-  writeFile,
-  readdir,
-  stat,
-  rm,
-} from "node:fs/promises";
+import { mkdir, writeFile, readdir, stat, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   extractResponseContent,
@@ -16,6 +9,7 @@ import {
 import { generateCodex } from "./codex-cli";
 import { recordUsage } from "./usage";
 import { groundedHistory } from "./citations";
+import { readRecentCache } from "./cache-access";
 import { AIRequestError, providerErrorDetail } from "./provider-error";
 import {
   Candidate,
@@ -140,24 +134,28 @@ export async function generate(
   const path = join(dir, hash + ".json");
   if (cacheable) await mkdir(dir, { recursive: true, mode: 0o700 });
   if (cacheable && !force) {
-    try {
-      const raw = await readFile(path, "utf8").catch(async (error) => {
-        if (!studyCache) throw error;
-        const legacy = await readFile(
-          join(environment.supportPath, legacyDir, hash + ".json"),
-          "utf8",
-        );
-        const entry = JSON.parse(legacy);
-        if (Date.now() - entry.at >= retentionDays * 86400000) throw error;
-        await writeFile(path, legacy, { mode: 0o600 });
-        await pruneCache(dir, retentionDays, maxEntries);
-        return legacy;
-      });
-      const cached = JSON.parse(raw);
-      if (Date.now() - cached.at < retentionDays * 86400000)
-        return { ...cached.result, cached: true };
-    } catch {
-      /* A missing or expired cache is a normal miss. */
+    type CacheEntry = { at: number; result: AIResult };
+    const maxIdleMs = retentionDays * 86400000;
+    const cached = await readRecentCache<CacheEntry>(path, maxIdleMs);
+    if (cached?.result) return { ...cached.result, cached: true };
+    if (studyCache) {
+      const legacy = await readRecentCache<CacheEntry>(
+        join(environment.supportPath, legacyDir, hash + ".json"),
+        maxIdleMs,
+        false,
+      );
+      if (legacy?.result) {
+        try {
+          await writeFile(path, JSON.stringify(legacy), {
+            mode: 0o600,
+            flag: "wx",
+          });
+          await pruneCache(dir, retentionDays, maxEntries);
+        } catch {
+          // Migration is best effort; the legacy hit is still usable.
+        }
+        return { ...legacy.result, cached: true };
+      }
     }
   }
   if (cacheOnly) throw Error("No cached AI result.");
