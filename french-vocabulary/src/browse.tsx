@@ -743,6 +743,7 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
                   {searchActions}
                   <Action
                     title="Study This Word"
+                    shortcut={{ modifiers: ["cmd"], key: "l" }}
                     icon={Icon.Document}
                     onAction={() => {
                       stopSpeech();

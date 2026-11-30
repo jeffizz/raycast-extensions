@@ -1533,6 +1533,7 @@ function ActivePracticeSession({
       {revealed && q.mode === "meaning" && (
         <Action
           title="Study This Word"
+          shortcut={{ modifiers: ["cmd"], key: "l" }}
           onAction={() => {
             if (hintRequest.current) {
               void showToast({ title: "Example request in progress" });
