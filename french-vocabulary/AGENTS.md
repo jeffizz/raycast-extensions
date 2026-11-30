@@ -26,6 +26,7 @@ do not reconstruct missing requirements from assumptions about previous conversa
 - Multiple-choice candidates use bounded SQLite pages. Reject overlapping glosses across all target senses.
   Optional background AI may choose existing sense IDs only, never supply option text. Do not block practice on AI.
   Limit automatic requests per open session and report their usage separately.
+  Keep at most 256 prepared-choice entries on disk. Valid reuse refreshes eviction order, not the 30-day pick or 90-day hint lifetime.
 - When a change introduces or supersedes a stable rule, update this guide and relevant documentation/tests.
   Do not accumulate transcripts, temporary status, commit hashes or exhaustive feature history here.
 

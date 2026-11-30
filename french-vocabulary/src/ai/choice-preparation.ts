@@ -6,6 +6,7 @@ import {
   readdir,
   rm,
   stat,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
@@ -23,6 +24,7 @@ import { generate, getConfig } from "./client";
 import { choiceCandidateLimit } from "./core";
 
 const directory = () => join(environment.supportPath, "ai-choice-picks");
+const maxCacheEntries = 256;
 const pickTTL = 30 * 86400000;
 const hintTTL = 90 * 86400000;
 const hash = (value: unknown) =>
@@ -119,11 +121,12 @@ async function readEntry(key: string): Promise<Entry | undefined> {
   try {
     const path = join(directory(), key + ".json");
     const info = await stat(path);
-    if (Date.now() - info.mtimeMs >= hintTTL || info.size > 4096) return;
+    if (info.size > 4096) return;
     const entry = JSON.parse(await readFile(path, "utf8")) as Entry;
     if (
       typeof entry?.target === "string" &&
       Number.isFinite(entry.at) &&
+      Date.now() - entry.at < hintTTL &&
       Array.isArray(entry.picks) &&
       [0, 3].includes(entry.picks.length) &&
       entry.picks.every(
@@ -175,7 +178,13 @@ async function validatedPicks(material: Material, entry?: Entry) {
 
 export async function preparedChoices(material: Material) {
   const picks = await validatedPicks(material, await readEntry(material.key));
-  return picks?.length === 3 ? picks : undefined;
+  if (picks?.length !== 3) return;
+  const now = new Date();
+  // Touch eviction metadata only; the original preparation time still governs expiry.
+  await utimes(join(directory(), material.key + ".json"), now, now).catch(
+    () => {},
+  );
+  return picks;
 }
 
 async function resolveHints(
@@ -291,7 +300,7 @@ export async function prepareChoice(
     }
     files.sort((a, b) => b.time - a.time);
     for (const [index, file] of files.entries())
-      if (index >= 64 || Date.now() - file.time >= hintTTL)
+      if (index >= maxCacheEntries || Date.now() - file.time >= hintTTL)
         await rm(file.path, { force: true });
   } finally {
     preparing = false;
