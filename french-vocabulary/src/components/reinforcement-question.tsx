@@ -8,6 +8,8 @@ import {
 } from "@raycast/api";
 import { useEffect, useRef, useState } from "react";
 import { Choice } from "../core/reinforcement";
+import type { Example } from "../core/model";
+import { speakTexts } from "../speech";
 import { report } from "../runtime";
 
 export function ReinforcementQuestion({
@@ -15,6 +17,7 @@ export function ReinforcementQuestion({
   correctId,
   onEnd,
   onSpeak,
+  example,
   choices,
   onAnswer,
   onContinue,
@@ -24,6 +27,7 @@ export function ReinforcementQuestion({
   onEnd: () => Promise<void>;
   onSpeak: () => Promise<void>;
   choices: Choice[];
+  example?: Example;
   onAnswer: (choice: Choice) => Promise<void>;
   onContinue: () => void;
 }) {
@@ -178,6 +182,37 @@ export function ReinforcementQuestion({
           actions={actions()}
         />
       ))}
+      {rowsReady && example && (
+        <List.Section title="Example">
+          <List.Item
+            id="example"
+            title={example.french}
+            subtitle={picked ? example.translation : undefined}
+            actions={
+              <ActionPanel>
+                <Action
+                  title="Speak Example"
+                  onAction={() => speakTexts([example.french]).catch(report)}
+                />
+                {picked && <Action title="Continue" onAction={onContinue} />}
+                {!picked &&
+                  choices.map((c, i) => (
+                    <Action
+                      key={c.wordId}
+                      title={"Choose " + "ABCD"[i]}
+                      shortcut={{
+                        modifiers: ["cmd"],
+                        key: String(i + 1) as "1" | "2" | "3" | "4",
+                      }}
+                      onAction={() => select(c)}
+                    />
+                  ))}
+                <Action title="End Session" onAction={onEnd} />
+              </ActionPanel>
+            }
+          />
+        </List.Section>
+      )}
     </List>
   );
 }

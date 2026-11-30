@@ -45,7 +45,11 @@ test("practice exposes the entire AI Vocabulary menu only after revealing the an
     new URL("../src/practice.tsx", import.meta.url),
     "utf8",
   );
-  assert.equal((source.match(/<AIWordActions\b/g) ?? []).length, 1);
+  assert.equal((source.match(/<AIWordActions\b/g) ?? []).length, 2);
+  assert.match(
+    source,
+    /\{revealed && q.mode === "meaning" && \(\s*<Action\s+title="Study This Word"[\s\S]*?<StudyWord[\s\S]*?renderWordActions=\{[^\n]*\n\s*<AIWordActions/,
+  );
   assert.match(source, /\{revealed && \(\s*<AIWordActions\b[^>]*\/>\s*\)\}/);
   assert.doesNotMatch(source, /allowChat=/);
 });

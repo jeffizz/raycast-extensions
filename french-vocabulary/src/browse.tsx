@@ -36,6 +36,8 @@ import {
 } from "./core/presentation";
 import { autoBackup, preferences, report, store, useLibrary } from "./runtime";
 import { speakWord, stopSpeech } from "./speech";
+import { StudyWord } from "./ai/study-examples";
+import { AIWordActions } from "./ai/workflow";
 import { AddToGroup, WordActions } from "./components/word";
 import ImportVocabulary from "./import-vocabulary";
 import { PracticeSession } from "./practice";
@@ -739,6 +741,28 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
                   {layoutAction}
                   {collectionActions()}
                   {searchActions}
+                  <Action
+                    title="Study This Word"
+                    icon={Icon.Document}
+                    onAction={() => {
+                      stopSpeech();
+                      push(
+                        <StudyWord
+                          wordId={w.id}
+                          libraryId={lib.libraryId}
+                          selectedSenseId={listLayout ? sense.id : undefined}
+                          backTitle="Back to Browse"
+                          renderWordActions={(word, senseId, refresh) => (
+                            <AIWordActions
+                              word={word}
+                              selectedSenseId={senseId}
+                              onSaved={refresh}
+                            />
+                          )}
+                        />,
+                      );
+                    }}
+                  />
                   <WordActions
                     word={w}
                     refresh={safeRefresh}

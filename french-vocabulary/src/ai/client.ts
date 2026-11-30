@@ -79,6 +79,7 @@ export async function generate(
   signal: AbortSignal,
   force = false,
   searchSources = false,
+  cacheOnly = false,
 ): Promise<AIResult> {
   if (
     config.connection !== "codex" &&
@@ -106,15 +107,14 @@ export async function generate(
     model: string,
     raw?: Record<string, unknown>,
   ) => recordUsage(provider, model, raw, quiz);
+  const studyCache = independent || task === "family" || task === "mnemonic";
   const dir = join(
     environment.supportPath,
-    task === "family"
-      ? "ai-family-cache"
-      : independent
-        ? "ai-usage-cache"
-        : "ai-cache",
+    studyCache ? `ai-${task}-cache` : "ai-cache",
   );
-  const retentionDays = task === "family" || independent ? 30 : 7;
+  const legacyDir = independent ? "ai-usage-cache" : "ai-cache";
+  const retentionDays = studyCache ? 90 : 7;
+  const maxEntries = studyCache ? 400 : 30;
   const hash = createHash("sha256")
     .update(
       JSON.stringify([
@@ -138,15 +138,15 @@ export async function generate(
   if (cacheable && !force) {
     try {
       const raw = await readFile(path, "utf8").catch(async (error) => {
-        if (task !== "family") throw error;
+        if (!studyCache) throw error;
         const legacy = await readFile(
-          join(environment.supportPath, "ai-cache", hash + ".json"),
+          join(environment.supportPath, legacyDir, hash + ".json"),
           "utf8",
         );
         const entry = JSON.parse(legacy);
         if (Date.now() - entry.at >= retentionDays * 86400000) throw error;
         await writeFile(path, legacy, { mode: 0o600 });
-        await pruneCache(dir, retentionDays);
+        await pruneCache(dir, retentionDays, maxEntries);
         return legacy;
       });
       const cached = JSON.parse(raw);
@@ -156,6 +156,7 @@ export async function generate(
       /* A missing or expired cache is a normal miss. */
     }
   }
+  if (cacheOnly) throw Error("No cached AI result.");
   if (config.connection === "codex") {
     let generated;
     try {
@@ -181,7 +182,7 @@ export async function generate(
     await writeFile(path, JSON.stringify({ at: Date.now(), result }), {
       mode: 0o600,
     });
-    await pruneCache(dir, retentionDays);
+    await pruneCache(dir, retentionDays, maxEntries);
     return result;
   }
   const gemini = config.provider === "gemini";
@@ -306,23 +307,27 @@ export async function generate(
   await writeFile(path, JSON.stringify({ at: Date.now(), result }), {
     mode: 0o600,
   });
-  await pruneCache(dir, retentionDays);
+  await pruneCache(dir, retentionDays, maxEntries);
   return result;
 }
-async function pruneCache(dir: string, retentionDays: number) {
+async function pruneCache(
+  dir: string,
+  retentionDays: number,
+  maxEntries: number,
+) {
   const files = await readdir(dir);
-  const ranked = await Promise.all(
-    files
-      .filter((f) => /^[a-f0-9]{64}\.json$/.test(f))
-      .map(async (f) => ({ f, time: (await stat(join(dir, f))).mtimeMs })),
-  );
+  const ranked = [];
+  for (const f of files) {
+    if (!/^[a-f0-9]{64}\.json$/.test(f)) continue;
+    const info = await stat(join(dir, f)).catch(() => undefined);
+    if (info) ranked.push({ f, time: info.mtimeMs });
+  }
   ranked.sort((a, b) => b.time - a.time);
   await Promise.all(
     ranked
       .filter(
         (f, i) =>
-          i >= (retentionDays === 30 ? 300 : 30) ||
-          Date.now() - f.time > retentionDays * 86400000,
+          i >= maxEntries || Date.now() - f.time > retentionDays * 86400000,
       )
       .map((f) => rm(join(dir, f.f), { force: true })),
   );

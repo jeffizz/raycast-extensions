@@ -1,0 +1,359 @@
+import { Action, ActionPanel, Detail, useNavigation } from "@raycast/api";
+import { useRef, useState } from "react";
+import { usePromise } from "@raycast/utils";
+import type { Example, Word } from "../core/model";
+import { uid } from "../core/model";
+import { exampleCell, highlightExample } from "../core/example-markdown";
+import { md } from "../core/presentation";
+import { autoBackup, report, store } from "../runtime";
+import { speakTexts } from "../speech";
+import { generate, getConfig } from "./client";
+import { generationInput } from "./duplicates";
+import type { Candidate } from "./core";
+
+export async function saveFirstExamples(
+  libraryId: string,
+  word: Word,
+  senseId: string,
+  items: Candidate[],
+) {
+  const seen = new Set<string>();
+  const examples: Example[] = [];
+  for (const { french, translation } of items) {
+    if (!french?.trim() || !translation?.trim()) continue;
+    const key = french.trim().normalize("NFC").toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    examples.push({ id: uid(), senseId, french, translation });
+  }
+  if (!examples.length) throw Error("No usable examples were returned.");
+  const latest = await store.loadWordContent(word.id);
+  if (latest.libraryId !== libraryId) throw Error("The library changed.");
+  if (latest.words[0].examples.length) return latest.words[0];
+  const originalSense = word.senses.find(({ id }) => id === senseId);
+  await store.updateWord(
+    word.id,
+    (current) => {
+      if (
+        current.examples.length ||
+        current.word !== word.word ||
+        JSON.stringify(current.senses.find(({ id }) => id === senseId)) !==
+          JSON.stringify(originalSense)
+      )
+        throw Error("The word changed. Try again.");
+      current.examples = examples;
+    },
+    libraryId,
+  );
+  void autoBackup();
+  return { ...latest.words[0], examples };
+}
+
+export async function loadStudyExamples(
+  wordId: string,
+  libraryId: string,
+  signal: AbortSignal,
+  selectedSenseId?: string,
+  generateIfEmpty = true,
+) {
+  const snapshot = await store.loadWordContent(wordId);
+  if (snapshot.libraryId !== libraryId) throw Error("The library changed.");
+  const word = snapshot.words[0];
+  if (word.examples.length || !generateIfEmpty) return word;
+  const sense = studySense(word, selectedSenseId);
+  if (!sense) return word;
+  const config = await getConfig();
+  signal.throwIfAborted();
+  const result = await generate(
+    config,
+    "examples",
+    generationInput(word.word, word, "examples", sense.id, false),
+    signal,
+  );
+  signal.throwIfAborted();
+  return saveFirstExamples(libraryId, word, sense.id, result.items);
+}
+
+const studySense = (word: Word, senseId?: string) =>
+  word.senses.find(({ id }) => id === senseId) ?? word.senses[0];
+const noteTasks = ["mnemonic", "collocations", "family"] as const;
+type NoteTask = (typeof noteTasks)[number];
+const noteLabels = {
+  mnemonic: "Mnemonic",
+  collocations: "Collocations",
+  family: "Word Family",
+};
+
+function noteInput(word: Word, task: NoteTask, selectedSenseId?: string) {
+  const sense = studySense(word, selectedSenseId);
+  return task === "family"
+    ? JSON.stringify({
+        word: word.word,
+        senses: sense ? [{ pos: sense.pos, zh: sense.zh, en: sense.en }] : [],
+      })
+    : generationInput(word.word, word, task, sense?.id ?? "", false);
+}
+
+async function localNotes(
+  word: Word,
+  libraryId: string,
+  selectedSenseId?: string,
+) {
+  const activeSense = studySense(word, selectedSenseId)?.id;
+  const notes: Partial<Record<NoteTask, string>> = {};
+  if (word.mnemonic?.trim()) notes.mnemonic = md(word.mnemonic);
+  const collocations = word.collocationEntries?.filter(
+    ({ senseId }) => !senseId || senseId === activeSense,
+  );
+  if (collocations?.length)
+    notes.collocations = collocations
+      .map(({ pattern, meaning }) => "- " + md(pattern) + " · " + md(meaning))
+      .join("\n");
+  else if (word.collocations?.trim())
+    notes.collocations = md(word.collocations);
+  const links = (word.familyLinks ?? [])
+    .filter(({ senseId }) => senseId === activeSense)
+    .slice(0, 12);
+  // Read only a bounded number of linked words, never the vocabulary index.
+  for (const link of links) {
+    const target = await store
+      .loadWordContent(link.targetWordId)
+      .catch(() => undefined);
+    const member =
+      target?.libraryId === libraryId ? target.words[0] : undefined;
+    if (!member || member.archived) continue;
+    notes.family =
+      (notes.family ? notes.family + "\n" : "") +
+      "- " +
+      md(member.word) +
+      " · " +
+      md(link.description);
+  }
+  return notes;
+}
+
+async function readNote(
+  word: Word,
+  task: NoteTask,
+  signal: AbortSignal,
+  cacheOnly: boolean,
+  selectedSenseId?: string,
+) {
+  const config = await getConfig();
+  signal.throwIfAborted();
+  const result = await generate(
+    config,
+    task,
+    noteInput(word, task, selectedSenseId),
+    signal,
+    false,
+    false,
+    cacheOnly,
+  );
+  return result.items
+    .map(
+      (item) =>
+        "- " +
+        [item.headword, item.pattern, item.meaning, item.zh, item.text]
+          .filter((value): value is string => !!value)
+          .map(md)
+          .join(" · "),
+    )
+    .join("\n");
+}
+
+const digits = ["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const;
+
+export function StudyWord({
+  wordId,
+  libraryId,
+  selectedSenseId,
+  renderWordActions,
+  backTitle = "Back to Practice",
+}: {
+  backTitle?: string;
+  wordId: string;
+  libraryId: string;
+  selectedSenseId?: string;
+  renderWordActions: (
+    word: Word,
+    senseId: string | undefined,
+    refresh: () => Promise<void>,
+  ) => React.ReactElement;
+}) {
+  const { pop } = useNavigation();
+  const abortable = useRef<AbortController | null>(null);
+  const allowInitialGeneration = useRef(true);
+  const {
+    data: word,
+    isLoading,
+    error,
+    revalidate,
+  } = usePromise(
+    (id: string, lib: string) =>
+      loadStudyExamples(
+        id,
+        lib,
+        abortable.current!.signal,
+        selectedSenseId,
+        allowInitialGeneration.current,
+      ),
+    [wordId, libraryId],
+    { abortable },
+  );
+  const notesAbort = useRef<AbortController | null>(null);
+  const [fetched, setFetched] = useState<Partial<Record<NoteTask, string>>>({});
+  const [preview, setPreview] = useState<Example[]>([]);
+  const { isLoading: notesLoading } = usePromise(
+    async (word: Word | undefined) => {
+      if (!word) return {};
+      const signal = notesAbort.current!.signal;
+      const result = await localNotes(word, libraryId, selectedSenseId);
+      if (signal.aborted) return result;
+      setFetched(result);
+      const cacheOnly = !allowInitialGeneration.current;
+      const sense = studySense(word, selectedSenseId);
+      const failures: string[] = [];
+      if (
+        sense &&
+        word.examples.length &&
+        !word.examples.some((example) => example.senseId === sense.id)
+      ) {
+        try {
+          const response = await generate(
+            await getConfig(),
+            "examples",
+            generationInput(word.word, word, "examples", sense.id, false),
+            signal,
+            false,
+            false,
+            cacheOnly,
+          );
+          if (!signal.aborted)
+            setPreview(
+              response.items.flatMap((item, index) =>
+                item.french && item.translation
+                  ? [
+                      {
+                        id: "preview-" + index,
+                        senseId: sense.id,
+                        french: item.french,
+                        translation: item.translation,
+                      },
+                    ]
+                  : [],
+              ),
+            );
+        } catch {
+          failures.push("Examples");
+        }
+      }
+      for (const task of noteTasks) {
+        if (signal.aborted) break;
+        if (result[task]) continue;
+        try {
+          const text = await readNote(
+            word,
+            task,
+            signal,
+            cacheOnly,
+            selectedSenseId,
+          );
+          if (!signal.aborted && text)
+            setFetched((previous) => ({ ...previous, [task]: text }));
+        } catch {
+          failures.push(noteLabels[task]);
+        }
+      }
+      if (!signal.aborted && !cacheOnly && failures.length)
+        await report(Error("Could not fetch: " + failures.join(", ")));
+      return result;
+    },
+    [word],
+    { execute: !!word, abortable: notesAbort },
+  );
+
+  const sense = word && studySense(word, selectedSenseId);
+  const savedExamples =
+    word?.examples.filter((example) => example.senseId === sense?.id) ?? [];
+  const examples = savedExamples.length ? savedExamples : preview;
+  const refresh = async () => {
+    allowInitialGeneration.current = false;
+    notesAbort.current?.abort();
+    setPreview([]);
+    setFetched({});
+    await revalidate();
+  };
+  const rows = examples.map((example, i) => {
+    return (
+      "| " +
+      (i + 1) +
+      " | " +
+      highlightExample(example.french, word?.word ?? "") +
+      " | " +
+      exampleCell(example.translation) +
+      " |"
+    );
+  });
+  const table = [
+    "| # | French | Chinese |",
+    "| --- | --- | --- |",
+    ...rows,
+  ].join("\n");
+
+  return (
+    <Detail
+      navigationTitle="Study This Word"
+      isLoading={isLoading || notesLoading}
+      markdown={
+        error
+          ? md(error.message)
+          : !word
+            ? ""
+            : [
+                [
+                  "**" + md(word.word) + "**",
+                  sense?.pos && md(sense.pos),
+                  sense?.zh && md(sense.zh),
+                  sense?.en && md(sense.en),
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+                examples.length
+                  ? savedExamples.length
+                    ? table
+                    : "AI examples · Not saved\n\n" + table
+                  : "No saved examples for this sense.",
+                ...noteTasks.map((task) =>
+                  fetched[task]
+                    ? "### " + noteLabels[task] + "\n\n" + fetched[task]
+                    : "",
+                ),
+              ]
+                .filter(Boolean)
+                .join("\n\n")
+      }
+      actions={
+        <ActionPanel>
+          {examples.map(({ id, french }, i) => (
+            <Action
+              key={id}
+              title={"Speak Example " + (i + 1)}
+              shortcut={
+                i < digits.length
+                  ? { modifiers: ["cmd"], key: digits[i] }
+                  : undefined
+              }
+              onAction={() => speakTexts([french]).catch(report)}
+            />
+          ))}
+          {word && renderWordActions(word, sense?.id, refresh)}
+          <Action title={backTitle} onAction={pop} />
+          {error && (
+            <Action title="Retry" onAction={() => revalidate().catch(report)} />
+          )}
+        </ActionPanel>
+      }
+    />
+  );
+}

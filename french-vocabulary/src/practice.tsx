@@ -16,6 +16,9 @@ import {
   preparedChoices,
   readChoiceMaterial,
 } from "./ai/choice-preparation";
+import { StudyWord, loadStudyExamples } from "./ai/study-examples";
+import { exampleHint } from "./core/example-hint";
+import { choiceSense } from "./core/reinforcement";
 import { AIWordActions } from "./ai/workflow";
 import { RelatedConfusionGroups } from "./components/related-confusion-groups";
 import { ReinforcementQuestion } from "./components/reinforcement-question";
@@ -694,6 +697,7 @@ function ActivePracticeSession({
       !aiChoices ||
       !choicesEnabled ||
       preparation.current ||
+      hintRequest.current ||
       preparationCalls.current >= 2 ||
       preparationChecks.current.size >= 8 ||
       ending.current
@@ -865,6 +869,20 @@ function ActivePracticeSession({
   );
   const submissionVersion = useRef(0);
   const current = queue[index];
+  const [hintState, setHint] = useState<{
+    questionId: string;
+    french: string;
+    translation: string;
+  }>();
+  const hint = hintState?.questionId === current?.id ? hintState : undefined;
+  const hintRequest = useRef<AbortController | undefined>(undefined);
+  useEffect(() => {
+    setHint(undefined);
+    return () => {
+      hintRequest.current?.abort();
+      hintRequest.current = undefined;
+    };
+  }, [current?.id]);
   const q =
     current && wordUpdates[current.word.id]
       ? { ...current, word: wordUpdates[current.word.id] }
@@ -1065,6 +1083,18 @@ function ActivePracticeSession({
       <ReinforcementQuestion
         word={challenge.word.word}
         onSpeak={() => speakWord(challenge.word)}
+        example={(() => {
+          const sense = choiceSense(
+            challenge.word,
+            preferences().languageMode === "en-only",
+          );
+          return (
+            sense &&
+            challenge.word.examples.find(
+              (example) => example.senseId === sense.id,
+            )
+          );
+        })()}
         correctId={challenge.word.id}
         onEnd={finish}
         choices={challenge.choices}
@@ -1469,6 +1499,72 @@ function ActivePracticeSession({
         </ActionPanel.Submenu>
       )}
       {layoutAction}
+      {listLayout && !revealed && q.mode === "meaning" && !hint && (
+        <Action
+          title="Show Example Hint"
+          shortcut={{ modifiers: ["cmd"], key: "h" }}
+          onAction={async () => {
+            if (hintRequest.current || ending.current) return;
+            const controller = new AbortController();
+            preparation.current?.abort();
+            hintRequest.current = controller;
+            try {
+              const word = await loadStudyExamples(
+                q.word.id,
+                sessionLibraryId,
+                controller.signal,
+              );
+              const example = exampleHint(word);
+              if (!controller.signal.aborted && example)
+                setHint({
+                  questionId: q.id,
+                  french: example.french,
+                  translation: example.translation,
+                });
+            } catch (error) {
+              if (!controller.signal.aborted) await report(error);
+            } finally {
+              if (hintRequest.current === controller)
+                hintRequest.current = undefined;
+            }
+          }}
+        />
+      )}
+      {revealed && q.mode === "meaning" && (
+        <Action
+          title="Study This Word"
+          onAction={() => {
+            if (hintRequest.current) {
+              void showToast({ title: "Example request in progress" });
+              return;
+            }
+            preparation.current?.abort();
+            push(
+              <StudyWord
+                wordId={q.word.id}
+                libraryId={sessionLibraryId}
+                selectedSenseId={
+                  listLayout
+                    ? (q.word.senses.find(
+                        (sense, i) =>
+                          (i === 0
+                            ? q.id
+                            : JSON.stringify([q.id, sense.id])) === selected,
+                      )?.id ?? q.word.senses[0]?.id)
+                    : q.sense?.id
+                }
+                renderWordActions={(word, senseId, refresh) => (
+                  <AIWordActions
+                    word={word}
+                    selectedSenseId={senseId}
+                    onSaved={refresh}
+                  />
+                )}
+              />,
+            );
+          }}
+        />
+      )}
       {revealed && q.mode === "meaning" && (
         <ActionPanel.Section title="Rate Recall">
           <Action
@@ -1642,6 +1738,15 @@ function ActivePracticeSession({
                   )
                 }
               />
+              {listLayout && i === index && hint && rowId === item.id && (
+                <List.Item
+                  id={JSON.stringify([q.id, "example-hint"])}
+                  title={hint.french}
+                  subtitle={revealed ? hint.translation : undefined}
+                  icon={Icon.Document}
+                  actions={actions}
+                />
+              )}
               {listLayout &&
                 i === index &&
                 meaningSpelling &&

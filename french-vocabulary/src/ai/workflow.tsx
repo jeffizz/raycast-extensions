@@ -38,6 +38,7 @@ import {
 } from "./duplicates";
 import { WordFamily } from "./family-view";
 import { familyMatchBatch, familyMatchKey } from "./family";
+import { saveFirstExamples } from "./study-examples";
 import { candidateSaveSummary, saveAI, separateSenseHeadword } from "./save";
 import { md } from "../core/presentation";
 import { stopSpeech } from "../speech";
@@ -323,6 +324,15 @@ function GenerateForm({
         false,
         searchSources,
       );
+      const reviewWord =
+        task === "examples" && word && !word.examples.length && values.sense
+          ? await saveFirstExamples(
+              data.lib.libraryId,
+              word,
+              values.sense,
+              result.items,
+            )
+          : word;
       const reviewPage = (
         <CandidateReview
           result={result}
@@ -331,7 +341,7 @@ function GenerateForm({
           onChangeOptions={
             switchActions && !direct ? () => setReview(undefined) : undefined
           }
-          word={word}
+          word={reviewWord}
           group={group}
           spelling={spelling}
           task={task}
@@ -557,12 +567,70 @@ function CandidateReview({
     setValue: setSeparatePronominal,
     isLoading: preferenceLoading,
   } = useLocalStorage<boolean>("ai-separate-pronominal", true);
+  const [editedWord, setEditedWord] = useState<Word>();
   const [currentResult, setCurrentResult] = useState(result);
   const [items, setItems] = useState(result.items);
   const [selected, setSelected] = useState<number[]>([]);
   const [targets, setTargets] = useState<Record<number, string>>({});
   const [allowNew, setAllowNew] = useState<Record<number, boolean>>({});
-  const matchFor = (c: Candidate) => candidateMatch(c, word, task, senseId);
+  const displayedWord = editedWord ?? word;
+  const matchFor = (c: Candidate) =>
+    candidateMatch(c, displayedWord, task, senseId);
+  const editExample = async (id: string, candidate?: Candidate) => {
+    if (!displayedWord || busy) return;
+    const old = displayedWord.examples.find((example) => example.id === id);
+    if (!old) return;
+    setBusy(true);
+    try {
+      if (
+        !(await confirmAlert({
+          title: candidate ? "Replace Saved Example?" : "Delete Saved Example?",
+          message:
+            old.french.slice(0, 100) +
+            (candidate ? "\n→ " + candidate.french?.slice(0, 100) : ""),
+          primaryAction: {
+            title: candidate ? "Replace Example" : "Delete Example",
+          },
+        }))
+      )
+        return;
+      let examples = displayedWord.examples;
+      await store.updateWord(
+        displayedWord.id,
+        (current) => {
+          if (
+            JSON.stringify(
+              current.examples.find((example) => example.id === id),
+            ) !== JSON.stringify(old)
+          )
+            throw Error(
+              "The example changed. Reopen the review and try again.",
+            );
+          const french = candidate?.french?.trim();
+          const translation = candidate?.translation?.trim();
+          if (candidate && (!french || !translation))
+            throw Error("An example needs French and Chinese text.");
+          examples =
+            french && translation
+              ? current.examples.map((example) =>
+                  example.id === id
+                    ? { ...example, french, translation }
+                    : example,
+                )
+              : current.examples.filter((example) => example.id !== id);
+          current.examples = examples;
+        },
+        libraryId,
+      );
+      setEditedWord({ ...displayedWord, examples });
+      void autoBackup();
+      await onSaved?.();
+    } catch (error) {
+      await report(error);
+    } finally {
+      setBusy(false);
+    }
+  };
   const covered = (c: Candidate, i: number) =>
     matchFor(c)?.status === "equivalent" && !allowNew[i] && !targets[i];
   const [collection, setCollection] = useState("");
@@ -725,7 +793,7 @@ function CandidateReview({
       />
     </>
   );
-  const existing = existingContentPreview(word, task, senseId);
+  const existing = existingContentPreview(displayedWord, task, senseId);
   return (
     <List
       isLoading={busy}
@@ -760,7 +828,17 @@ function CandidateReview({
               title={title}
               subtitle={subtitle}
               detail={<List.Item.Detail markdown={markdown} />}
-              actions={<ActionPanel>{common}</ActionPanel>}
+              actions={
+                <ActionPanel>
+                  {common}
+                  {task === "examples" && (
+                    <Action
+                      title="Delete Saved Example"
+                      onAction={() => editExample(id)}
+                    />
+                  )}
+                </ActionPanel>
+              }
             />
           ))}
         </List.Section>
@@ -907,6 +985,19 @@ function CandidateReview({
                       )
                     }
                   />
+                  {task === "examples" &&
+                    existing &&
+                    existing.rows.length > 0 && (
+                      <ActionPanel.Submenu title="Replace Saved Example">
+                        {existing.rows.map(({ id, title }) => (
+                          <Action
+                            key={id}
+                            title={title.slice(0, 100)}
+                            onAction={() => editExample(id, c)}
+                          />
+                        ))}
+                      </ActionPanel.Submenu>
+                    )}
                   {word && task === "senses" && (
                     <ActionPanel.Submenu title="Replace Existing Sense">
                       <Action

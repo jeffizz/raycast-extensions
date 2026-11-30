@@ -120,6 +120,12 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
 ## Learning invariants
 
 - Recall dimensions have independent schedules. Copy Spelling/reinforcement must not create normal FSRS ratings.
+- Recall Meaning list hints sample one sentence from the earliest sense with saved examples, then fall back to unassigned examples.
+  Keep only the current hint; show its translation after reveal. First generation writes one word only when it has no saved examples.
+  Multiple-choice hints use saved examples for the actual answer sense only and never generate examples.
+  Study This Word loads missing notes sequentially on open, preferring saved data and then the shared AI tool cache.
+  Examples, Mnemonic, Collocations and Word Family each have a bounded local disk cache (90 days, 400 entries).
+  Never persist study previews except the first examples for an otherwise empty word.
 - Preserve current session order, answer/reveal state and progress during unrelated content/relationship edits.
   Archive/global practice exclusions apply independently of source filters.
 - Recall Meaning reinforcement is configurable (Again 0–3, Hard 0–2; defaults 2/1). Both zero clears the queue.
