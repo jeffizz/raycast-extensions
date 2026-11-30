@@ -8,7 +8,11 @@ import { md } from "../core/presentation";
 import { autoBackup, report, store } from "../runtime";
 import { speakTexts } from "../speech";
 import { generate, getConfig } from "./client";
-import { generationInput } from "./duplicates";
+import {
+  candidateMatch,
+  generationInput,
+  sameSenseHeadword,
+} from "./duplicates";
 import type { Candidate } from "./core";
 
 export async function saveFirstExamples(
@@ -204,6 +208,7 @@ export function StudyWord({
   const notesAbort = useRef<AbortController | null>(null);
   const [fetched, setFetched] = useState<Partial<Record<NoteTask, string>>>({});
   const [preview, setPreview] = useState<Example[]>([]);
+  const [senseCandidates, setSenseCandidates] = useState<Candidate[]>([]);
   const { isLoading: notesLoading } = usePromise(
     async (word: Word | undefined) => {
       if (!word) return {};
@@ -265,6 +270,22 @@ export function StudyWord({
           failures.push(noteLabels[task]);
         }
       }
+      if (!signal.aborted) {
+        try {
+          const response = await generate(
+            await getConfig(),
+            "senses",
+            generationInput(word.word, word, "senses", sense?.id ?? "", false),
+            signal,
+            false,
+            false,
+            cacheOnly,
+          );
+          if (!signal.aborted) setSenseCandidates(response.items);
+        } catch {
+          failures.push("Other Senses");
+        }
+      }
       if (!signal.aborted && !cacheOnly && failures.length)
         await report(Error("Could not fetch: " + failures.join(", ")));
       return result;
@@ -282,6 +303,7 @@ export function StudyWord({
     notesAbort.current?.abort();
     setPreview([]);
     setFetched({});
+    setSenseCandidates([]);
     await revalidate();
   };
   const rows = examples.map((example, i) => {
@@ -300,6 +322,37 @@ export function StudyWord({
     "| --- | --- | --- |",
     ...rows,
   ].join("\n");
+
+  const senseLine = ({ pos, zh, en }: Pick<Candidate, "pos" | "zh" | "en">) =>
+    "- " +
+    [pos, zh, en]
+      .filter((value): value is string => !!value?.trim())
+      .map(md)
+      .join(" · ");
+  const otherSenses = word?.senses.filter(({ id }) => id !== sense?.id) ?? [];
+  const newSenses = word
+    ? senseCandidates.filter(
+        (candidate) =>
+          (!candidate.headword ||
+            sameSenseHeadword(candidate.headword, word.word)) &&
+          candidateMatch(candidate, word, "senses")?.status !== "equivalent",
+      )
+    : [];
+  const otherSensesMarkdown = [
+    "### Other Senses",
+    otherSenses.length
+      ? "**Saved**\n\n" + otherSenses.map(senseLine).join("\n")
+      : "",
+    newSenses.length
+      ? "**AI Candidates · Not Saved**\n\n" +
+        newSenses.map(senseLine).join("\n")
+      : "",
+    !otherSenses.length && !newSenses.length && !notesLoading
+      ? "No other senses to show."
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
   return (
     <Detail
@@ -329,6 +382,7 @@ export function StudyWord({
                     ? "### " + noteLabels[task] + "\n\n" + fetched[task]
                     : "",
                 ),
+                otherSensesMarkdown,
               ]
                 .filter(Boolean)
                 .join("\n\n")
