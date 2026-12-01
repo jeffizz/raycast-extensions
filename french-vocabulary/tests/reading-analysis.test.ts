@@ -13,6 +13,7 @@ import {
   readingExample,
   readingSentences,
 } from "../src/ai/reading-analysis";
+import { readingChatContext } from "../src/ai/reading-chat-context";
 import { ReadingHistory } from "../src/ai/reading-history";
 import {
   lookupReadingWords,
@@ -84,6 +85,42 @@ const source = {
   model: "Fixture",
   generatedAt: "2025-01-01T00:00:00.000Z",
 };
+
+test("reading follow-ups preserve the source and honor the AI history window and byte budget", () => {
+  const excerpt = { text: original, analysis };
+  const turns = [
+    { id: "old", question: "Old?", answer: "字".repeat(5000) },
+    { id: "new", question: "Recent?", answer: "Recent answer." },
+  ];
+  const result = readingChatContext(excerpt, "Why en?", turns, 3);
+  assert.deepEqual(
+    result.history.map((turn) => turn.id),
+    ["new"],
+  );
+  assert.ok(Buffer.byteLength(result.input) <= 12000);
+  const input = JSON.parse(result.input);
+  assert.equal(input.original, original);
+  assert.equal(input.translation, analysis.translation);
+  assert.equal(input.question, "Why en?");
+  assert.deepEqual(input.grammar, analysis.grammar);
+  assert.deepEqual(input.history, [
+    { question: "Recent?", answer: "Recent answer." },
+  ]);
+  assert.deepEqual(
+    readingChatContext(excerpt, "Why en?", turns, 0).history,
+    [],
+  );
+  assert.deepEqual(
+    parseCandidates('{"items":[{"text":"One reply"}]}', "reading-chat"),
+    [{ text: "One reply" }],
+  );
+  assert.throws(() =>
+    parseCandidates(
+      '{"items":[{"text":"One"},{"text":"Two"}]}',
+      "reading-chat",
+    ),
+  );
+});
 
 test("reading checks input and keeps a validated original source sentence", () => {
   assert.deepEqual(inspectReadingInput(original), {

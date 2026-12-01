@@ -27,6 +27,7 @@ import {
   readingQuoteOccurs,
 } from "./reading-analysis";
 import type { ReadingRecord } from "./reading-history";
+import { ReadingChatView } from "./reading-chat-view";
 import {
   lookupReadingWords,
   READING_WORD_BYTES,
@@ -564,6 +565,14 @@ export function ReadingResults({ record }: { record: ReadingRecord }) {
                   return speakTexts([record.text], {
                     elevenOnly: route === "elevenlabs",
                   }).catch(report);
+                }}
+              />
+              <Action
+                title="Chat About This Text"
+                icon={Icon.Message}
+                onAction={() => {
+                  stopSpeech();
+                  push(<ReadingChatView record={record} />);
                 }}
               />
               <Action.CopyToClipboard

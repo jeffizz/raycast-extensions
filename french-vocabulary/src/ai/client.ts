@@ -97,6 +97,7 @@ export async function generate(
   const quiz = task === "multiple-choice";
   const cacheable =
     task !== "chat" &&
+    task !== "reading-chat" &&
     task !== "reading" &&
     task !== "collocation-example" &&
     !quiz;

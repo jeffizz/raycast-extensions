@@ -28,6 +28,8 @@ New analyses accept up to 1,000 characters and 12 sentences; longer excerpts are
 
 Read the translation, grammar and pronoun references, contextual TCF study vocabulary, and fixed expressions. Review matches against the current vocabulary library before saving. Saving the verified original sentence with a vocabulary sense is optional. Saving a collocation requires an active word, a selected sense, and a French example with its Chinese translation. Explicitly choose the verified original sentence or generate a new everyday example; generation sends the pattern and chosen sense, not the original passage. Explicit vocabulary saves follow the normal vocabulary backup settings.
 
+From the **Original and Translation** row, choose **Actions → Chat About This Text**. Type a follow-up and press Return to send the excerpt, bounded analysis notes, your question, and the recent turns shown under **Next Request Context** to the configured AI provider. **AI History Window** defaults to 3 turns and can be reduced to 0; the excerpt is still sent. **Hide History List** shows the reply at full width. The latest 20 replies stay in the open chat only; nothing is added to reading history, the AI cache, or WebDAV.
+
 Open **Reading History** to search original text, translations, and extracted headwords, sort by date, or reopen an analysis without making another AI request. The latest 500 saved analyses are stored in a separate local database and are not included in WebDAV backups.
 
 ## Headword Maintenance

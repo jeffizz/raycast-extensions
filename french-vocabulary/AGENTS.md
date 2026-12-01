@@ -93,6 +93,8 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
   Send only the explicitly confirmed excerpt through the configured AI transport.
   Never put readings in the generation cache or WebDAV. Keep one history page and one analysis in Node;
   resolve only the bounded candidate headwords and save through targeted, guarded word transactions.
+  Reading follow-up chat keeps at most 20 turns in the open view only, with a 12 KB request budget.
+  Show which turns the next explicit send includes; never cache or back up reading chat messages.
 - Word Family matches a batch of candidates in one vocabulary scan, retaining only requested hits.
   Do not replace this with repeated full scans or a persistent whole-library alias index.
 - Collection-selection mode checks are memoized against selection and collection changes.
