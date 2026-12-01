@@ -25,6 +25,20 @@ import { newWord } from "../src/core/model";
 import { candidateSense } from "../src/ai/core";
 import { Store, sqlite } from "../src/core/sqlite";
 
+test("collocation generation requires one short example with a translation", () => {
+  const item = {
+    french: "Je tiens compte du contexte.",
+    translation: "我会考虑上下文。",
+  };
+  const parse = (items: unknown[]) =>
+    parseCandidates(JSON.stringify({ items }), "collocation-example");
+  assert.deepEqual(parse([item]), [item]);
+  assert.throws(() => parse([item, item]));
+  assert.throws(() => parse([{ ...item, translation: " " }]));
+  assert.throws(() => parse([{ ...item, french: "Je tiens compte de qch." }]));
+  assert.match(instruction("collocation-example"), /everyday A2–B1/);
+});
+
 const original = "Je vois la porte. J’en parle souvent.";
 const candidate = {
   headword: "parler",

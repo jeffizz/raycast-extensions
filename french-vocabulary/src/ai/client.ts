@@ -95,7 +95,11 @@ export async function generate(
     );
   const independent = task === "examples" || task === "collocations";
   const quiz = task === "multiple-choice";
-  const cacheable = task !== "chat" && task !== "reading" && !quiz;
+  const cacheable =
+    task !== "chat" &&
+    task !== "reading" &&
+    task !== "collocation-example" &&
+    !quiz;
   const tokens = quiz ? 192 : task === "reading" ? 6000 : 3000;
   const log = (
     provider: string,

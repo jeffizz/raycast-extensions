@@ -234,6 +234,10 @@ export async function saveReadingCollocation(
   example: ReadingExample,
   replaceId?: string,
 ) {
+  if (!example.french.trim() || !example.translation.trim())
+    throw Error(
+      "A collocation requires a French example and its Chinese translation.",
+    );
   await store.updateWord(
     snapshot.id,
     (word) => {
