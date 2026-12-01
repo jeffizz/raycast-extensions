@@ -1,0 +1,138 @@
+import { chmod, mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { now, uid } from "../core/model";
+import { sql, sqlite } from "../core/sqlite";
+import { readingQuoteKey, type ReadingAnalysis } from "./reading-analysis";
+
+export const READING_HISTORY_PAGE = 30;
+const MAX_HISTORY = 500;
+type HistoryOrder = "recent" | "oldest";
+export type ReadingRecord = {
+  id: string;
+  at: string;
+  text: string;
+  analysis: ReadingAnalysis;
+  provider: string;
+  model: string;
+};
+
+export class ReadingHistory {
+  private ready?: Promise<void>;
+  private path: string;
+  constructor(private readonly root: string) {
+    this.path = join(root, "reading-history.sqlite");
+  }
+
+  private init() {
+    return (this.ready ??= (async () => {
+      await mkdir(this.root, { recursive: true, mode: 0o700 });
+      await sqlite(
+        this.path,
+        `PRAGMA secure_delete=ON;
+        CREATE TABLE IF NOT EXISTS readings(id TEXT PRIMARY KEY, at TEXT NOT NULL, excerpt TEXT NOT NULL, translation TEXT NOT NULL, search TEXT NOT NULL, data TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS reading_history_date ON readings(at, id);`,
+      );
+      await chmod(this.path, 0o600);
+    })().catch((error) => {
+      this.ready = undefined;
+      throw error;
+    }));
+  }
+
+  async save(value: Omit<ReadingRecord, "id" | "at">) {
+    await this.init();
+    const row = { ...value, id: uid(), at: now() };
+    const search = readingQuoteKey(
+      [
+        row.text,
+        row.analysis.translation,
+        ...row.analysis.vocabulary.map((item) => item.headword),
+        ...row.analysis.collocations.map((item) => item.headword),
+      ].join(" "),
+    );
+    await sqlite(
+      this.path,
+      `PRAGMA secure_delete=ON; BEGIN IMMEDIATE;
+      INSERT INTO readings VALUES(${sql(row.id)},${sql(row.at)},${sql(row.text.slice(0, 240))},${sql(row.analysis.translation.slice(0, 180))},${sql(search)},${sql(JSON.stringify(row))});
+      DELETE FROM readings WHERE id IN (SELECT id FROM readings ORDER BY at DESC, id DESC LIMIT -1 OFFSET ${MAX_HISTORY});
+      COMMIT;`,
+    );
+    return row;
+  }
+
+  async findOriginal(text: string, signal?: AbortSignal) {
+    await this.init();
+    const rows = JSON.parse(
+      (await sqlite(
+        this.path,
+        `
+      SELECT id, data ->> '$.text' AS original FROM readings
+      WHERE data ->> '$.text' = ${sql(text.trim())}
+        OR instr(search,${sql(readingQuoteKey(text))})=1
+      ORDER BY (data ->> '$.text' = ${sql(text.trim())}) DESC,
+        length(CAST(data ->> '$.text' AS BLOB)), at DESC, id DESC
+      LIMIT 12;`,
+        true,
+        "json",
+        { signal, maxBytes: 512000 },
+      )) || "[]",
+    ) as { id: string; original: string }[];
+    const key = readingQuoteKey(text);
+    return rows.find((row) => readingQuoteKey(row.original) === key)?.id;
+  }
+
+  async page(
+    query: string,
+    order: HistoryOrder,
+    page: number,
+    signal?: AbortSignal,
+  ) {
+    await this.init();
+    const offset = page * READING_HISTORY_PAGE;
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(page))
+      throw Error("Invalid reading history page.");
+    const key = readingQuoteKey(query.slice(0, 6000));
+    const tokens = key.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+    const exact = `instr(search,${sql(key)})>0`;
+    const fuzzy =
+      tokens.length > 1 && tokens.length <= 12
+        ? [...new Set(tokens)]
+            .map((token) => `instr(search,${sql(token)})>0`)
+            .join(" AND ")
+        : "";
+    const direction = order === "oldest" ? "ASC" : "DESC";
+    const rows = JSON.parse(
+      (await sqlite(
+        this.path,
+        `
+      SELECT id, at, excerpt, translation FROM readings
+      WHERE ${exact}${fuzzy ? ` OR (${fuzzy})` : ""}
+      ORDER BY at ${direction}, id ${direction}
+      LIMIT ${READING_HISTORY_PAGE + 1} OFFSET ${offset};`,
+        true,
+        "json",
+        { signal, maxBytes: 192000 },
+      )) || "[]",
+    ) as { id: string; at: string; excerpt: string; translation: string }[];
+    return {
+      query,
+      order,
+      page,
+      rows: rows.slice(0, READING_HISTORY_PAGE),
+      hasNext: rows.length > READING_HISTORY_PAGE,
+    };
+  }
+
+  async read(id: string, signal?: AbortSignal) {
+    await this.init();
+    const raw = await sqlite(
+      this.path,
+      `SELECT data FROM readings WHERE id=${sql(id)};`,
+      true,
+      "list",
+      { signal, maxBytes: 120000 },
+    );
+    if (!raw) throw Error("This reading is no longer in history.");
+    return JSON.parse(raw) as ReadingRecord;
+  }
+}

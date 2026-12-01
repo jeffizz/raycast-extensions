@@ -17,6 +17,12 @@
       "mode": "view"
     },
     {
+      "name": "analyze-french-text",
+      "title": "Analyze French Text",
+      "description": "Preview and analyze a French excerpt, then review vocabulary and collocations",
+      "mode": "view"
+    },
+    {
       "name": "browse",
       "title": "Browse Vocabulary",
       "description": "Browse, annotate, compare, and select vocabulary for practice",

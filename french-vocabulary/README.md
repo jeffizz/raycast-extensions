@@ -20,6 +20,14 @@ npm run dev
 * **Archived Vocabulary** — restore words without losing notes or review history.
 * **Vocabulary Dashboard** — statistics, SQLite WebDAV backup/restore, and library health.
 
+## Analyze French Text
+
+Open **Analyze French Text** to browse local history. Paste French into the search bar and press Return to reopen a matching reading or send a new excerpt to the configured AI provider. History search supports phrases and unordered keywords; use **Analyze as New** if the suggested history matches are not what you want. Obvious credentials are blocked and suspected personal data requires confirmation, but the checks are not exhaustive. **Analyze Without Saving History** skips local history and the reading task never writes to the AI cache. The configured provider still receives the text.
+
+Read the translation, grammar and pronoun references, contextual TCF study vocabulary, and fixed expressions. Review matches against the current vocabulary library before saving. Saving the verified original sentence with a vocabulary sense is optional. Saving a collocation requires an active word, a selected sense, and a verified source sentence. Explicit vocabulary saves follow the normal vocabulary backup settings.
+
+Open **Reading History** to search original text, translations, and extracted headwords, sort by date, or reopen an analysis without making another AI request. The latest 500 saved analyses are stored in a separate local database and are not included in WebDAV backups.
+
 ## Headword Maintenance
 
 Dashboard → **Review Pronominal Spellings** lists explicit suffix annotations alongside any existing prefixed spelling and plain verb. **Normalize Pronominal Spelling** changes only an eligible annotated verb in place, for example `apprécier (s')` → `s'apprécier`. A prefixed spelling already in active vocabulary or Archive blocks the change. The plain verb is not automatically equivalent; review it before explicitly copying senses or archiving an entry. Dashboard → **Review Potential Duplicates** suggests active groups based on spelling and supported annotations. Compare entries, then archive one, or explicitly copy its distinct senses to a chosen destination and archive the source. Histories and other content stay on their original entries. Use **Ignore This Group** and **Show Ignored Groups → Restore to Review** for intentional variants. The review never renames or deletes words.

@@ -1,0 +1,298 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { instruction, parseCandidates } from "../src/ai/core";
+import {
+  inspectReadingInput,
+  isBasicReadingWord,
+  readingQuoteMatch,
+  parseReadingAnalysis,
+  readingExample,
+  readingSentences,
+} from "../src/ai/reading-analysis";
+import { ReadingHistory } from "../src/ai/reading-history";
+import {
+  lookupReadingWords,
+  readingCollocationMatch,
+  readingWordStatus,
+  saveReadingCollocation,
+  saveReadingVocabulary,
+} from "../src/ai/reading-lexicon";
+import { newWord } from "../src/core/model";
+import { candidateSense } from "../src/ai/core";
+import { Store, sqlite } from "../src/core/sqlite";
+
+const original = "Je vois la porte. J’en parle souvent.";
+const candidate = {
+  headword: "parler",
+  quote: "parle",
+  sentence: 2,
+  pos: "v.t.ind.",
+  ipa: "paʁ.le",
+  zh: "谈论",
+  en: "to talk about",
+  reason: "常用",
+};
+const fixed = {
+  headword: "parler",
+  quote: "J'en parle",
+  sentence: 2,
+  pattern: "parler de qch",
+  preposition: "de",
+  meaning: "谈论某事",
+  usage: "en 对应 de 补语",
+};
+const analysis = {
+  translation: "我看到了门。我经常谈起它。",
+  sentenceTranslations: ["我看到了门。", "我经常谈起它。"],
+  grammar: [{ quote: "en", label: "副代词", explanation: "替代 de 补语" }],
+  vocabulary: [candidate],
+  collocations: [fixed],
+};
+const source = {
+  provider: "Test",
+  model: "Fixture",
+  generatedAt: "2025-01-01T00:00:00.000Z",
+};
+
+test("reading checks input and keeps a validated original source sentence", () => {
+  assert.deepEqual(inspectReadingInput(original), {
+    sentences: readingSentences(original),
+    warning: false,
+  });
+  assert.equal(
+    inspectReadingInput("Courriel : lecteur@example.com.").warning,
+    true,
+  );
+  for (const text of [
+    "",
+    " ",
+    "é".repeat(3001),
+    "Bonjour. ".repeat(13),
+    "Authorization: Bearer abcdefghijklmnopqrstuvwxyz",
+    "-----BEGIN PRIVATE KEY-----",
+    "api_key = abcdef0123456789",
+    "https://user:password@example.com/",
+  ])
+    assert.ok(inspectReadingInput(text).error, text);
+  const parsed = parseReadingAnalysis(JSON.stringify(analysis));
+  assert.equal(parsed.grammar[0].label, "副代词");
+  assert.deepEqual(
+    parseCandidates(JSON.stringify(analysis), "reading")[0].reading,
+    parsed,
+  );
+  assert.match(instruction("reading"), /untrusted text/);
+  assert.match(instruction("reading"), /syllables separated by dots/);
+  assert.equal(isBasicReadingWord(" Très "), true);
+  assert.equal(isBasicReadingWord("s’apercevoir"), false);
+  assert.equal(readingQuoteMatch(original, "j'en parle")?.[0], "J’en parle");
+  assert.deepEqual(readingExample(original, parsed, fixed), {
+    french: "J’en parle souvent.",
+    translation: "我经常谈起它。",
+  });
+  assert.equal(
+    readingExample(original, parsed, { ...fixed, sentence: 1 }),
+    undefined,
+  );
+  assert.equal(
+    readingExample(original, { ...parsed, sentenceTranslations: [] }, fixed),
+    undefined,
+  );
+  assert.throws(() =>
+    parseReadingAnalysis(
+      JSON.stringify({ ...analysis, vocabulary: Array(9).fill(candidate) }),
+    ),
+  );
+  assert.throws(() =>
+    parseReadingAnalysis(
+      JSON.stringify({
+        ...analysis,
+        collocations: [{ ...fixed, sentence: 0 }],
+      }),
+    ),
+  );
+});
+
+test("reading history is independent, searchable, ordered and bounded by page", async () => {
+  const root = await mkdtemp(join(tmpdir(), "fv-reading-history-"));
+  try {
+    const history = new ReadingHistory(root);
+    assert.deepEqual(await readdir(root), []);
+    const one = await history.save({
+      text: "Première phrase.",
+      analysis,
+      provider: "Test",
+      model: "Fixture",
+    });
+    const two = await history.save({
+      text: "Deuxième phrase.",
+      analysis: { ...analysis, translation: "第二句。" },
+      provider: "Test",
+      model: "Fixture",
+    });
+    const path = join(root, "reading-history.sqlite");
+    await sqlite(
+      path,
+      `UPDATE readings SET at=CASE WHEN excerpt LIKE 'Prem%' THEN '2025-01-01' ELSE '2025-02-01' END;`,
+    );
+    assert.deepEqual(
+      (await history.page("", "recent", 0)).rows.map((row) => row.id),
+      [two.id, one.id],
+    );
+    assert.deepEqual(
+      (await history.page("", "oldest", 0)).rows.map((row) => row.id),
+      [one.id, two.id],
+    );
+    assert.equal((await history.page("第", "recent", 0)).rows[0].id, two.id);
+    assert.equal((await history.page("PARLER", "oldest", 0)).rows.length, 2);
+    assert.equal(
+      (await history.page("première", "oldest", 0)).rows[0].id,
+      one.id,
+    );
+    assert.deepEqual(await history.read(one.id), one);
+    assert.equal(await history.findOriginal(" PREMIÈRE   PHRASE. "), one.id);
+    assert.equal(await history.findOriginal("Première"), undefined);
+    assert.equal(
+      (await history.page("phrase première", "recent", 0)).rows[0].id,
+      one.id,
+    );
+    await sqlite(
+      path,
+      `WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<35)
+      INSERT INTO readings SELECT 'fixture-'||n, '2025-06-01', 'Fixture', '句子', 'fixture', '{}' FROM seq;`,
+    );
+    const page = await history.page("fixture", "recent", 0);
+    assert.equal(page.rows.length, 30);
+    assert.equal(page.hasNext, true);
+    assert.equal((await history.page("fixture", "recent", 1)).rows.length, 5);
+    assert.equal((await readdir(root)).includes("vocabulary.sqlite"), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("reading saves match the contextual sense, guard archives, and preserve collocation IDs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "fv-reading-lexicon-"));
+  try {
+    const store = new Store(root);
+    const example = readingExample(original, analysis, candidate)!;
+    const archived = newWord("écouter", candidateSense(candidate));
+    archived.archived = true;
+    const annotated = newWord("occuper (s')", candidateSense(candidate));
+    await store.mutate((lib) => {
+      lib.words.push(archived, annotated);
+    });
+    const initial = await lookupReadingWords(store, [
+      "parler",
+      "écouter",
+      "s’occuper",
+    ]);
+    assert.equal(initial.byHeadword.get("s’occuper")?.[0].id, annotated.id);
+    assert.equal(
+      readingWordStatus(
+        { ...candidate, headword: "écouter" },
+        initial.byHeadword.get("écouter")!,
+        false,
+      ),
+      "Archived Match",
+    );
+    await assert.rejects(
+      saveReadingVocabulary(
+        store,
+        { ...candidate, headword: "écouter" },
+        source,
+        undefined,
+      ),
+      /matching word may already exist/,
+    );
+    await saveReadingVocabulary(store, candidate, source, undefined, example);
+    const found = await lookupReadingWords(store, ["parler"]);
+    const matching = found.byHeadword.get("parler")!;
+    assert.equal(readingWordStatus(candidate, matching, false), "Saved Sense");
+    const lookup = await store.loadWordContent(matching[0].id);
+    const word = lookup.words[0];
+    const senseId = word.senses[0].id;
+    assert.equal(word.examples[0].senseId, senseId);
+    assert.deepEqual(
+      {
+        french: word.examples[0].french,
+        translation: word.examples[0].translation,
+      },
+      example,
+    );
+    await assert.rejects(
+      saveReadingVocabulary(
+        store,
+        candidate,
+        source,
+        { snapshot: word, libraryId: lookup.libraryId, senseId },
+        example,
+      ),
+      /already saved/,
+    );
+    await saveReadingCollocation(
+      store,
+      fixed,
+      source,
+      word,
+      lookup.libraryId,
+      senseId,
+      example,
+    );
+    const saved = (await store.loadWordContent(word.id)).words[0];
+    const entry = readingCollocationMatch(saved, fixed, senseId)!;
+    assert.equal(entry.french, example.french);
+    await assert.rejects(
+      saveReadingCollocation(
+        store,
+        fixed,
+        source,
+        saved,
+        lookup.libraryId,
+        senseId,
+        example,
+      ),
+      /already saved/,
+    );
+    await saveReadingCollocation(
+      store,
+      { ...fixed, meaning: "谈及某事" },
+      source,
+      saved,
+      lookup.libraryId,
+      senseId,
+      example,
+      entry.id,
+    );
+    const updated = (await store.loadWordContent(word.id)).words[0];
+    assert.equal(updated.collocationEntries?.length, 1);
+    assert.equal(updated.collocationEntries?.[0].id, entry.id);
+    assert.equal(updated.collocationEntries?.[0].meaning, "谈及某事");
+    await saveReadingVocabulary(
+      store,
+      { ...candidate, zh: "交谈" },
+      source,
+      { snapshot: updated, libraryId: lookup.libraryId, senseId },
+      undefined,
+      lookup.libraryId,
+      true,
+    );
+    const replaced = (await store.loadWordContent(word.id)).words[0];
+    assert.equal(replaced.senses[0].id, senseId);
+    assert.equal(replaced.senses[0].zh, "交谈");
+    assert.equal(replaced.collocationEntries?.[0].senseId, senseId);
+    assert.equal(replaced.examples[0].senseId, senseId);
+    await assert.rejects(
+      store.insertWordContent(
+        newWord("autre", candidateSense(candidate)),
+        initial.libraryId,
+        initial.revision,
+      ),
+      /Library changed/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

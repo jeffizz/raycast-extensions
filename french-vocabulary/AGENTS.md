@@ -87,6 +87,9 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
   page and one inline preview or detail row; cancel superseded queries and never append pages to the heap.
   Record one local per-word view on explicit inline expansion or speech from the detail pane, not per
   selection or replay from the expanded row; exclude view stats from backups.
+- Analyze French Text sends only the explicitly confirmed excerpt through the configured AI transport.
+  Never put readings in the generation cache or WebDAV. Keep one history page and one analysis in Node;
+  resolve only the bounded candidate headwords and save through targeted, guarded word transactions.
 - Word Family matches a batch of candidates in one vocabulary scan, retaining only requested hits.
   Do not replace this with repeated full scans or a persistent whole-library alias index.
 - Collection-selection mode checks are memoized against selection and collection changes.

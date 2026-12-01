@@ -702,13 +702,43 @@ export class Store {
     };
   }
 
-  async loadWordContent(id: string): Promise<Library> {
+  async insertWordContent(word: Word, libraryId: string, revision: number) {
+    await this.init();
+    const candidate = emptyLibrary();
+    candidate.words = [word];
+    validateLibrary(candidate);
+    try {
+      await sqlite(
+        this.path,
+        `BEGIN IMMEDIATE;
+        CREATE TEMP TABLE insert_guard(ok INTEGER CHECK(ok=1));
+        INSERT INTO insert_guard VALUES(EXISTS(
+          SELECT 1 FROM meta WHERE key='header'
+          AND json_extract(value,'$.libraryId')=${sql(libraryId)}
+          AND json_extract(value,'$.revision')=${sql(String(revision))}+0
+        ));
+        INSERT INTO words VALUES(${sql(word.id)},${sql(word.word)},${+word.archived},${+word.practice},${sql(word.familiarity)},${sql(word.updatedAt)},${sql(JSON.stringify(word))});
+        UPDATE meta SET value=json_set(value,'$.revision',json_extract(value,'$.revision')+1) WHERE key='header';
+        COMMIT;`,
+      );
+    } catch (error) {
+      if (String(error).includes("CHECK constraint"))
+        throw Error(
+          "Library changed. Refresh the reading results and try again.",
+        );
+      throw error;
+    }
+  }
+
+  async loadWordContent(id: string, maxBytes?: number): Promise<Library> {
     await this.init();
     const rows = JSON.parse(
       (await sqlite(
         this.path,
         `SELECT value AS header, (SELECT data FROM words WHERE id=${sql(id)}) AS word FROM meta WHERE key='header';`,
         true,
+        "json",
+        { maxBytes },
       )) || "[]",
     ) as { header: string; word?: string | null }[];
     const row = rows[0];
@@ -726,6 +756,7 @@ export class Store {
     edit: (w: Word) => void | Promise<void>,
     libraryId?: string,
     expectedRevision?: number,
+    maxBytes?: number,
   ) {
     await this.init();
     const rows = JSON.parse(
@@ -733,6 +764,8 @@ export class Store {
         this.path,
         `SELECT data FROM words WHERE id=${sql(id)};`,
         true,
+        "json",
+        { maxBytes },
       )) || "[]",
     );
     if (!rows.length) throw Error("Word no longer exists.");

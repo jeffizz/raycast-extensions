@@ -80,7 +80,7 @@ export async function generate(
     (!config.key.trim() || !config.model.trim())
   )
     throw Error("API key and model are required.");
-  if (input.length > 12000)
+  if (input.length > (task === "reading" ? 26000 : 12000))
     throw Error(
       "Choose fewer words or senses (input limit: 12,000 characters).",
     );
@@ -95,7 +95,8 @@ export async function generate(
     );
   const independent = task === "examples" || task === "collocations";
   const quiz = task === "multiple-choice";
-  const cacheable = task !== "chat" && !quiz;
+  const cacheable = task !== "chat" && task !== "reading" && !quiz;
+  const tokens = quiz ? 192 : task === "reading" ? 6000 : 3000;
   const log = (
     provider: string,
     model: string,
@@ -227,7 +228,7 @@ export async function generate(
                 contents: [{ role: "user", parts: [{ text: input }] }],
                 generationConfig: {
                   responseMimeType: "application/json",
-                  maxOutputTokens: quiz ? 192 : 3000,
+                  maxOutputTokens: tokens,
                 },
               }
             : {
@@ -239,8 +240,8 @@ export async function generate(
                 response_format: { type: "json_object" },
                 ...vocabularyRequestOptions(config.provider),
                 ...(config.provider === "openai"
-                  ? { max_completion_tokens: quiz ? 192 : 3000 }
-                  : { max_tokens: quiz ? 192 : 3000 }),
+                  ? { max_completion_tokens: tokens }
+                  : { max_tokens: tokens }),
                 ...(config.provider === "openrouter"
                   ? { provider: { allow_fallbacks: false } }
                   : {}),
