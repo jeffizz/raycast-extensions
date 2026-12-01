@@ -144,6 +144,13 @@ CREATE INDEX IF NOT EXISTS reviews_word ON reviews(word_id,at);
 PRAGMA user_version=1;`;
 export const COLLOCATION_PAGE_SIZE = 40;
 export type CollocationSort = "recent" | "frequent" | "alphabetical";
+const sensePosPatterns = {
+  noun: ["n.*", "noun", "noun[ ./:;,(-]*", "nom", "nom[ ./:;,(-]*"],
+  verb: ["v.*", "verb", "verb[ ./:;,(-]*", "verbe", "verbe[ ./:;,(-]*"],
+  adjective: ["adj.*", "adj", "adjective", "adjectif"],
+  adverb: ["adv.*", "adv", "adverb", "adverbe"],
+} as const;
+export type CollocationPos = "all" | keyof typeof sensePosPatterns;
 type CollocationRow = {
   wordId: string;
   word: string;
@@ -614,6 +621,7 @@ export class Store {
     page: number,
     sort: CollocationSort = "recent",
     signal?: AbortSignal,
+    pos: CollocationPos = "all",
   ) {
     await this.init();
     const search = query.trim().slice(0, 512);
@@ -638,6 +646,15 @@ export class Store {
           .join(" OR ")
       : "1";
 
+    const posCondition =
+      pos === "all"
+        ? "1"
+        : `EXISTS (
+      SELECT 1 FROM json_each(w.data,'$.senses') s
+      WHERE s.value ->> '$.id' = j.value ->> '$.senseId'
+        AND (${sensePosPatterns[pos].map((pattern) => `lower(trim(s.value ->> '$.pos')) GLOB ${sql(pattern)}`).join(" OR ")})
+    )`;
+    const filtered = !!search || pos !== "all";
     const order = (prefix = "") =>
       [
         ...(sort === "frequent" ? [`${prefix}viewCount DESC`] : []),
@@ -651,7 +668,7 @@ export class Store {
       `WITH matching AS NOT MATERIALIZED (
         SELECT w.id AS wordId, w.word, j.key AS slot, j.value AS entry
         FROM words w JOIN json_each(w.data,'$.collocationEntries') j
-        WHERE w.archived=0 AND (${condition})
+        WHERE w.archived=0 AND (${condition}) AND (${posCondition})
       ), page AS (
         SELECT m.*, v.viewed_at AS viewedAt, v.view_count AS viewCount
         FROM matching m LEFT JOIN collocation_word_views v ON v.word_id=m.wordId
@@ -661,8 +678,8 @@ export class Store {
       SELECT
         (SELECT count(*) FROM words WHERE archived=0 AND json_array_length(data,'$.collocationEntries')>0) AS totalWords,
         (SELECT coalesce(sum(json_array_length(data,'$.collocationEntries')),0) FROM words WHERE archived=0) AS totalCollocations,
-        ${search ? "(SELECT count(DISTINCT wordId) FROM matching)" : "NULL"} AS matchingWords,
-        ${search ? "(SELECT count(*) FROM matching)" : "NULL"} AS matchingCollocations,
+        ${filtered ? "(SELECT count(DISTINCT wordId) FROM matching)" : "NULL"} AS matchingWords,
+        ${filtered ? "(SELECT count(*) FROM matching)" : "NULL"} AS matchingCollocations,
         (SELECT json_group_array(json(row_data)) FROM (
           SELECT json_object(
             'wordId',p.wordId,'word',p.word,'id',p.entry ->> '$.id',
@@ -693,6 +710,7 @@ export class Store {
       query,
       page,
       sort,
+      pos,
       totalWords: result.totalWords,
       totalCollocations: result.totalCollocations,
       matchingWords: result.matchingWords ?? result.totalWords,

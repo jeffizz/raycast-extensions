@@ -83,7 +83,8 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
 - Practice grading updates one word, one review and (except Copy) one card atomically.
   Compute daily eligibility without loading all review history into Node.
 - Reuse existing vocabulary references. Keep rendered rows and caches bounded; avoid global growing maps.
-- Browse Collocations counts, filters and sorts active structured entries in SQLite. Keep only one bounded
+- Browse Collocations counts, filters and sorts active structured entries in SQLite. A part-of-speech filter
+  matches the linked sense, never another sense of the same word. Keep only one bounded
   page and one inline preview or detail row; cancel superseded queries and never append pages to the heap.
   Record one local per-word view on explicit inline expansion or speech from the detail pane, not per
   selection or replay from the expanded row; exclude view stats from backups.

@@ -8,7 +8,11 @@ import {
   inlineCollocationExample,
   inlineExampleId,
 } from "./core/collocation-presentation";
-import { COLLOCATION_PAGE_SIZE, type CollocationSort } from "./core/sqlite";
+import {
+  COLLOCATION_PAGE_SIZE,
+  type CollocationSort,
+  type CollocationPos,
+} from "./core/sqlite";
 import { preferences, report, store } from "./runtime";
 import { speakTexts, stopSpeech } from "./speech";
 
@@ -21,6 +25,13 @@ const sortOptions: { value: CollocationSort; title: string }[] = [
   { value: "frequent", title: "Most Viewed" },
   { value: "alphabetical", title: "Alphabetical" },
 ];
+const posLabels: Record<CollocationPos, string> = {
+  all: "All Parts of Speech",
+  verb: "Verbs",
+  noun: "Nouns",
+  adjective: "Adjectives",
+  adverb: "Adverbs",
+};
 const rowId = (row: Row) => `collocation:${row.wordId}:${row.id}`;
 const countLabel = (words: number, collocations: number) =>
   `${words.toLocaleString()} ${words === 1 ? "word" : "words"} · ${collocations.toLocaleString()} ${collocations === 1 ? "collocation" : "collocations"}`;
@@ -42,6 +53,7 @@ export default function BrowseCollocations() {
   const { push } = useNavigation();
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
+  const [pos, setPos] = useState<CollocationPos>("all");
   const [sort, setSort] = useState<CollocationSort>("recent");
   const {
     value: layout,
@@ -57,16 +69,30 @@ export default function BrowseCollocations() {
   const opening = useRef(false);
   const recording = useRef<Promise<void> | undefined>(undefined);
   const { data, error, isLoading, revalidate } = usePromise(
-    async (text: string, pageIndex: number, order: CollocationSort) => {
+    async (
+      text: string,
+      pageIndex: number,
+      order: CollocationSort,
+      sensePos: CollocationPos,
+    ) => {
       const signal = abortable.current?.signal;
       await recording.current;
-      return store.loadCollocationPage(text, pageIndex, order, signal);
+      return store.loadCollocationPage(
+        text,
+        pageIndex,
+        order,
+        signal,
+        sensePos,
+      );
     },
-    [query, page, sort],
+    [query, page, sort, pos],
     { abortable },
   );
   const current =
-    data?.query === query && data.page === page && data.sort === sort
+    data?.query === query &&
+    data.page === page &&
+    data.sort === sort &&
+    data.pos === pos
       ? data
       : undefined;
   const pageCount = Math.max(
@@ -143,6 +169,22 @@ export default function BrowseCollocations() {
       }}
     />
   );
+  const posAction = (
+    <ActionPanel.Submenu title="Filter by Part of Speech" icon={Icon.Filter}>
+      {(Object.keys(posLabels) as CollocationPos[]).map((value) => (
+        <Action
+          key={value}
+          title={posLabels[value]}
+          icon={pos === value ? Icon.Checkmark : undefined}
+          onAction={() => {
+            if (pos === value) return;
+            setPos(value);
+            changePage(0);
+          }}
+        />
+      ))}
+    </ActionPanel.Submenu>
+  );
   const pagingActions = (
     <ActionPanel.Section title="Pages">
       {page > 0 && (
@@ -184,6 +226,7 @@ export default function BrowseCollocations() {
           }}
         />
         <OpenCandidates onAction={onOpenCandidates} />
+        {posAction}
         {layoutAction}
         {pagingActions}
       </ActionPanel>
@@ -202,7 +245,8 @@ export default function BrowseCollocations() {
     : "";
   const status = [
     totals,
-    current && query.trim()
+    pos !== "all" ? posLabels[pos] : "",
+    current && (query.trim() || pos !== "all")
       ? `${countLabel(current.matchingWords, current.matchingCollocations)} found`
       : "",
     current && pageCount > 1 ? `Page ${page + 1} of ${pageCount}` : "",
@@ -249,6 +293,7 @@ export default function BrowseCollocations() {
       }}
       actions={
         <ActionPanel>
+          {posAction}
           {layoutAction}
           {pagingActions}
           {error && (
@@ -267,7 +312,7 @@ export default function BrowseCollocations() {
           title={
             error
               ? "Could Not Load Collocations"
-              : query.trim()
+              : query.trim() || pos !== "all"
                 ? "No Matching Collocations"
                 : "No Saved Collocations"
           }

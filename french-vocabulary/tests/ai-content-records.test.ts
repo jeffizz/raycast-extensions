@@ -104,10 +104,13 @@ test("collocation browsing counts and pages only active structured records", asy
         }
         w.archived = w.word === "archived";
         const entries = w.word === "tenir" ? COLLOCATION_PAGE_SIZE + 2 : 1;
+        const verbId = "verb-sense";
+        if (w.word === "tenir")
+          w.senses.push({ ...w.senses[0], id: verbId, pos: "V.t.ind." });
         w.collocationEntries = Array.from({ length: entries }, (_, i) => ({
           ...collocation,
           id: String(i),
-          senseId: i === 1 ? undefined : w.senses[0].id,
+          senseId: i === 1 ? undefined : i > 1 ? verbId : w.senses[0].id,
           pattern: `${w.word} ${i}`,
           meaning: i === 1 ? "百分比 100%" : collocation.meaning,
           source: { kind: "import", at: w.createdAt },
@@ -135,6 +138,41 @@ test("collocation browsing counts and pages only active structured records", asy
     assert.deepEqual(
       filtered.rows.map((r) => r.id),
       [String(COLLOCATION_PAGE_SIZE), String(COLLOCATION_PAGE_SIZE + 1)],
+    );
+    const verbs = await db.loadCollocationPage(
+      "tenir",
+      0,
+      "alphabetical",
+      undefined,
+      "verb",
+    );
+    assert.equal(verbs.totalCollocations, COLLOCATION_PAGE_SIZE + 4);
+    assert.equal(verbs.matchingWords, 1);
+    assert.equal(verbs.matchingCollocations, COLLOCATION_PAGE_SIZE);
+    assert.equal(verbs.rows.length, COLLOCATION_PAGE_SIZE);
+    assert.ok(verbs.rows.every((row) => row.senseId === "verb-sense"));
+    assert.equal(
+      (
+        await db.loadCollocationPage(
+          "tenir",
+          1,
+          "alphabetical",
+          undefined,
+          "verb",
+        )
+      ).rows.length,
+      0,
+    );
+    const nouns = await db.loadCollocationPage(
+      "tenir",
+      0,
+      "alphabetical",
+      undefined,
+      "noun",
+    );
+    assert.deepEqual(
+      nouns.rows.map((row) => row.id),
+      ["0"],
     );
     const accented = await db.loadCollocationPage("ecouter", 0);
     assert.equal(accented.rows[0].word, "Écouter");
