@@ -4,6 +4,7 @@ import { usePromise } from "@raycast/utils";
 import type { Example, Word } from "../core/model";
 import { uid } from "../core/model";
 import { exampleCell, highlightExample } from "../core/example-markdown";
+import { studyMnemonicMarkdown } from "../core/mnemonic-markdown";
 import { md } from "../core/presentation";
 import { autoBackup, report, store } from "../runtime";
 import { speakTexts } from "../speech";
@@ -105,7 +106,8 @@ async function localNotes(
 ) {
   const activeSense = studySense(word, selectedSenseId)?.id;
   const notes: Partial<Record<NoteTask, string>> = {};
-  if (word.mnemonic?.trim()) notes.mnemonic = md(word.mnemonic);
+  if (word.mnemonic?.trim())
+    notes.mnemonic = studyMnemonicMarkdown(word.mnemonic);
   const collocations = word.collocationEntries?.filter(
     ({ senseId }) => !senseId || senseId === activeSense,
   );
@@ -154,6 +156,11 @@ async function readNote(
     false,
     cacheOnly,
   );
+  if (task === "mnemonic")
+    return result.items
+      .map(({ text }) => studyMnemonicMarkdown(text ?? ""))
+      .filter(Boolean)
+      .join("\n");
   return result.items
     .map(
       (item) =>
