@@ -19,6 +19,7 @@ import {
   listRemoteReadings,
   readingBackupName,
   readRemoteReading,
+  remoteAnalysisTitles,
   restoreReadings,
 } from "../src/ai/reading-backup";
 import {
@@ -413,6 +414,22 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
       [name],
     );
     assert.deepEqual((await readRemoteReading(config, name)).turns, [turn]);
+    const fetchMock = globalThis.fetch as typeof fetch & {
+      mock: { callCount: () => number };
+    };
+    const beforeTitles = fetchMock.mock.callCount();
+    const inventory = Array.from({ length: 21 }, () => ({ name }));
+    assert.deepEqual(
+      (await remoteAnalysisTitles(config, inventory, 0)).map(
+        (row) => row.title,
+      ),
+      Array(20).fill(original),
+    );
+    assert.equal(fetchMock.mock.callCount() - beforeTitles, 20);
+    assert.deepEqual(await remoteAnalysisTitles(config, inventory, 20), [
+      { name, title: original },
+    ]);
+    assert.equal(fetchMock.mock.callCount() - beforeTitles, 21);
     assert.deepEqual(await restoreReadings(fresh, config), {
       restored: 1,
       skipped: 0,

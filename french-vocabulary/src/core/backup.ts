@@ -100,7 +100,9 @@ export async function requestWebDAV(
       ...init,
       headers: { ...headers(c), ...init.headers },
       redirect: "error",
-      signal: AbortSignal.timeout(45000),
+      signal: init.signal
+        ? AbortSignal.any([init.signal, AbortSignal.timeout(45000)])
+        : AbortSignal.timeout(45000),
     });
   } catch {
     throw Error(

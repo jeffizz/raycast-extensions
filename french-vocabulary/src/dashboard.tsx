@@ -65,7 +65,7 @@ import {
   chatLibraryId,
   wordChats,
 } from "./ai/word-chat-runtime";
-import { backupWordChats, restoreWordChats } from "./core/word-chat-backup";
+import { restoreWordChats } from "./core/word-chat-backup";
 export default function Dashboard() {
   const { lib, loading, refresh } = useLibrary(),
     { push } = useNavigation();
@@ -124,7 +124,7 @@ export default function Dashboard() {
           : "Backed up";
   const tracked = sameTarget ? backup : undefined;
   const libraryOverview = `# Library Overview\n\n| Metric | Count |\n|---|---:|\n| Total words | ${lib.words.length} |\n| Active words | ${active.length} |\n| Archived words | ${lib.words.length - active.length} |\n| Total senses | ${lib.words.reduce((n, w) => n + w.senses.length, 0)} |\n| Active words in practice | ${active.filter((w) => w.practice).length} |\n| Review records | ${lib.reviews.length} |\n| Confusion groups | ${lib.groups.length} |\n\n## Mode-specific Word Lists\n\n${practiceModes.map(({ mode, title }) => `* **${title}:** ${modeSettings(lib, mode).wordIds.length} selected`).join("\n")}\n\n**SQLite:** ${(size / 1024 / 1024).toFixed(2)} MB\n\n**Revision:** ${lib.revision}\n\n**Library ID:** ${escapeMD(lib.libraryId)}\n\nSelected-list membership is separate from card eligibility.`;
-  const health = `# Backup & Restore\n\n**Status:** ${backupStatus}\n\n**Automatic backup:** ${p.autoBackup ? "On" : "Off"}\n\n**Last backup / restore:** ${tracked?.at ? new Date(tracked.at).toLocaleString() : "—"}\n\n**Last full snapshot:** ${tracked?.fullAt ? new Date(tracked.fullAt).toLocaleString() : "—"}\n\n**Latest upload:** ${tracked?.kind ?? "—"} · ${tracked?.increments ?? 0} increments\n\n**Intervals:** ${backupPolicy(lib).incrementalMinutes} minutes incremental · ${backupPolicy(lib).fullHours} hours full\n\n**Full snapshots to keep:** ${backupPolicy(lib).retainFull} (including active)\n\n${tracked?.error ? `**Error:** ${escapeMD(tracked.error)}\n\n` : ""}${tracked?.cleanupPending?.length ? `**Cleanup pending:** ${tracked.cleanupPending.length} obsolete files.\n\n` : ""}Use **Browse Remote Files** to inspect the live snapshot, incremental chain, retained snapshots and permanent pre-reset archives, including archive download/delete actions. Unbacked Changes means the local revision differs from the last recorded backup; it does not mean an upload is running. Viewing words also updates activity records. No Backup Recorded means no backup is recorded for this destination. This summary reflects local tracking, not a live server query.\n\nRestore verifies the full snapshot and JSON increments before replacement. Local safety copies are created before restores. Permanent pre-reset archives do not expire automatically. Automatic checks run only during extension activity. Credentials and audio are not backed up.\n\n**Analysis History:** Automatically backs up saved analyses when WebDAV automatic backup is on. Use **Browse Remote Analysis Backups** to inspect the copies or **Restore Analysis History** to import them.`;
+  const health = `# Backup & Restore\n\n**Status:** ${backupStatus}\n\n**Automatic backup:** ${p.autoBackup ? "On" : "Off"}\n\n**Last backup / restore:** ${tracked?.at ? new Date(tracked.at).toLocaleString() : "—"}\n\n**Last full snapshot:** ${tracked?.fullAt ? new Date(tracked.fullAt).toLocaleString() : "—"}\n\n**Latest upload:** ${tracked?.kind ?? "—"} · ${tracked?.increments ?? 0} increments\n\n**Intervals:** ${backupPolicy(lib).incrementalMinutes} minutes incremental · ${backupPolicy(lib).fullHours} hours full\n\n**Full snapshots to keep:** ${backupPolicy(lib).retainFull} (including active)\n\n${tracked?.error ? `**Error:** ${escapeMD(tracked.error)}\n\n` : ""}${tracked?.cleanupPending?.length ? `**Cleanup pending:** ${tracked.cleanupPending.length} obsolete files.\n\n` : ""}Use **Browse Vocabulary Library Backups** to inspect the live snapshot, incremental chain, retained snapshots and permanent pre-reset archives, including archive download/delete actions. Unbacked Changes means the local revision differs from the last recorded backup; it does not mean an upload is running. Viewing words also updates activity records. No Backup Recorded means no backup is recorded for this destination. This summary reflects local tracking, not a live server query.\n\nRestore verifies the full snapshot and JSON increments before replacement. Local safety copies are created before restores. Permanent pre-reset archives do not expire automatically. Automatic checks run only during extension activity. Credentials and audio are not backed up.\n\n**Analysis History:** Automatically backs up saved analyses when WebDAV automatic backup is on. Use **Browse Analysis History Backups** to inspect the copies or **Restore Analysis History** to import them.`;
 
   const run = async (fn: () => Promise<void>) => {
     if (busy) return;
@@ -144,7 +144,7 @@ export default function Dashboard() {
   };
   const restoreAction = (
     <Action
-      title="Restore from WebDAV"
+      title="Restore Vocabulary Library"
       icon={Icon.Download}
       onAction={async () => {
         if (busy) return;
@@ -183,161 +183,149 @@ export default function Dashboard() {
   }, []);
   const backupActions = (
     <>
-      <Action.Push
-        title="Browse Remote Analysis Backups"
-        icon={Icon.List}
-        target={<RemoteReadingBackups />}
-      />
-      <Action
-        title="Restore Analysis History"
-        icon={Icon.Download}
-        onAction={async () => {
-          if (
-            busy ||
-            !(await confirmAlert({
-              title: "Restore Analysis History from WebDAV?",
-              message:
-                "Import missing analyses and their chats without overwriting local records. The local history keeps the latest 500 analyses.",
-              primaryAction: { title: "Restore Analysis History" },
-            }))
-          )
-            return;
-          await run(async () => {
-            const result = await restoreReadings(
-              readingHistory,
-              webdavConfig(),
-            );
-            await showToast({
-              style: result.failed ? Toast.Style.Failure : Toast.Style.Success,
-              title: result.failed
-                ? "Analysis History Restore Incomplete"
-                : "Analysis History Restore Complete",
-              message: `Imported: ${result.restored}. Skipped: ${result.skipped}. Failed: ${result.failed}.`,
+      <ActionPanel.Section title="Vocabulary Library">
+        <Action
+          title="Create Vocabulary Library Backup"
+          icon={Icon.Upload}
+          onAction={() =>
+            run(async () => {
+              const m = await backupRemote(store, webdavConfig(), {
+                kind: "full",
+                force: true,
+              });
+              await showToast({
+                style: Toast.Style.Success,
+                title: "WebDAV backup verified",
+                message: `${m.words} words · ${new Date(m.at).toLocaleString()}`,
+              });
+            })
+          }
+        />
+        {restoreAction}
+        <Action
+          title="Verify Remote Vocabulary Backup"
+          icon={Icon.CheckCircle}
+          onAction={() =>
+            run(async () => {
+              const { library, manifest } =
+                await downloadBackup(webdavConfig());
+              await showToast({
+                style: Toast.Style.Success,
+                title: "Remote snapshot and increments verified",
+                message: `${library.words.length} words · ${new Date(manifest.at).toLocaleString()}`,
+              });
+            })
+          }
+        />
+        <Action
+          title="Replace Remote Vocabulary Backup"
+          icon={Icon.Upload}
+          onAction={async () => {
+            if (
+              busy ||
+              !(await confirmAlert({
+                title: "Use the local library as the new remote backup?",
+                message:
+                  "The current local library stays unchanged. The existing remote backup will be verified and preserved as a permanent SQLite archive before publishing a new full backup. This can consume additional remote storage. If verification fails, recovery stops.",
+                primaryAction: {
+                  title: "Back Up Local Library",
+                  style: Alert.ActionStyle.Destructive,
+                },
+              }))
+            )
+              return;
+            await run(async () => {
+              await backupRemote(store, webdavConfig(), {
+                kind: "full",
+                force: true,
+                useLocal: true,
+              });
+              await showToast({
+                style: Toast.Style.Success,
+                title: "Backup connection re-established",
+                message:
+                  "Local library backed up; previous remote state preserved.",
+              });
             });
-          });
-        }}
-      />
-      <Action
-        title="Backup Word Chats"
-        icon={Icon.Upload}
-        onAction={() =>
-          run(async () => {
-            const count = await backupWordChats(
-              wordChats,
-              webdavConfig(),
-              await chatLibraryId(),
-            );
-            await showToast({
-              style: Toast.Style.Success,
-              title: "Word Chat Backup Complete",
-              message: `${count} changed conversations uploaded.`,
+          }}
+        />
+        <Action
+          title="Export Vocabulary Backup File"
+          icon={Icon.Document}
+          onAction={() => push(<ExportForm />)}
+        />
+        <Action
+          title="Restore Vocabulary from File"
+          icon={Icon.Download}
+          onAction={() => push(<FileRestore onRestored={reload} />)}
+        />
+      </ActionPanel.Section>
+      <ActionPanel.Section title="Word Chat">
+        <Action
+          title="Restore Word Chats"
+          icon={Icon.Download}
+          onAction={async () => {
+            if (
+              busy ||
+              !(await confirmAlert({
+                title: "Restore Word Chats from WebDAV?",
+                message:
+                  "Restore the vocabulary library first on a new Mac. This imports only missing chats for the current library. Local conversations are not overwritten.",
+              }))
+            )
+              return;
+            await run(async () => {
+              const result = await restoreWordChats(
+                wordChats,
+                webdavConfig(),
+                await chatLibraryId(),
+              );
+              await showToast({
+                style: result.failed
+                  ? Toast.Style.Failure
+                  : Toast.Style.Success,
+                title: result.failed
+                  ? "Word Chat Restore Incomplete"
+                  : "Word Chat Restore Complete",
+                message: `Restored: ${result.restored}. Skipped: ${result.skipped}. Failed: ${result.failed}.`,
+              });
             });
-          })
-        }
-      />
-      <Action
-        title="Restore Word Chats"
-        icon={Icon.Download}
-        onAction={async () => {
-          if (
-            busy ||
-            !(await confirmAlert({
-              title: "Restore Word Chats from WebDAV?",
-              message:
-                "Restore the vocabulary library first on a new Mac. This imports only missing chats for the current library. Local conversations are not overwritten.",
-            }))
-          )
-            return;
-          await run(async () => {
-            const result = await restoreWordChats(
-              wordChats,
-              webdavConfig(),
-              await chatLibraryId(),
-            );
-            await showToast({
-              style: result.failed ? Toast.Style.Failure : Toast.Style.Success,
-              title: result.failed
-                ? "Word Chat Restore Incomplete"
-                : "Word Chat Restore Complete",
-              message: `Restored: ${result.restored}. Skipped: ${result.skipped}. Failed: ${result.failed}.`,
+          }}
+        />
+      </ActionPanel.Section>
+      <ActionPanel.Section title="Analysis History">
+        <Action
+          title="Restore Analysis History"
+          icon={Icon.Download}
+          onAction={async () => {
+            if (
+              busy ||
+              !(await confirmAlert({
+                title: "Restore Analysis History from WebDAV?",
+                message:
+                  "Import missing analyses and their chats without overwriting local records. The local history keeps the latest 500 analyses.",
+                primaryAction: { title: "Restore Analysis History" },
+              }))
+            )
+              return;
+            await run(async () => {
+              const result = await restoreReadings(
+                readingHistory,
+                webdavConfig(),
+              );
+              await showToast({
+                style: result.failed
+                  ? Toast.Style.Failure
+                  : Toast.Style.Success,
+                title: result.failed
+                  ? "Analysis History Restore Incomplete"
+                  : "Analysis History Restore Complete",
+                message: `Imported: ${result.restored}. Skipped: ${result.skipped}. Failed: ${result.failed}.`,
+              });
             });
-          });
-        }}
-      />
-      <Action
-        title="Manual Full Backup"
-        icon={Icon.Upload}
-        onAction={() =>
-          run(async () => {
-            const m = await backupRemote(store, webdavConfig(), {
-              kind: "full",
-              force: true,
-            });
-            await showToast({
-              style: Toast.Style.Success,
-              title: "WebDAV backup verified",
-              message: `${m.words} words · ${new Date(m.at).toLocaleString()}`,
-            });
-          })
-        }
-      />
-      {restoreAction}
-      <Action
-        title="Check Remote Backup Health"
-        icon={Icon.CheckCircle}
-        onAction={() =>
-          run(async () => {
-            const { library, manifest } = await downloadBackup(webdavConfig());
-            await showToast({
-              style: Toast.Style.Success,
-              title: "Remote snapshot and increments verified",
-              message: `${library.words.length} words · ${new Date(manifest.at).toLocaleString()}`,
-            });
-          })
-        }
-      />
-      <Action
-        title="Use Local Library as New Backup"
-        icon={Icon.Upload}
-        onAction={async () => {
-          if (
-            busy ||
-            !(await confirmAlert({
-              title: "Use the local library as the new remote backup?",
-              message:
-                "The current local library stays unchanged. The existing remote backup will be verified and preserved as a permanent SQLite archive before publishing a new full backup. This can consume additional remote storage. If verification fails, recovery stops.",
-              primaryAction: {
-                title: "Back Up Local Library",
-                style: Alert.ActionStyle.Destructive,
-              },
-            }))
-          )
-            return;
-          await run(async () => {
-            await backupRemote(store, webdavConfig(), {
-              kind: "full",
-              force: true,
-              useLocal: true,
-            });
-            await showToast({
-              style: Toast.Style.Success,
-              title: "Backup connection re-established",
-              message:
-                "Local library backed up; previous remote state preserved.",
-            });
-          });
-        }}
-      />
-      <Action
-        title="Export Backup File"
-        icon={Icon.Document}
-        onAction={() => push(<ExportForm />)}
-      />
-      <Action
-        title="Restore from Backup File"
-        icon={Icon.Download}
-        onAction={() => push(<FileRestore onRestored={reload} />)}
-      />
+          }}
+        />
+      </ActionPanel.Section>
       <Action
         title="Open Extension Preferences"
         icon={Icon.Gear}
@@ -419,12 +407,19 @@ export default function Dashboard() {
           actions={
             <ActionPanel>
               <Action
-                title="Browse Remote Files"
+                title="Browse Vocabulary Library Backups"
+                icon={Icon.Folder}
                 onAction={() => push(<RemoteBackupStatus />)}
               />
               <Action.Push
-                title="Browse Remote Word Chat Backups"
+                title="Browse Word Chat Backups"
+                icon={Icon.Folder}
                 target={<RemoteWordChatBackups words={lib.words} />}
+              />
+              <Action.Push
+                title="Browse Analysis History Backups"
+                icon={Icon.Folder}
+                target={<RemoteReadingBackups />}
               />
               <Action
                 title="Backup Settings"

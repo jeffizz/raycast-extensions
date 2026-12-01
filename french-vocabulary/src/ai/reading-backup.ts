@@ -92,9 +92,13 @@ async function ensureFolder(config: BackupConfig) {
   }
 }
 
-async function remote(config: BackupConfig, name: string) {
+async function remote(
+  config: BackupConfig,
+  name: string,
+  signal?: AbortSignal,
+) {
   if (!validName(name)) throw Error("Invalid reading backup filename.");
-  const response = await requestWebDAV(config, folder + name);
+  const response = await requestWebDAV(config, folder + name, { signal });
   if (!response.ok) {
     await response.body?.cancel();
     throw Error(`Cannot download reading backup (HTTP ${response.status}).`);
@@ -105,13 +109,54 @@ async function remote(config: BackupConfig, name: string) {
   };
 }
 
-export async function readRemoteReading(config: BackupConfig, name: string) {
-  return decodeReadingBackup((await remote(config, name)).raw, name);
+export async function readRemoteReading(
+  config: BackupConfig,
+  name: string,
+  signal?: AbortSignal,
+) {
+  return decodeReadingBackup((await remote(config, name, signal)).raw, name);
 }
 
-export async function listRemoteReadings(config: BackupConfig) {
+export const ANALYSIS_BACKUP_PAGE_SIZE = 20;
+
+export async function remoteAnalysisTitles(
+  config: BackupConfig,
+  files: readonly { name: string }[],
+  offset: number,
+  signal?: AbortSignal,
+) {
+  const page = files.slice(offset, offset + ANALYSIS_BACKUP_PAGE_SIZE);
+  const rows: { name: string; title?: string }[] = [];
+  for (let i = 0; i < page.length; i += 4) {
+    signal?.throwIfAborted();
+    rows.push(
+      ...(await Promise.all(
+        page.slice(i, i + 4).map(async ({ name }) => {
+          try {
+            const { record } = await readRemoteReading(config, name, signal);
+            const text = record.text.trim().replace(/\s+/g, " ");
+            return {
+              name,
+              title: text.length > 200 ? text.slice(0, 200) + "…" : text,
+            };
+          } catch {
+            signal?.throwIfAborted();
+            return { name };
+          }
+        }),
+      )),
+    );
+  }
+  return rows;
+}
+
+export async function listRemoteReadings(
+  config: BackupConfig,
+  signal?: AbortSignal,
+) {
   const response = await requestWebDAV(config, folder, {
     method: "PROPFIND",
+    signal,
     headers: { Depth: "1", "Content-Type": "application/xml" },
     body: '<propfind xmlns="DAV:"><prop><getcontentlength/><getlastmodified/></prop></propfind>',
   });

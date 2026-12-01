@@ -32,7 +32,7 @@ From **Analysis Overview**, choose **Actions → Continue with AI**. A chat icon
 
 Open **Analysis History** to search original text, translations, and extracted headwords, sort by date, or reopen an analysis without making another AI request. The latest 500 saved analyses are stored in `analysis-history.sqlite`, separate from the vocabulary database. On first use, an existing `reading-history.sqlite` is copied through SQLite, preserving analyses, chats, and backup tracking. The old file is left as a local recovery copy and is not used again.
 
-In **Dashboard → Backup & Restore**, use **Browse Remote Analysis Backups** or **Restore Analysis History**. Each WebDAV file under `analysis-history/v1/` contains one saved analysis (including the original excerpt) and its saved chat turns. With automatic WebDAV backup enabled, saving an analysis or a chat reply queues that analysis for upload. Opening Analyze French Text or Dashboard also backs up pending records, including older analyses and failed uploads. Unsaved analyses and their chats are excluded. WebDAV must support conditional writes and strong ETags; remote conflicts are not overwritten.
+In **Dashboard → Backup & Restore**, use **Browse Analysis History Backups** or **Restore Analysis History**. The browser displays the original French as the row title. It loads excerpts 20 at a time as you scroll, keeping up to 100 summaries in the current window. Each WebDAV file under `analysis-history/v1/` contains one saved analysis (including the original excerpt) and its saved chat turns. With automatic WebDAV backup enabled, saving an analysis or a chat reply queues that analysis for upload. Opening Analyze French Text or Dashboard also backs up pending records, including older analyses and failed uploads. Unsaved analyses and their chats are excluded. WebDAV must support conditional writes and strong ETags; remote conflicts are not overwritten.
 
 On a new Mac, configure the same WebDAV folder and run **Restore Analysis History**; restoring the vocabulary is not required. Restore imports missing records without replacing local copies and keeps the latest 500 locally. Rolling local retention does not delete remote files.
 
@@ -42,13 +42,13 @@ Dashboard → **Review Pronominal Spellings** lists explicit suffix annotations 
 
 ## Word Chat
 
-Use **⌘⇧H** to hide or show the history list. With the list hidden, the selected reply uses the full width. **Ask a Question** brings back the input. In Dashboard, **Backup & Restore → Browse Remote Word Chat Backups** lists backups for the current library without restoring or modifying them.
+Use **⌘⇧H** to hide or show the history list. With the list hidden, the selected reply uses the full width. **Ask a Question** brings back the input. In Dashboard, **Backup & Restore → Browse Word Chat Backups** lists backups for the current library without restoring or modifying them.
 
 Open **AI Vocabulary → Chat About This Word** from Browse, or from the current Practice question after revealing its answer. Both entry points use the same conversation for that word. Questions and completed Markdown replies are saved automatically in a separate local SQLite file. History has no turn limit; page back to read older replies. Unanswered questions can be prepared for retry without resending automatically.
 
 Use **Actions → AI History Window** to choose 0, 1, 3 (default), 5, 7, or 9 recent complete turns. This preference applies to all Word Chats on this Mac. The next-request section shows how many turns fit in the request budget. Opening history does not call AI. Sending uses the configured API or isolated Codex CLI connection, never an automatic fallback. Clear Chat History affects only the current conversation; it cannot retract requests already sent to a provider.
 
-With automatic WebDAV backup enabled, chat changes are backed up independently as per-word JSON files. **Backup Word Chats** retries pending uploads manually. On a new Mac, restore the vocabulary first, then choose **Restore Word Chats** in Dashboard; it imports missing conversations without overwriting local ones. WebDAV must support strong ETags and conditional writes. A cleared chat is backed up as an empty marker; server-managed snapshots are outside the extension’s control. Individual backup files are limited to 4 MiB; a chat above this size stays available locally. This is backup and restore, not cross-device live sync.
+With automatic WebDAV backup enabled, chat changes are backed up independently as per-word JSON files. Opening Dashboard also retries pending Word Chat uploads automatically. On a new Mac, restore the vocabulary first, then choose **Restore Word Chats** in Dashboard; it imports missing conversations without overwriting local ones. WebDAV must support strong ETags and conditional writes. A cleared chat is backed up as an empty marker; server-managed snapshots are outside the extension’s control. Individual backup files are limited to 4 MiB; a chat above this size stays available locally. This is backup and restore, not cross-device live sync.
 
 ## AI vocabulary assistance
 
@@ -248,7 +248,7 @@ All reads/edits are local in `environment.supportPath/vocabulary.sqlite`. No per
 
 1. Create an existing dedicated HTTPS WebDAV folder.
 2. Configure its URL, username, and app password in preferences.
-3. Dashboard → **Backup & Restore → Manual Full Backup**.
+3. Dashboard → **Backup & Restore → Create Vocabulary Library Backup**.
 4. Optionally enable Automatic WebDAV Backup. Dashboard → Backup & Restore → Backup Settings configures intervals (default: 5 minutes incremental, 24 hours full). Checks happen on command opening, word browsing, edits, and practice answers. No background timer runs while the command is closed. Checks are throttled to once per 15 seconds; Dashboard indicates pending changes.
 
 WebDAV uses **SQLite full snapshots plus JSON logical increments**. A local hash baseline identifies changed word/group/card/review rows; increments contain those rows, collection ID order (also representing deletions), and library settings. This is not a byte-level SQLite/WAL diff: generating an increment reads the local library, and its ID lists grow with library/history size. The normal path only transfers the new increment and index, not the complete SQLite file. A missing baseline, different library, increment over 8 MB, or 128 increments causes a full snapshot. Overdue full snapshots run even without new edits; manual full backup always creates a new snapshot.
@@ -267,17 +267,17 @@ snapshot-<older-timestamp>-<uuid>.sqlite
 ### New computer
 
 1. Install the extension; configure the same WebDAV folder.
-2. Choose **Restore from WebDAV**.
+2. Choose **Restore Vocabulary Library**.
 3. Review and confirm replacement; continue using the downloaded SQLite library data.
 4. Enable optional automatic backup. Frdic requires no credentials; configure ElevenLabs keys separately if used.
 
 Download verifies the full snapshot checksum, SQLite signature/integrity/schema and data structure, then downloads and validates every increment checksum, revision continuity and restored library before offering restore. Restoration transactionally replaces library tables instead of overwriting an open WAL database; current local data gets an automatic safety copy first. This is backup/restore, not multi-device merge. Unknown or changed remote backups cannot be overwritten blindly.
 
-Legacy JSON remote backups are still readable; the next backup writes SQLite. Backup & Restore → Export Backup File now exports a standalone `.sqlite` file, and Restore from Backup File accepts SQLite or legacy JSON. Download/restore limit: 128 MB. The implementation loads the personal library/review history in memory, not designed for unlimited multi-million-event archives.
+Legacy JSON remote backups are still readable; the next backup writes SQLite. Under **Backup & Restore → Vocabulary Library**, **Verify Remote Vocabulary Backup** verifies the remote snapshot and increments. **Replace Remote Vocabulary Backup** archives the current remote copy before publishing a new snapshot of the local library. **Export Vocabulary Backup File** exports a standalone `.sqlite` file, and **Restore Vocabulary from File** accepts SQLite or legacy JSON. These actions do not include Word Chat or Analysis History. Download/restore limit: 128 MB. The implementation loads the personal library/review history in memory, not designed for unlimited multi-million-event archives.
 
 ## Reset test data
 
-Open **Vocabulary Dashboard**, then Library Overview → Action Panel → **Reset Entire Library** → **Continue to Final Confirmation** → **Delete Everything**. Cancelling the confirmation leaves the library unchanged. This clears all local words (including archived words), senses, notes, examples, groups, practice inclusion, scheduling cards, and review history. An automatic safety copy is created first. Preferences, audio cache, safety copies, and remote WebDAV backups are intentionally preserved. Dashboard reset first requires a verified WebDAV full backup plus a permanent `permanent-backup-<timestamp>-<uuid>-<sha256>.sqlite` copy. Failure cancels reset. A revision guard rejects reset if local data changed during upload. The next backup after reset uses a full snapshot. Manage permanent archives in Backup & Restore → Browse Remote Files: download verifies checksum/integrity; deletion requires confirmation. Archives are excluded from automatic retention. Restore downloaded archives via Restore from Backup File; restoration replaces the local library, not merges it.
+Open **Vocabulary Dashboard**, then Library Overview → Action Panel → **Reset Entire Library** → **Continue to Final Confirmation** → **Delete Everything**. Cancelling the confirmation leaves the library unchanged. This clears all local words (including archived words), senses, notes, examples, groups, practice inclusion, scheduling cards, and review history. An automatic safety copy is created first. Preferences, audio cache, safety copies, and remote WebDAV backups are intentionally preserved. Dashboard reset first requires a verified WebDAV full backup plus a permanent `permanent-backup-<timestamp>-<uuid>-<sha256>.sqlite` copy. Failure cancels reset. A revision guard rejects reset if local data changed during upload. The next backup after reset uses a full snapshot. Manage permanent archives in Backup & Restore → Browse Vocabulary Library Backups: download verifies checksum/integrity; deletion requires confirmation. Archives are excluded from automatic retention. Restore downloaded archives via **Restore Vocabulary from File**; restoration replaces the local library, not merges it.
 
 ## License and tests
 
@@ -315,7 +315,7 @@ Start or resume processing with **⌘⇧P**. Mark the current word done with **�
 
 ## Backup actions and status
 
-Return refreshes Library Overview and opens Browse Remote Files in Backup & Restore. Restore from WebDAV and Manual Full Backup have no dedicated shortcuts and are not primary actions. Manual Full Backup uses the normal full-snapshot pipeline and forces a new retained snapshot, even when unchanged.
+Return refreshes Library Overview and opens Browse Vocabulary Library Backups in Backup & Restore. Restore Vocabulary Library and Create Vocabulary Library Backup have no dedicated shortcuts and are not primary actions. Create Vocabulary Library Backup uses the normal full-snapshot pipeline and forces a new retained snapshot, even when unchanged.
 
 **Check Remote Backup Health** downloads and verifies the active snapshot and increment chain without changing local data. Restore performs these checks before preview; reset verifies its newly uploaded standalone permanent backup before clearing data, rather than auditing every historical file. Existing `archive-before-reset-` files remain supported; new permanent backups use `permanent-backup-`.
 
@@ -323,7 +323,7 @@ Return refreshes Library Overview and opens Browse Remote Files in Backup & Rest
 
 ## Remote backup inventory
 
-Dashboard → **Backup & Restore** → **Browse Remote Files** reads the live index and directory via PROPFIND. It shows file names, sizes and modification times, classifying active snapshots/increments, retained snapshots and untracked files. Refresh with ⌘R. Listing errors are shown separately from readable index metadata. This is read-only metadata inspection, not checksum verification.
+Dashboard → **Backup & Restore** → **Browse Vocabulary Library Backups** reads the live index and directory via PROPFIND. It shows file names, sizes and modification times, classifying active snapshots/increments, retained snapshots and untracked files. Refresh with ⌘R. Listing errors are shown separately from readable index metadata. This is read-only metadata inspection, not checksum verification.
 
 ## Retention and practice controls
 
