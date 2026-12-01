@@ -45,12 +45,12 @@ export function stopSpeech() {
   playback?.kill();
   playback = undefined;
 }
-async function audio(texts: string[], signal: AbortSignal) {
+async function audio(texts: string[], signal: AbortSignal, elevenOnly = false) {
   signal.throwIfAborted();
   const prefs = getPreferences();
-  const provider = chooseProvider(
-    parseFrdicPercentage(prefs.randomFrdicPercentage),
-  );
+  const provider = elevenOnly
+    ? "elevenlabs"
+    : chooseProvider(parseFrdicPercentage(prefs.randomFrdicPercentage));
   const config =
     provider === "elevenlabs" ? getElevenConfig("fr", prefs) : undefined;
   const text = config
@@ -83,9 +83,12 @@ async function audio(texts: string[], signal: AbortSignal) {
   await rename(tmp, file);
   return file;
 }
-export async function speakTexts(texts: string[]) {
+export async function speakTexts(texts: string[], { elevenOnly = false } = {}) {
   const parts = speechSegments(texts);
-  const reuse = prepared?.key === JSON.stringify(parts) ? prepared : undefined;
+  const reuse =
+    !elevenOnly && prepared?.key === JSON.stringify(parts)
+      ? prepared
+      : undefined;
   if (reuse) {
     generation++;
     playback?.kill();
@@ -98,7 +101,7 @@ export async function speakTexts(texts: string[]) {
   download = controller;
   let file: string;
   try {
-    file = await (reuse?.file ?? audio(parts, controller.signal));
+    file = await (reuse?.file ?? audio(parts, controller.signal, elevenOnly));
   } catch (error) {
     if (controller.signal.aborted) return;
     throw error;

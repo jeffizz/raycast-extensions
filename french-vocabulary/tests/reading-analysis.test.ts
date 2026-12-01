@@ -24,6 +24,19 @@ import {
 import { newWord } from "../src/core/model";
 import { candidateSense } from "../src/ai/core";
 import { Store, sqlite } from "../src/core/sqlite";
+import { excerptSpeechRoute } from "../src/tts/segments";
+
+test("reading limits count characters rather than UTF-8 bytes", () => {
+  assert.equal(excerptSpeechRoute("é".repeat(175)), "default");
+  assert.equal(excerptSpeechRoute("é".repeat(176)), "elevenlabs");
+  assert.equal(excerptSpeechRoute(` ${"é".repeat(250)} `), "elevenlabs");
+  assert.equal(excerptSpeechRoute("é".repeat(251)), "too-long");
+  assert.ok(inspectReadingInput("é".repeat(1000)).sentences);
+  assert.match(
+    inspectReadingInput("é".repeat(1001)).error ?? "",
+    /1,000 characters/,
+  );
+});
 
 test("collocation generation requires one short example with a translation", () => {
   const item = {

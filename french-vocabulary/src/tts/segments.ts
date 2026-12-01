@@ -1,3 +1,13 @@
+import { characterCount } from "./text-safety";
+
+export const EXCERPT_SPEECH_MAX_CHARACTERS = 250;
+
+export function excerptSpeechRoute(text: string) {
+  const length = characterCount(text.trim());
+  if (length > EXCERPT_SPEECH_MAX_CHARACTERS) return "too-long";
+  return length > 175 ? "elevenlabs" : "default";
+}
+
 // Keep phrase-internal spaces intact: un ami still needs its normal liaison.
 export function speechSegments(texts: string[]): string[] {
   return texts.map((text) => text.trim()).filter(Boolean);

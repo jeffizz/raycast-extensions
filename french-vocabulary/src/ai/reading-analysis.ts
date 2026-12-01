@@ -1,4 +1,7 @@
+import { characterCount } from "../tts/text-safety";
+
 export const READING_MAX_BYTES = 6000;
+export const READING_MAX_CHARACTERS = 1000;
 const MAX_SENTENCES = 12;
 const MAX_RESULT_BYTES = 48000;
 
@@ -74,6 +77,10 @@ export function inspectReadingInput(text: string) {
     return {
       error:
         "Text is too long. Use a shorter excerpt (up to 6,000 UTF-8 bytes).",
+    };
+  if (characterCount(text.trim()) > READING_MAX_CHARACTERS)
+    return {
+      error: "Text is too long. Use an excerpt of at most 1,000 characters.",
     };
   if (blocked.some((pattern) => pattern.test(text)))
     return {

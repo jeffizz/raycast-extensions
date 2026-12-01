@@ -14,6 +14,11 @@ import { useEffect, useRef, useState } from "react";
 import { generate, getConfig } from "./client";
 import { md } from "../core/presentation";
 import { autoBackup, report, store } from "../runtime";
+import { speakTexts, stopSpeech } from "../speech";
+import {
+  EXCERPT_SPEECH_MAX_CHARACTERS,
+  excerptSpeechRoute,
+} from "../tts/segments";
 import {
   isBasicReadingWord,
   readingExample,
@@ -428,6 +433,7 @@ function readingDescription(title: string, value: string) {
 export function ReadingResults({ record }: { record: ReadingRecord }) {
   const { push } = useNavigation();
   const { analysis } = record;
+  useEffect(() => () => stopSpeech(), []);
   const heads = [...analysis.vocabulary, ...analysis.collocations].map(
     (item) => item.headword,
   );
@@ -544,6 +550,22 @@ export function ReadingResults({ record }: { record: ReadingRecord }) {
           detail={<List.Item.Detail markdown={resultText} />}
           actions={
             <ActionPanel>
+              <Action
+                title="Speak Original Text"
+                icon={Icon.SpeakerHigh}
+                onAction={() => {
+                  const route = excerptSpeechRoute(record.text);
+                  if (route === "too-long")
+                    return report(
+                      Error(
+                        `Original text is too long to speak (maximum ${EXCERPT_SPEECH_MAX_CHARACTERS} characters).`,
+                      ),
+                    );
+                  return speakTexts([record.text], {
+                    elevenOnly: route === "elevenlabs",
+                  }).catch(report);
+                }}
+              />
               <Action.CopyToClipboard
                 title="Copy Translation"
                 content={analysis.translation}
@@ -558,7 +580,7 @@ export function ReadingResults({ record }: { record: ReadingRecord }) {
         />
       </List.Section>
       {vocabulary.length > 0 && (
-        <List.Section title="TCF Study Vocabulary · AI Suggestions">
+        <List.Section title="TCF Vocabulary">
           {vocabulary.map((item, index) => {
             const status = data
               ? readingWordStatus(
