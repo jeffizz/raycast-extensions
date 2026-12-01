@@ -5,9 +5,12 @@ import {
   Icon,
   List,
   confirmAlert,
+  showToast,
+  Toast,
 } from "@raycast/api";
 import { useLocalStorage } from "@raycast/utils";
 import { useEffect, useRef, useState } from "react";
+import { uid } from "../core/model";
 import { md } from "../core/presentation";
 import { report } from "../runtime";
 import { generate, getConfig } from "./client";
@@ -25,14 +28,21 @@ import {
   normalizeChatHistoryWindow,
 } from "./word-chat-context";
 
-export function ReadingChatView({ record }: { record: ReadingRecord }) {
+export function ReadingChatView({
+  record,
+  initialTurns,
+  onTurn,
+}: {
+  record: ReadingRecord;
+  initialTurns: ReadingChatTurn[];
+  onTurn: (turn: ReadingChatTurn) => Promise<void>;
+}) {
   const [draft, setDraft] = useState("");
-  const [turns, setTurns] = useState<ReadingChatTurn[]>([]);
+  const [turns, setTurns] = useState(initialTurns);
   const [selected, setSelected] = useState<string>();
   const [hidden, setHidden] = useState(false);
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | undefined>(undefined);
-  const serial = useRef(0);
   const { value, setValue, isLoading } = useLocalStorage<number>(
     "reading-chat-history-window",
     DEFAULT_CHAT_HISTORY_WINDOW,
@@ -84,14 +94,20 @@ export function ReadingChatView({ record }: { record: ReadingRecord }) {
       controller.signal.throwIfAborted();
       const answer = result.items[0]?.text;
       if (!answer) throw Error("The AI did not return a reply.");
-      const id = String(++serial.current);
+      const turn = { id: uid(), question, answer };
       setTurns((previous) =>
-        [...previous, { id, question, answer }].slice(
-          -READING_CHAT_SESSION_LIMIT,
-        ),
+        [...previous, turn].slice(-READING_CHAT_SESSION_LIMIT),
       );
-      setSelected(id);
+      setSelected(turn.id);
       setDraft((current) => (current.trim() === question ? "" : current));
+      try {
+        await onTurn(turn);
+      } catch {
+        await showToast({
+          style: Toast.Style.Failure,
+          title: "Reply Ready · History Not Saved",
+        });
+      }
     } catch {
       if (!controller.signal.aborted)
         await report(
@@ -192,7 +208,7 @@ export function ReadingChatView({ record }: { record: ReadingRecord }) {
     >
       <List.EmptyView
         title="Ask About This Text"
-        description="Sending a question shares the excerpt and context with the configured AI provider. This conversation is not saved."
+        description={`Sending a question shares the excerpt and context with the configured AI provider. ${record.id ? "Chat history stays on this device." : "This conversation is not saved."}`}
         actions={overviewActions}
       />
       <List.Section
@@ -200,7 +216,7 @@ export function ReadingChatView({ record }: { record: ReadingRecord }) {
       >
         {latest.filter((turn) => included.has(turn.id)).map(row)}
       </List.Section>
-      <List.Section title="Session History · Not Sent">
+      <List.Section title="Chat History · Not Sent">
         {latest.filter((turn) => !included.has(turn.id)).map(row)}
       </List.Section>
     </List>

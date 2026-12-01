@@ -6,6 +6,7 @@ import {
   List,
   Toast,
   confirmAlert,
+  environment,
   showToast,
   useNavigation,
 } from "@raycast/api";
@@ -26,7 +27,11 @@ import {
   readingQuoteMatch,
   readingQuoteOccurs,
 } from "./reading-analysis";
-import type { ReadingRecord } from "./reading-history";
+import { ReadingHistory, type ReadingRecord } from "./reading-history";
+import {
+  READING_CHAT_SESSION_LIMIT,
+  type ReadingChatTurn,
+} from "./reading-chat-context";
 import { ReadingChatView } from "./reading-chat-view";
 import {
   lookupReadingWords,
@@ -40,6 +45,8 @@ import {
   type ReadingCollocation,
   type ReadingExample,
 } from "./reading-lexicon";
+
+const readingHistory = new ReadingHistory(environment.supportPath);
 
 type Item =
   | { kind: "vocabulary"; value: ReadingWord }
@@ -435,6 +442,43 @@ export function ReadingResults({ record }: { record: ReadingRecord }) {
   const { push } = useNavigation();
   const { analysis } = record;
   useEffect(() => () => stopSpeech(), []);
+  const chatAbort = useRef<AbortController>(null);
+  const { data: savedChat } = usePromise(
+    (id: string) => readingHistory.chatTurns(id, chatAbort.current?.signal),
+    [record.id],
+    { abortable: chatAbort, execute: !!record.id },
+  );
+  const [recentChat, setRecentChat] = useState<ReadingChatTurn[]>();
+  const chatTurns = recentChat ?? savedChat;
+  const openingChat = useRef(false);
+  const openChat = async () => {
+    if (openingChat.current) return;
+    openingChat.current = true;
+    stopSpeech();
+    try {
+      const initialTurns =
+        chatTurns ?? (await readingHistory.chatTurns(record.id));
+      setRecentChat(initialTurns);
+      push(
+        <ReadingChatView
+          record={record}
+          initialTurns={initialTurns}
+          onTurn={async (turn) => {
+            setRecentChat((previous) =>
+              [...(previous ?? initialTurns), turn].slice(
+                -READING_CHAT_SESSION_LIMIT,
+              ),
+            );
+            await readingHistory.addChatTurn(record.id, turn);
+          }}
+        />,
+      );
+    } catch (error) {
+      await report(error);
+    } finally {
+      openingChat.current = false;
+    }
+  };
   const heads = [...analysis.vocabulary, ...analysis.collocations].map(
     (item) => item.headword,
   );
@@ -544,10 +588,15 @@ export function ReadingResults({ record }: { record: ReadingRecord }) {
       isShowingDetail
       isLoading={isLoading}
     >
-      <List.Section title="Translation">
+      <List.Section>
         <List.Item
-          title="Original and Translation"
+          title="Analysis Overview"
           icon={Icon.Document}
+          accessories={
+            chatTurns?.length
+              ? [{ icon: Icon.Message, tooltip: "Chat History Available" }]
+              : undefined
+          }
           detail={<List.Item.Detail markdown={resultText} />}
           actions={
             <ActionPanel>
@@ -568,12 +617,9 @@ export function ReadingResults({ record }: { record: ReadingRecord }) {
                 }}
               />
               <Action
-                title="Chat About This Text"
+                title="Continue with AI"
                 icon={Icon.Message}
-                onAction={() => {
-                  stopSpeech();
-                  push(<ReadingChatView record={record} />);
-                }}
+                onAction={openChat}
               />
               <Action.CopyToClipboard
                 title="Copy Translation"

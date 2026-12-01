@@ -242,6 +242,54 @@ test("reading history is independent, searchable, ordered and bounded by page", 
   }
 });
 
+test("reading chat reopens locally, is bounded and follows its parent reading", async () => {
+  const root = await mkdtemp(join(tmpdir(), "fv-reading-chat-"));
+  try {
+    const history = new ReadingHistory(root);
+    const record = await history.save({
+      text: original,
+      analysis,
+      provider: "Test",
+      model: "Fixture",
+    });
+    const other = await history.save({
+      text: "Autre phrase.",
+      analysis,
+      provider: "Test",
+      model: "Fixture",
+    });
+    assert.deepEqual(await history.chatTurns(record.id), []);
+    await history.addChatTurn("", {
+      id: "ephemeral",
+      question: "Why?",
+      answer: "Because.",
+    });
+    assert.deepEqual(await history.chatTurns(""), []);
+    for (let i = 0; i < 21; i++)
+      await history.addChatTurn(record.id, {
+        id: String(i),
+        question: "Why?",
+        answer: "Because.",
+      });
+    const reopened = new ReadingHistory(root);
+    assert.deepEqual(
+      (await reopened.chatTurns(record.id)).map(({ id }) => id),
+      Array.from({ length: 20 }, (_, i) => String(i + 1)),
+    );
+    assert.deepEqual(await reopened.chatTurns(other.id), []);
+    await sqlite(join(root, "reading-history.sqlite"), "DELETE FROM readings;");
+    assert.deepEqual(await reopened.chatTurns(record.id), []);
+    await reopened.addChatTurn(record.id, {
+      id: "orphan",
+      question: "Why?",
+      answer: "Because.",
+    });
+    assert.deepEqual(await reopened.chatTurns(record.id), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("reading saves match the contextual sense, guard archives, and preserve collocation IDs", async () => {
   const root = await mkdtemp(join(tmpdir(), "fv-reading-lexicon-"));
   try {

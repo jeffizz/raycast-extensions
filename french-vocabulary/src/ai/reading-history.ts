@@ -3,6 +3,10 @@ import { join } from "node:path";
 import { now, uid } from "../core/model";
 import { sql, sqlite } from "../core/sqlite";
 import { readingQuoteKey, type ReadingAnalysis } from "./reading-analysis";
+import {
+  READING_CHAT_SESSION_LIMIT,
+  type ReadingChatTurn,
+} from "./reading-chat-context";
 
 export const READING_HISTORY_PAGE = 30;
 const MAX_HISTORY = 500;
@@ -30,7 +34,12 @@ export class ReadingHistory {
         this.path,
         `PRAGMA secure_delete=ON;
         CREATE TABLE IF NOT EXISTS readings(id TEXT PRIMARY KEY, at TEXT NOT NULL, excerpt TEXT NOT NULL, translation TEXT NOT NULL, search TEXT NOT NULL, data TEXT NOT NULL);
-        CREATE INDEX IF NOT EXISTS reading_history_date ON readings(at, id);`,
+        CREATE INDEX IF NOT EXISTS reading_history_date ON readings(at, id);
+        CREATE TABLE IF NOT EXISTS reading_chat_turns(seq INTEGER PRIMARY KEY, reading_id TEXT NOT NULL, id TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS reading_chat_by_reading ON reading_chat_turns(reading_id, seq);
+        CREATE TRIGGER IF NOT EXISTS reading_chat_cleanup AFTER DELETE ON readings BEGIN
+          DELETE FROM reading_chat_turns WHERE reading_id=OLD.id;
+        END;`,
       );
       await chmod(this.path, 0o600);
     })().catch((error) => {
@@ -58,6 +67,49 @@ export class ReadingHistory {
       COMMIT;`,
     );
     return row;
+  }
+
+  async chatTurns(
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<ReadingChatTurn[]> {
+    if (!id) return [];
+    await this.init();
+    const raw = await sqlite(
+      this.path,
+      `
+      SELECT id, question, answer FROM reading_chat_turns
+      WHERE reading_id=${sql(id)} ORDER BY seq DESC LIMIT ${READING_CHAT_SESSION_LIMIT};`,
+      true,
+      "json",
+      { signal, maxBytes: 1_000_000 },
+    );
+    return (JSON.parse(raw || "[]") as ReadingChatTurn[]).reverse();
+  }
+
+  async addChatTurn(readingId: string, turn: ReadingChatTurn) {
+    if (!readingId) return;
+    if (
+      !turn.question.trim() ||
+      !turn.answer.trim() ||
+      turn.question.length > 2000 ||
+      turn.answer.length > 6000
+    )
+      throw Error("Invalid reading chat turn.");
+    await this.init();
+    const id = sql(readingId);
+    await sqlite(
+      this.path,
+      `PRAGMA secure_delete=ON; BEGIN IMMEDIATE;
+      INSERT INTO reading_chat_turns(reading_id,id,question,answer)
+      SELECT ${id},${sql(turn.id)},${sql(turn.question)},${sql(turn.answer)}
+      WHERE EXISTS (SELECT 1 FROM readings WHERE id=${id});
+      DELETE FROM reading_chat_turns WHERE seq IN (
+        SELECT seq FROM reading_chat_turns WHERE reading_id=${id}
+        ORDER BY seq DESC LIMIT -1 OFFSET ${READING_CHAT_SESSION_LIMIT}
+      );
+      COMMIT;`,
+    );
   }
 
   async findOriginal(text: string, signal?: AbortSignal) {
