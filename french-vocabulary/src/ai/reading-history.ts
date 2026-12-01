@@ -24,6 +24,7 @@ export type ReadingBackupTracking = {
   destination: string;
   etag: string;
   digest: string;
+  chatToken: string;
 };
 
 export class ReadingHistory {
@@ -43,9 +44,9 @@ export class ReadingHistory {
         CREATE INDEX IF NOT EXISTS reading_history_date ON readings(at, id);
         CREATE TABLE IF NOT EXISTS reading_chat_turns(seq INTEGER PRIMARY KEY, reading_id TEXT NOT NULL, id TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS reading_chat_by_reading ON reading_chat_turns(reading_id, seq);
-        CREATE TABLE IF NOT EXISTS reading_backup_state(reading_id TEXT PRIMARY KEY, destination TEXT NOT NULL, etag TEXT NOT NULL, digest TEXT NOT NULL);
-        CREATE TRIGGER IF NOT EXISTS reading_backup_cleanup AFTER DELETE ON readings BEGIN
-          DELETE FROM reading_backup_state WHERE reading_id=OLD.id;
+        CREATE TABLE IF NOT EXISTS analysis_backup_state(reading_id TEXT PRIMARY KEY, destination TEXT NOT NULL, etag TEXT NOT NULL, digest TEXT NOT NULL, chat_token TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS analysis_backup_cleanup AFTER DELETE ON readings BEGIN
+          DELETE FROM analysis_backup_state WHERE reading_id=OLD.id;
         END;
         CREATE TRIGGER IF NOT EXISTS reading_chat_cleanup AFTER DELETE ON readings BEGIN
           DELETE FROM reading_chat_turns WHERE reading_id=OLD.id;
@@ -98,11 +99,16 @@ export class ReadingHistory {
     return result.split("\n").at(-1) === "1";
   }
 
-  async backupIds(): Promise<string[]> {
+  async pendingBackupIds(destination: string): Promise<string[]> {
     await this.init();
     const raw = await sqlite(
       this.path,
-      `SELECT id FROM readings ORDER BY at DESC, id DESC LIMIT ${MAX_HISTORY};`,
+      `SELECT r.id FROM readings r
+      LEFT JOIN analysis_backup_state b ON b.reading_id=r.id AND b.destination=${sql(destination)}
+      WHERE b.reading_id IS NULL OR b.chat_token <> coalesce(
+        (SELECT t.id FROM reading_chat_turns t WHERE t.reading_id=r.id ORDER BY t.seq DESC LIMIT 1), ''
+      )
+      ORDER BY r.at DESC, r.id DESC LIMIT ${MAX_HISTORY};`,
       true,
       "json",
       { maxBytes: 128_000 },
@@ -117,7 +123,7 @@ export class ReadingHistory {
     await this.init();
     const raw = await sqlite(
       this.path,
-      `SELECT destination, etag, digest FROM reading_backup_state
+      `SELECT destination, etag, digest, chat_token AS chatToken FROM analysis_backup_state
       WHERE reading_id=${sql(id)} AND destination=${sql(destination)};`,
       true,
       "json",
@@ -130,8 +136,8 @@ export class ReadingHistory {
     await this.init();
     await sqlite(
       this.path,
-      `INSERT OR REPLACE INTO reading_backup_state
-      SELECT ${sql(id)},${sql(state.destination)},${sql(state.etag)},${sql(state.digest)}
+      `INSERT OR REPLACE INTO analysis_backup_state
+      SELECT ${sql(id)},${sql(state.destination)},${sql(state.etag)},${sql(state.digest)},${sql(state.chatToken)}
       WHERE EXISTS (SELECT 1 FROM readings WHERE id=${sql(id)});`,
     );
   }
@@ -209,7 +215,7 @@ export class ReadingHistory {
     await this.init();
     const offset = page * READING_HISTORY_PAGE;
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(page))
-      throw Error("Invalid reading history page.");
+      throw Error("Invalid analysis history page.");
     const key = readingQuoteKey(query.slice(0, 6000));
     const tokens = key.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
     const exact = `instr(search,${sql(key)})>0`;

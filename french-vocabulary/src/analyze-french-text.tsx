@@ -52,7 +52,10 @@ export default function AnalyzeFrenchText() {
   const { push } = useNavigation();
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    void autoBackupReading().catch(() => {});
+    return () => request.current?.abort();
+  }, []);
   const [query, setQuery] = useState("");
   const [order, setOrder] = useState<"recent" | "oldest">("recent");
   const [page, setPage] = useState(0);
@@ -195,7 +198,7 @@ export default function AnalyzeFrenchText() {
   return (
     <List
       navigationTitle={
-        page ? `Analyze French Text · Page ${page + 1}` : "Analyze French Text"
+        page ? `Analysis History · Page ${page + 1}` : "Analysis History"
       }
       isLoading={isLoading || busy}
       searchText={query}
@@ -228,10 +231,10 @@ export default function AnalyzeFrenchText() {
         <List.EmptyView
           title={
             error
-              ? "Could Not Load Reading History"
+              ? "Could Not Load Analysis History"
               : query.trim()
-                ? "No Matching Readings"
-                : "No Saved Readings"
+                ? "No Matching Analyses"
+                : "No Saved Analyses"
           }
           icon={Icon.Clock}
           actions={

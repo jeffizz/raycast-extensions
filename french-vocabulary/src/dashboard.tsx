@@ -56,8 +56,8 @@ import { IndicatorColorSettings } from "./components/indicator-colors";
 import { AIUsage } from "./ai/usage-view";
 import { AISettings } from "./ai/settings";
 import { AIWorkflow } from "./ai/workflow";
-import { backupReadings, restoreReadings } from "./ai/reading-backup";
-import { readingHistory } from "./ai/reading-runtime";
+import { restoreReadings } from "./ai/reading-backup";
+import { autoBackupReading, readingHistory } from "./ai/reading-runtime";
 import { RemoteReadingBackups } from "./ai/reading-backup-view";
 import { RemoteWordChatBackups } from "./ai/word-chat-backup-view";
 import {
@@ -124,7 +124,7 @@ export default function Dashboard() {
           : "Backed up";
   const tracked = sameTarget ? backup : undefined;
   const libraryOverview = `# Library Overview\n\n| Metric | Count |\n|---|---:|\n| Total words | ${lib.words.length} |\n| Active words | ${active.length} |\n| Archived words | ${lib.words.length - active.length} |\n| Total senses | ${lib.words.reduce((n, w) => n + w.senses.length, 0)} |\n| Active words in practice | ${active.filter((w) => w.practice).length} |\n| Review records | ${lib.reviews.length} |\n| Confusion groups | ${lib.groups.length} |\n\n## Mode-specific Word Lists\n\n${practiceModes.map(({ mode, title }) => `* **${title}:** ${modeSettings(lib, mode).wordIds.length} selected`).join("\n")}\n\n**SQLite:** ${(size / 1024 / 1024).toFixed(2)} MB\n\n**Revision:** ${lib.revision}\n\n**Library ID:** ${escapeMD(lib.libraryId)}\n\nSelected-list membership is separate from card eligibility.`;
-  const health = `# Backup & Restore\n\n**Status:** ${backupStatus}\n\n**Automatic backup:** ${p.autoBackup ? "On" : "Off"}\n\n**Last backup / restore:** ${tracked?.at ? new Date(tracked.at).toLocaleString() : "—"}\n\n**Last full snapshot:** ${tracked?.fullAt ? new Date(tracked.fullAt).toLocaleString() : "—"}\n\n**Latest upload:** ${tracked?.kind ?? "—"} · ${tracked?.increments ?? 0} increments\n\n**Intervals:** ${backupPolicy(lib).incrementalMinutes} minutes incremental · ${backupPolicy(lib).fullHours} hours full\n\n**Full snapshots to keep:** ${backupPolicy(lib).retainFull} (including active)\n\n${tracked?.error ? `**Error:** ${escapeMD(tracked.error)}\n\n` : ""}${tracked?.cleanupPending?.length ? `**Cleanup pending:** ${tracked.cleanupPending.length} obsolete files.\n\n` : ""}Use **Browse Remote Files** to inspect the live snapshot, incremental chain, retained snapshots and permanent pre-reset archives, including archive download/delete actions. Unbacked Changes means the local revision differs from the last recorded backup; it does not mean an upload is running. Viewing words also updates activity records. No Backup Recorded means no backup is recorded for this destination. This summary reflects local tracking, not a live server query.\n\nRestore verifies the full snapshot and JSON increments before replacement. Local safety copies are created before restores. Permanent pre-reset archives do not expire automatically. Automatic checks run only during extension activity. Credentials and audio are not backed up.`;
+  const health = `# Backup & Restore\n\n**Status:** ${backupStatus}\n\n**Automatic backup:** ${p.autoBackup ? "On" : "Off"}\n\n**Last backup / restore:** ${tracked?.at ? new Date(tracked.at).toLocaleString() : "—"}\n\n**Last full snapshot:** ${tracked?.fullAt ? new Date(tracked.fullAt).toLocaleString() : "—"}\n\n**Latest upload:** ${tracked?.kind ?? "—"} · ${tracked?.increments ?? 0} increments\n\n**Intervals:** ${backupPolicy(lib).incrementalMinutes} minutes incremental · ${backupPolicy(lib).fullHours} hours full\n\n**Full snapshots to keep:** ${backupPolicy(lib).retainFull} (including active)\n\n${tracked?.error ? `**Error:** ${escapeMD(tracked.error)}\n\n` : ""}${tracked?.cleanupPending?.length ? `**Cleanup pending:** ${tracked.cleanupPending.length} obsolete files.\n\n` : ""}Use **Browse Remote Files** to inspect the live snapshot, incremental chain, retained snapshots and permanent pre-reset archives, including archive download/delete actions. Unbacked Changes means the local revision differs from the last recorded backup; it does not mean an upload is running. Viewing words also updates activity records. No Backup Recorded means no backup is recorded for this destination. This summary reflects local tracking, not a live server query.\n\nRestore verifies the full snapshot and JSON increments before replacement. Local safety copies are created before restores. Permanent pre-reset archives do not expire automatically. Automatic checks run only during extension activity. Credentials and audio are not backed up.\n\n**Analysis History:** Automatically backs up saved analyses when WebDAV automatic backup is on. Use **Browse Remote Analysis Backups** to inspect the copies or **Restore Analysis History** to import them.`;
 
   const run = async (fn: () => Promise<void>) => {
     if (busy) return;
@@ -178,40 +178,27 @@ export default function Dashboard() {
     if (!loading && lib.libraryId)
       void autoBackupWordChats(lib.libraryId).catch(() => {});
   }, [loading, lib.libraryId]);
+  useEffect(() => {
+    void autoBackupReading().catch(() => {});
+  }, []);
   const backupActions = (
     <>
-      <Action
-        title="Backup Reading History"
-        icon={Icon.Upload}
-        onAction={() =>
-          run(async () => {
-            const result = await backupReadings(readingHistory, webdavConfig());
-            await showToast({
-              style: result.failed ? Toast.Style.Failure : Toast.Style.Success,
-              title: result.failed
-                ? "Reading Backup Incomplete"
-                : "Reading Backup Complete",
-              message: `Uploaded: ${result.uploaded}. Unchanged: ${result.unchanged}. Failed: ${result.failed}.`,
-            });
-          })
-        }
-      />
       <Action.Push
-        title="Browse Remote Reading Backups"
+        title="Browse Remote Analysis Backups"
         icon={Icon.List}
         target={<RemoteReadingBackups />}
       />
       <Action
-        title="Restore Reading History"
+        title="Restore Analysis History"
         icon={Icon.Download}
         onAction={async () => {
           if (
             busy ||
             !(await confirmAlert({
-              title: "Restore Reading History from WebDAV?",
+              title: "Restore Analysis History from WebDAV?",
               message:
                 "Import missing analyses and their chats without overwriting local records. The local history keeps the latest 500 analyses.",
-              primaryAction: { title: "Restore Reading History" },
+              primaryAction: { title: "Restore Analysis History" },
             }))
           )
             return;
@@ -223,8 +210,8 @@ export default function Dashboard() {
             await showToast({
               style: result.failed ? Toast.Style.Failure : Toast.Style.Success,
               title: result.failed
-                ? "Reading Restore Incomplete"
-                : "Reading Restore Complete",
+                ? "Analysis History Restore Incomplete"
+                : "Analysis History Restore Complete",
               message: `Imported: ${result.restored}. Skipped: ${result.skipped}. Failed: ${result.failed}.`,
             });
           });

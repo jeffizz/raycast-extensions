@@ -21,7 +21,7 @@ function RemoteReading({ name }: { name: string }) {
       : "";
   return (
     <Detail
-      navigationTitle="Remote Reading Backup"
+      navigationTitle="Remote Analysis Backup"
       markdown={content}
       isLoading={isLoading}
       actions={
@@ -68,14 +68,16 @@ export function RemoteReadingBackups() {
   );
   return (
     <List
-      navigationTitle={`Remote Reading Backups · ${total}`}
+      navigationTitle={`Remote Analysis Backups · ${total}`}
       isLoading={isLoading}
       filtering={false}
       actions={<ActionPanel>{actions}</ActionPanel>}
     >
       <List.EmptyView
         title={
-          error ? "Could Not List Reading Backups" : "No Remote Reading Backups"
+          error
+            ? "Could Not List Analysis Backups"
+            : "No Remote Analysis Backups"
         }
         actions={<ActionPanel>{actions}</ActionPanel>}
       />
@@ -85,7 +87,7 @@ export function RemoteReadingBackups() {
           title={
             file.modified
               ? new Date(file.modified).toLocaleString()
-              : "Reading Backup"
+              : "Analysis Backup"
           }
           subtitle={file.name.slice(0, 12)}
           accessories={
@@ -96,7 +98,7 @@ export function RemoteReadingBackups() {
           actions={
             <ActionPanel>
               <Action.Push
-                title="Preview Reading Backup"
+                title="Preview Analysis Backup"
                 target={<RemoteReading name={file.name} />}
               />
               {actions}

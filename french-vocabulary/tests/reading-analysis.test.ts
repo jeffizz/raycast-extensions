@@ -353,10 +353,11 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
     });
     assert.deepEqual(await backupReadings(local, config), {
       uploaded: 0,
-      unchanged: 1,
+      unchanged: 0,
       failed: 0,
     });
     const name = readingBackupName(record.id);
+    assert.ok(files.has(`/dav/analysis-history/v1/${name}`));
     assert.deepEqual(
       (await listRemoteReadings(config)).map((file) => file.name),
       [name],
@@ -376,6 +377,11 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
     const localTurn = { ...turn, id: "local", answer: "Local answer." };
     await local.addChatTurn(record.id, localTurn);
     assert.equal((await backupReadings(local, config)).failed, 1);
+    assert.equal(
+      (await backupReadings(new ReadingHistory(join(root, "source")), config))
+        .failed,
+      1,
+    );
     assert.deepEqual((await readRemoteReading(config, name)).turns, [
       turn,
       freshTurn,

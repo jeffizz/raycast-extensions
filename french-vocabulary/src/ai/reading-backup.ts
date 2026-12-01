@@ -13,12 +13,12 @@ import {
 } from "./reading-chat-context";
 import type { ReadingHistory, ReadingRecord } from "./reading-history";
 
-const folder = "reading-history/v1/";
+const folder = "analysis-history/v1/";
 const maxFile = 1024 * 1024;
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
 const destinationKey = (config: BackupConfig) =>
-  hash(JSON.stringify([target(config), config.username]));
+  hash(JSON.stringify([target(config), config.username, folder]));
 export const readingBackupName = (id: string) => hash(id) + ".json";
 const validName = (name: string) => /^[a-f0-9]{64}\.json$/.test(name);
 const strongTag = (value: string | null) =>
@@ -82,7 +82,7 @@ export function decodeReadingBackup(raw: string, name: string) {
 }
 
 async function ensureFolder(config: BackupConfig) {
-  for (const path of ["reading-history/", folder]) {
+  for (const path of ["analysis-history/", folder]) {
     const response = await requestWebDAV(config, path, { method: "MKCOL" });
     await response.body?.cancel();
     if (!response.ok && response.status !== 405)
@@ -145,28 +145,44 @@ export async function backupReadings(
   const destination = destinationKey(config);
   const result = { uploaded: 0, unchanged: 0, failed: 0 };
   let ready = false;
-  for (const id of only ?? (await db.backupIds())) {
+  const ids = only ?? (await db.pendingBackupIds(destination));
+  for (const id of ids) {
     try {
       const tracking = await db.backupTracking(id, destination);
       const name = readingBackupName(id);
+      const record = await db.read(id);
+      const turns = await db.chatTurns(id);
+      const chatToken = turns.at(-1)?.id ?? "";
       const body = JSON.stringify(
         decodeReadingBackup(
           JSON.stringify({
             version: 1,
-            record: await db.read(id),
-            turns: await db.chatTurns(id),
+            record,
+            turns,
           }),
           name,
         ),
       );
       const digest = hash(body);
       if (tracking?.digest === digest) {
+        if (tracking.chatToken !== chatToken)
+          await db.markBackup(id, {
+            destination,
+            etag: tracking.etag,
+            digest,
+            chatToken,
+          });
         result.unchanged++;
         continue;
       }
       if (!ready) {
-        await ensureFolder(config);
-        ready = true;
+        try {
+          await ensureFolder(config);
+          ready = true;
+        } catch {
+          result.failed = ids.length - result.unchanged;
+          return result;
+        }
       }
       const response = await requestWebDAV(config, folder + name, {
         method: "PUT",
@@ -189,7 +205,7 @@ export async function backupReadings(
         throw Error(`Reading backup upload failed (HTTP ${response.status}).`);
       }
       if (!etag) throw Error("WebDAV did not supply a strong ETag.");
-      await db.markBackup(id, { destination, etag, digest });
+      await db.markBackup(id, { destination, etag, digest, chatToken });
       result.uploaded++;
     } catch {
       result.failed++;
@@ -214,6 +230,7 @@ export async function restoreReadings(
             destination,
             etag,
             digest: hash(JSON.stringify(snapshot)),
+            chatToken: snapshot.turns.at(-1)?.id ?? "",
           });
         result.restored++;
       } else result.skipped++;
