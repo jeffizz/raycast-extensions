@@ -106,7 +106,7 @@ export async function generate(
     provider: string,
     model: string,
     raw?: Record<string, unknown>,
-  ) => recordUsage(provider, model, raw, quiz);
+  ) => recordUsage(provider, model, raw, task);
   const studyCache =
     independent ||
     task === "family" ||
