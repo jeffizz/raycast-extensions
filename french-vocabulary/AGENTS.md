@@ -91,7 +91,9 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
 - Analyze French Text rejects new excerpts over 1,000 characters. Original-text speech is explicit and
   uses ElevenLabs only for 176–250 characters and rejects longer text; up to 175 uses the existing provider preference.
   Send only the explicitly confirmed excerpt through the configured AI transport.
-  Never put readings in the generation cache. Keep one history page and one analysis in Node;
+  Never put readings in the generation cache. Use `analysis-history.sqlite`; snapshot the legacy database
+  only if the new path is absent, and never overwrite an already-initialized database.
+  Keep one history page and one analysis in Node;
   resolve only the bounded candidate headwords and save through targeted, guarded word transactions.
   Reading follow-up chat keeps at most 20 turns per saved reading in local SQLite, pruned with its parent.
   Unsaved readings keep their chat only in view state. Keep a 12 KB request budget.

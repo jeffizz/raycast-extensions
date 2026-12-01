@@ -1,4 +1,4 @@
-import { chmod, mkdir } from "node:fs/promises";
+import { chmod, link, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { now, uid } from "../core/model";
 import { sql, sqlite } from "../core/sqlite";
@@ -9,6 +9,7 @@ import {
 } from "./reading-chat-context";
 
 export const READING_HISTORY_PAGE = 30;
+export const ANALYSIS_HISTORY_FILENAME = "analysis-history.sqlite";
 const MAX_HISTORY = 500;
 type HistoryOrder = "recent" | "oldest";
 export type ReadingRecord = {
@@ -31,12 +32,42 @@ export class ReadingHistory {
   private ready?: Promise<void>;
   private path: string;
   constructor(private readonly root: string) {
-    this.path = join(root, "reading-history.sqlite");
+    this.path = join(root, ANALYSIS_HISTORY_FILENAME);
+  }
+
+  private async migrateLegacy() {
+    const exists = async (path: string) => {
+      try {
+        await stat(path);
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+        throw error;
+      }
+    };
+    const legacy = join(this.root, "reading-history.sqlite");
+    if ((await exists(this.path)) || !(await exists(legacy))) return;
+    const stage = await mkdtemp(join(this.root, ".analysis-history-"));
+    try {
+      const snapshot = join(stage, ANALYSIS_HISTORY_FILENAME);
+      // Snapshot committed SQLite data, including pages in a live WAL.
+      await sqlite(legacy, `VACUUM INTO ${sql(snapshot)};`, true, "list");
+      await chmod(snapshot, 0o600);
+      try {
+        // Publish atomically without replacing a database another command initialized.
+        await link(snapshot, this.path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    } finally {
+      await rm(stage, { recursive: true, force: true });
+    }
   }
 
   private init() {
     return (this.ready ??= (async () => {
       await mkdir(this.root, { recursive: true, mode: 0o700 });
+      await this.migrateLegacy();
       await sqlite(
         this.path,
         `PRAGMA secure_delete=ON;

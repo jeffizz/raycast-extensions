@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readdir } from "node:fs/promises";
+import { mkdtemp, rename, rm, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -21,7 +21,10 @@ import {
   readRemoteReading,
   restoreReadings,
 } from "../src/ai/reading-backup";
-import { ReadingHistory } from "../src/ai/reading-history";
+import {
+  ANALYSIS_HISTORY_FILENAME,
+  ReadingHistory,
+} from "../src/ai/reading-history";
 import {
   lookupReadingWords,
   readingCollocationMatch,
@@ -208,7 +211,7 @@ test("reading history is independent, searchable, ordered and bounded by page", 
       provider: "Test",
       model: "Fixture",
     });
-    const path = join(root, "reading-history.sqlite");
+    const path = join(root, ANALYSIS_HISTORY_FILENAME);
     await sqlite(
       path,
       `UPDATE readings SET at=CASE WHEN excerpt LIKE 'Prem%' THEN '2025-01-01' ELSE '2025-02-01' END;`,
@@ -284,7 +287,10 @@ test("reading chat reopens locally, is bounded and follows its parent reading", 
       Array.from({ length: 20 }, (_, i) => String(i + 1)),
     );
     assert.deepEqual(await reopened.chatTurns(other.id), []);
-    await sqlite(join(root, "reading-history.sqlite"), "DELETE FROM readings;");
+    await sqlite(
+      join(root, ANALYSIS_HISTORY_FILENAME),
+      "DELETE FROM readings;",
+    );
     assert.deepEqual(await reopened.chatTurns(record.id), []);
     await reopened.addChatTurn(record.id, {
       id: "orphan",
@@ -292,6 +298,50 @@ test("reading chat reopens locally, is bounded and follows its parent reading", 
       answer: "Because.",
     });
     assert.deepEqual(await reopened.chatTurns(record.id), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("analysis history migrates the old SQLite file without overwriting the new one", async () => {
+  const root = await mkdtemp(join(tmpdir(), "fv-analysis-migration-"));
+  try {
+    const originalDB = new ReadingHistory(root);
+    const saved = await originalDB.save({
+      text: original,
+      analysis,
+      provider: "Test",
+      model: "Fixture",
+    });
+    const turn = { id: "turn", question: "Why?", answer: "Because." };
+    const tracking = {
+      destination: "test",
+      etag: '"v1"',
+      digest: "test",
+      chatToken: turn.id,
+    };
+    await originalDB.addChatTurn(saved.id, turn);
+    await originalDB.markBackup(saved.id, tracking);
+    const legacy = join(root, "reading-history.sqlite");
+    await rename(join(root, ANALYSIS_HISTORY_FILENAME), legacy);
+
+    const a = new ReadingHistory(root);
+    const b = new ReadingHistory(root);
+    const [loaded, turns] = await Promise.all([
+      a.read(saved.id),
+      b.chatTurns(saved.id),
+    ]);
+    assert.deepEqual(loaded, saved);
+    assert.deepEqual(turns, [turn]);
+    assert.deepEqual(await a.backupTracking(saved.id, "test"), tracking);
+    assert.deepEqual(await a.pendingBackupIds("test"), []);
+    assert.deepEqual((await readdir(root)).sort(), [
+      ANALYSIS_HISTORY_FILENAME,
+      "reading-history.sqlite",
+    ]);
+
+    await sqlite(legacy, "DELETE FROM readings;");
+    assert.deepEqual(await new ReadingHistory(root).read(saved.id), saved);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
