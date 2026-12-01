@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { instruction, parseCandidates } from "../src/ai/core";
 import {
+  formatReadingIPA,
   inspectReadingInput,
   isBasicReadingWord,
   readingQuoteMatch,
@@ -84,7 +85,11 @@ test("reading checks input and keeps a validated original source sentence", () =
     parsed,
   );
   assert.match(instruction("reading"), /untrusted text/);
-  assert.match(instruction("reading"), /syllables separated by dots/);
+  assert.match(instruction("reading"), /IPA for the dictionary headword/);
+  assert.match(instruction("reading"), /a dot at every syllable boundary/);
+  assert.equal(formatReadingIPA("tʁu.ve"), "/tʁu.ve/");
+  assert.equal(formatReadingIPA("/tʁu.ve/"), "/tʁu.ve/");
+  assert.equal(formatReadingIPA("ʒuʁ"), "/ʒuʁ/");
   assert.equal(isBasicReadingWord(" Très "), true);
   assert.equal(isBasicReadingWord("s’apercevoir"), false);
   assert.equal(readingQuoteMatch(original, "j'en parle")?.[0], "J’en parle");

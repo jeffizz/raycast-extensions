@@ -16,6 +16,7 @@ import { autoBackup, report, store } from "../runtime";
 import {
   isBasicReadingWord,
   readingExample,
+  formatReadingIPA,
   readingQuoteMatch,
   readingQuoteOccurs,
 } from "./reading-analysis";
@@ -194,7 +195,7 @@ function ReadingSave({
             ? [
                 v.headword,
                 item.value.pos,
-                item.value.ipa,
+                formatReadingIPA(item.value.ipa),
                 item.value.zh,
                 item.value.en,
               ].join(" · ")
@@ -205,6 +206,9 @@ function ReadingSave({
       />
       {invalid && (
         <Form.Description text="The destination could not be loaded or has changed. Go back and refresh the local matches." />
+      )}
+      {!isVocabulary && word && (
+        <Form.Description title="Destination Word" text={word.word} />
       )}
       {word && (
         <Form.Dropdown
@@ -438,27 +442,14 @@ export function ReadingResults({ record }: { record: ReadingRecord }) {
                     markdown={[
                       readingDescription(
                         item.headword,
-                        [item.quote, item.pos, item.ipa, item.zh, item.en].join(
-                          " · ",
-                        ),
+                        [
+                          item.pos,
+                          formatReadingIPA(item.ipa),
+                          item.zh,
+                          item.en,
+                        ].join(" · "),
                       ),
                       md(item.reason),
-                      md(status),
-                      ...(data?.byHeadword.get(item.headword) ?? [])
-                        .slice(0, 8)
-                        .map((word) =>
-                          md(
-                            [
-                              word.word,
-                              word.archived ? "Archived" : "",
-                              ...word.senses
-                                .slice(0, 4)
-                                .map((s) => s.zh || s.en),
-                            ]
-                              .filter(Boolean)
-                              .join(" · "),
-                          ),
-                        ),
                     ].join("\n\n")}
                   />
                 }
@@ -513,7 +504,7 @@ export function ReadingResults({ record }: { record: ReadingRecord }) {
                   <List.Item.Detail
                     markdown={[
                       readingDescription(item.pattern, item.meaning),
-                      `*(${md(item.usage)})*`,
+                      `(${md(item.usage)})`,
                       "---",
                       excerpt,
                     ].join("\n\n")}
