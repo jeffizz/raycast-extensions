@@ -88,7 +88,11 @@ function headers(c: BackupConfig) {
     Authorization: `Basic ${Buffer.from(`${c.username}:${c.password}`).toString("base64")}`,
   };
 }
-async function request(c: BackupConfig, file: string, init: RequestInit = {}) {
+export async function requestWebDAV(
+  c: BackupConfig,
+  file: string,
+  init: RequestInit = {},
+) {
   // Do not forward credentials across redirects or place server responses in errors.
   let r: Response;
   try {
@@ -105,8 +109,9 @@ async function request(c: BackupConfig, file: string, init: RequestInit = {}) {
   }
   return r;
 }
-async function limitedBody(r: Response) {
-  const max = 128 * 1024 * 1024;
+const request = requestWebDAV;
+
+export async function limitedBody(r: Response, max = 128 * 1024 * 1024) {
   if (Number(r.headers.get("content-length") || 0) > max)
     throw Error("Backup exceeds the 128 MB safety limit.");
   const reader = r.body?.getReader();

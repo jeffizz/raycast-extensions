@@ -91,11 +91,13 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
 - Analyze French Text rejects new excerpts over 1,000 characters. Original-text speech is explicit and
   uses ElevenLabs only for 176–250 characters and rejects longer text; up to 175 uses the existing provider preference.
   Send only the explicitly confirmed excerpt through the configured AI transport.
-  Never put readings in the generation cache or WebDAV. Keep one history page and one analysis in Node;
+  Never put readings in the generation cache. Keep one history page and one analysis in Node;
   resolve only the bounded candidate headwords and save through targeted, guarded word transactions.
   Reading follow-up chat keeps at most 20 turns per saved reading in local SQLite, pruned with its parent.
   Unsaved readings keep their chat only in view state. Keep a 12 KB request budget.
-  Show which turns the next explicit send includes; never cache or back up reading chat messages.
+  Show which turns the next explicit send includes. WebDAV reading backups are separate from vocabulary,
+  process one bounded reading and its chat at a time, use conditional writes, and restore missing records only.
+  Never back up unsaved readings or their chats.
 - Word Family matches a batch of candidates in one vocabulary scan, retaining only requested hits.
   Do not replace this with repeated full scans or a persistent whole-library alias index.
 - Collection-selection mode checks are memoized against selection and collection changes.

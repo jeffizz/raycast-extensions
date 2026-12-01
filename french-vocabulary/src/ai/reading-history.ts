@@ -20,6 +20,12 @@ export type ReadingRecord = {
   model: string;
 };
 
+export type ReadingBackupTracking = {
+  destination: string;
+  etag: string;
+  digest: string;
+};
+
 export class ReadingHistory {
   private ready?: Promise<void>;
   private path: string;
@@ -37,6 +43,10 @@ export class ReadingHistory {
         CREATE INDEX IF NOT EXISTS reading_history_date ON readings(at, id);
         CREATE TABLE IF NOT EXISTS reading_chat_turns(seq INTEGER PRIMARY KEY, reading_id TEXT NOT NULL, id TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS reading_chat_by_reading ON reading_chat_turns(reading_id, seq);
+        CREATE TABLE IF NOT EXISTS reading_backup_state(reading_id TEXT PRIMARY KEY, destination TEXT NOT NULL, etag TEXT NOT NULL, digest TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS reading_backup_cleanup AFTER DELETE ON readings BEGIN
+          DELETE FROM reading_backup_state WHERE reading_id=OLD.id;
+        END;
         CREATE TRIGGER IF NOT EXISTS reading_chat_cleanup AFTER DELETE ON readings BEGIN
           DELETE FROM reading_chat_turns WHERE reading_id=OLD.id;
         END;`,
@@ -49,8 +59,13 @@ export class ReadingHistory {
   }
 
   async save(value: Omit<ReadingRecord, "id" | "at">) {
-    await this.init();
     const row = { ...value, id: uid(), at: now() };
+    await this.restore(row, []);
+    return row;
+  }
+
+  async restore(row: ReadingRecord, turns: ReadingChatTurn[]) {
+    await this.init();
     const search = readingQuoteKey(
       [
         row.text,
@@ -59,14 +74,66 @@ export class ReadingHistory {
         ...row.analysis.collocations.map((item) => item.headword),
       ].join(" "),
     );
-    await sqlite(
+    const id = sql(row.id);
+    const result = await sqlite(
       this.path,
       `PRAGMA secure_delete=ON; BEGIN IMMEDIATE;
-      INSERT INTO readings VALUES(${sql(row.id)},${sql(row.at)},${sql(row.text.slice(0, 240))},${sql(row.analysis.translation.slice(0, 180))},${sql(search)},${sql(JSON.stringify(row))});
+      CREATE TEMP TABLE imported(ok INTEGER);
+      INSERT OR IGNORE INTO readings VALUES(${sql(row.id)},${sql(row.at)},${sql(row.text.slice(0, 240))},${sql(row.analysis.translation.slice(0, 180))},${sql(search)},${sql(JSON.stringify(row))});
+      INSERT INTO imported VALUES(changes());
+      ${turns
+        .map(
+          (
+            turn,
+          ) => `INSERT INTO reading_chat_turns(reading_id,id,question,answer)
+        SELECT ${id},${sql(turn.id)},${sql(turn.question)},${sql(turn.answer)} WHERE (SELECT ok FROM imported)=1;`,
+        )
+        .join("\n")}
       DELETE FROM readings WHERE id IN (SELECT id FROM readings ORDER BY at DESC, id DESC LIMIT -1 OFFSET ${MAX_HISTORY});
+      SELECT ok AND EXISTS(SELECT 1 FROM readings WHERE id=${id}) FROM imported;
       COMMIT;`,
+      false,
+      "list",
     );
-    return row;
+    return result.split("\n").at(-1) === "1";
+  }
+
+  async backupIds(): Promise<string[]> {
+    await this.init();
+    const raw = await sqlite(
+      this.path,
+      `SELECT id FROM readings ORDER BY at DESC, id DESC LIMIT ${MAX_HISTORY};`,
+      true,
+      "json",
+      { maxBytes: 128_000 },
+    );
+    return (JSON.parse(raw || "[]") as { id: string }[]).map(({ id }) => id);
+  }
+
+  async backupTracking(
+    id: string,
+    destination: string,
+  ): Promise<ReadingBackupTracking | undefined> {
+    await this.init();
+    const raw = await sqlite(
+      this.path,
+      `SELECT destination, etag, digest FROM reading_backup_state
+      WHERE reading_id=${sql(id)} AND destination=${sql(destination)};`,
+      true,
+      "json",
+      { maxBytes: 4096 },
+    );
+    return (JSON.parse(raw || "[]") as ReadingBackupTracking[])[0];
+  }
+
+  async markBackup(id: string, state: ReadingBackupTracking) {
+    await this.init();
+    await sqlite(
+      this.path,
+      `INSERT OR REPLACE INTO reading_backup_state
+      SELECT ${sql(id)},${sql(state.destination)},${sql(state.etag)},${sql(state.digest)}
+      WHERE EXISTS (SELECT 1 FROM readings WHERE id=${sql(id)});`,
+    );
   }
 
   async chatTurns(

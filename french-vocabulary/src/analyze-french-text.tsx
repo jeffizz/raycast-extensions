@@ -6,7 +6,6 @@ import {
   List,
   Toast,
   confirmAlert,
-  environment,
   showToast,
   useNavigation,
 } from "@raycast/api";
@@ -15,11 +14,14 @@ import { useEffect, useRef, useState } from "react";
 import { generate, getConfig } from "./ai/client";
 import { providers } from "./ai/core";
 import { inspectReadingInput, READING_MAX_BYTES } from "./ai/reading-analysis";
-import { ReadingHistory, type ReadingRecord } from "./ai/reading-history";
+import type { ReadingRecord } from "./ai/reading-history";
+import {
+  autoBackupReading,
+  readingHistory as history,
+} from "./ai/reading-runtime";
 import { ReadingResults } from "./ai/reading-review";
 import { report } from "./runtime";
 
-const history = new ReadingHistory(environment.supportPath);
 const summary = (value: string) => value.trim().replace(/\s+/g, " ");
 
 function OpenReading({ id }: { id: string }) {
@@ -128,6 +130,7 @@ export default function AnalyzeFrenchText() {
             provider,
             model: config.model,
           });
+          void autoBackupReading(record.id).catch(() => {});
         } catch {
           await showToast({
             style: Toast.Style.Failure,

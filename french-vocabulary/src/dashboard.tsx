@@ -56,6 +56,9 @@ import { IndicatorColorSettings } from "./components/indicator-colors";
 import { AIUsage } from "./ai/usage-view";
 import { AISettings } from "./ai/settings";
 import { AIWorkflow } from "./ai/workflow";
+import { backupReadings, restoreReadings } from "./ai/reading-backup";
+import { readingHistory } from "./ai/reading-runtime";
+import { RemoteReadingBackups } from "./ai/reading-backup-view";
 import { RemoteWordChatBackups } from "./ai/word-chat-backup-view";
 import {
   autoBackupWordChats,
@@ -177,6 +180,56 @@ export default function Dashboard() {
   }, [loading, lib.libraryId]);
   const backupActions = (
     <>
+      <Action
+        title="Backup Reading History"
+        icon={Icon.Upload}
+        onAction={() =>
+          run(async () => {
+            const result = await backupReadings(readingHistory, webdavConfig());
+            await showToast({
+              style: result.failed ? Toast.Style.Failure : Toast.Style.Success,
+              title: result.failed
+                ? "Reading Backup Incomplete"
+                : "Reading Backup Complete",
+              message: `Uploaded: ${result.uploaded}. Unchanged: ${result.unchanged}. Failed: ${result.failed}.`,
+            });
+          })
+        }
+      />
+      <Action.Push
+        title="Browse Remote Reading Backups"
+        icon={Icon.List}
+        target={<RemoteReadingBackups />}
+      />
+      <Action
+        title="Restore Reading History"
+        icon={Icon.Download}
+        onAction={async () => {
+          if (
+            busy ||
+            !(await confirmAlert({
+              title: "Restore Reading History from WebDAV?",
+              message:
+                "Import missing analyses and their chats without overwriting local records. The local history keeps the latest 500 analyses.",
+              primaryAction: { title: "Restore Reading History" },
+            }))
+          )
+            return;
+          await run(async () => {
+            const result = await restoreReadings(
+              readingHistory,
+              webdavConfig(),
+            );
+            await showToast({
+              style: result.failed ? Toast.Style.Failure : Toast.Style.Success,
+              title: result.failed
+                ? "Reading Restore Incomplete"
+                : "Reading Restore Complete",
+              message: `Imported: ${result.restored}. Skipped: ${result.skipped}. Failed: ${result.failed}.`,
+            });
+          });
+        }}
+      />
       <Action
         title="Backup Word Chats"
         icon={Icon.Upload}

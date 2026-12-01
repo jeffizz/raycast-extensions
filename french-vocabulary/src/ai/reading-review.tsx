@@ -6,7 +6,6 @@ import {
   List,
   Toast,
   confirmAlert,
-  environment,
   showToast,
   useNavigation,
 } from "@raycast/api";
@@ -27,7 +26,8 @@ import {
   readingQuoteMatch,
   readingQuoteOccurs,
 } from "./reading-analysis";
-import { ReadingHistory, type ReadingRecord } from "./reading-history";
+import type { ReadingRecord } from "./reading-history";
+import { autoBackupReading, readingHistory } from "./reading-runtime";
 import {
   READING_CHAT_SESSION_LIMIT,
   type ReadingChatTurn,
@@ -45,8 +45,6 @@ import {
   type ReadingCollocation,
   type ReadingExample,
 } from "./reading-lexicon";
-
-const readingHistory = new ReadingHistory(environment.supportPath);
 
 type Item =
   | { kind: "vocabulary"; value: ReadingWord }
@@ -470,6 +468,7 @@ export function ReadingResults({ record }: { record: ReadingRecord }) {
               ),
             );
             await readingHistory.addChatTurn(record.id, turn);
+            void autoBackupReading(record.id).catch(() => {});
           }}
         />,
       );

@@ -14,6 +14,13 @@ import {
   readingSentences,
 } from "../src/ai/reading-analysis";
 import { readingChatContext } from "../src/ai/reading-chat-context";
+import {
+  backupReadings,
+  listRemoteReadings,
+  readingBackupName,
+  readRemoteReading,
+  restoreReadings,
+} from "../src/ai/reading-backup";
 import { ReadingHistory } from "../src/ai/reading-history";
 import {
   lookupReadingWords,
@@ -285,6 +292,100 @@ test("reading chat reopens locally, is bounded and follows its parent reading", 
       answer: "Because.",
     });
     assert.deepEqual(await reopened.chatTurns(record.id), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("WebDAV reading backup preserves chats and guards both copies against overwrite", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "fv-reading-webdav-"));
+  const config = {
+    url: "https://reading.example.test/dav/",
+    username: "test",
+    password: "fixture",
+  };
+  const files = new Map<string, { body: string; etag: string }>();
+  let version = 0;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(init.redirect, "error");
+    const path = new URL(url).pathname;
+    const previous = files.get(path);
+    const etag = previous?.etag;
+    if (init.method === "MKCOL") return new Response(null, { status: 201 });
+    if (init.method === "PROPFIND")
+      return new Response(
+        `<multistatus>${[...files.keys()].map((name) => `<response><href>${name}</href><getcontentlength>100</getcontentlength></response>`).join("")}</multistatus>`,
+        { status: 207 },
+      );
+    if (init.method === "PUT") {
+      const headers = new Headers(init.headers);
+      const allowed = etag
+        ? headers.get("If-Match") === etag
+        : headers.get("If-None-Match") === "*";
+      if (!allowed) return new Response(null, { status: 412 });
+      const next = { body: String(init.body), etag: `"v${++version}"` };
+      files.set(path, next);
+      return new Response(null, { status: 201, headers: { etag: next.etag } });
+    }
+    return previous
+      ? new Response(previous.body, { headers: { etag: previous.etag } })
+      : new Response(null, { status: 404 });
+  });
+  try {
+    const local = new ReadingHistory(join(root, "source"));
+    const fresh = new ReadingHistory(join(root, "new-mac"));
+    const record = await local.save({
+      text: original,
+      analysis,
+      provider: "Test",
+      model: "Fixture",
+    });
+    const turn = {
+      id: "1",
+      question: "Why en?",
+      answer: "It replaces a de complement.",
+    };
+    await local.addChatTurn(record.id, turn);
+    assert.deepEqual(await backupReadings(local, config), {
+      uploaded: 1,
+      unchanged: 0,
+      failed: 0,
+    });
+    assert.deepEqual(await backupReadings(local, config), {
+      uploaded: 0,
+      unchanged: 1,
+      failed: 0,
+    });
+    const name = readingBackupName(record.id);
+    assert.deepEqual(
+      (await listRemoteReadings(config)).map((file) => file.name),
+      [name],
+    );
+    assert.deepEqual((await readRemoteReading(config, name)).turns, [turn]);
+    assert.deepEqual(await restoreReadings(fresh, config), {
+      restored: 1,
+      skipped: 0,
+      failed: 0,
+    });
+    assert.equal((await fresh.read(record.id)).text, original);
+    assert.deepEqual(await fresh.chatTurns(record.id), [turn]);
+
+    const freshTurn = { ...turn, id: "new", answer: "New Mac answer." };
+    await fresh.addChatTurn(record.id, freshTurn);
+    assert.equal((await backupReadings(fresh, config)).uploaded, 1);
+    const localTurn = { ...turn, id: "local", answer: "Local answer." };
+    await local.addChatTurn(record.id, localTurn);
+    assert.equal((await backupReadings(local, config)).failed, 1);
+    assert.deepEqual((await readRemoteReading(config, name)).turns, [
+      turn,
+      freshTurn,
+    ]);
+    assert.deepEqual(await restoreReadings(local, config), {
+      restored: 0,
+      skipped: 1,
+      failed: 0,
+    });
+    assert.deepEqual(await local.chatTurns(record.id), [turn, localTurn]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
