@@ -22,6 +22,7 @@ import { choiceSense } from "./core/reinforcement";
 import { AIWordActions } from "./ai/workflow";
 import { RelatedConfusionGroups } from "./components/related-confusion-groups";
 import { ReinforcementQuestion } from "./components/reinforcement-question";
+import { NormalizePronominalSpellingAction } from "./components/pronominal-normalization";
 import {
   Choice,
   defaultMultipleChoiceSettings,
@@ -1316,6 +1317,21 @@ function ActivePracticeSession({
         shortcut={{ modifiers: ["cmd"], key: "d" }}
         url={`eudic-fr://dict/${encodeURIComponent(speechWord(q.word))}`}
       />
+      {(revealed || copy) && !busy && (
+        <NormalizePronominalSpellingAction
+          word={q.word}
+          libraryId={sessionLibraryId}
+          onRenamed={(spelling) => {
+            setWordUpdates((previous) => ({
+              ...previous,
+              [q.word.id]: {
+                ...(previous[q.word.id] ?? q.word),
+                word: spelling,
+              },
+            }));
+          }}
+        />
+      )}
       <Action
         title={
           autoSpeak ? "Disable Auto Pronunciation" : "Enable Auto Pronunciation"

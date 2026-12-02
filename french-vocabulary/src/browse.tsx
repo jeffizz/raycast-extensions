@@ -766,6 +766,7 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
                   />
                   <WordActions
                     word={w}
+                    pronominalNormalizationLibraryId={lib.libraryId}
                     refresh={safeRefresh}
                     selectedSenseId={listLayout ? sense.id : undefined}
                   />

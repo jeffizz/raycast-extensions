@@ -1,10 +1,11 @@
-import { confirmAlert } from "@raycast/api";
+import { Action, confirmAlert, Icon } from "@raycast/api";
+import { useRef } from "react";
 import {
   normalizedPronominalSpelling,
   spellingConflicts,
 } from "../core/headword-review";
 import type { Word } from "../core/model";
-import { store } from "../runtime";
+import { autoBackup, report, store } from "../runtime";
 
 export async function confirmPronominalRename(word: Word, libraryId: string) {
   const target = normalizedPronominalSpelling(word);
@@ -47,5 +48,38 @@ export async function confirmPronominalRename(word: Word, libraryId: string) {
     libraryId,
     snapshot.revision,
   );
-  return true;
+  return target;
+}
+
+export function NormalizePronominalSpellingAction({
+  word,
+  libraryId,
+  onRenamed,
+}: {
+  word: Word;
+  libraryId: string;
+  onRenamed: (spelling: string) => void | Promise<void>;
+}) {
+  const pending = useRef(false);
+  if (word.archived || !normalizedPronominalSpelling(word)) return null;
+  return (
+    <Action
+      title="Normalize Pronominal Spelling"
+      icon={Icon.Pencil}
+      onAction={async () => {
+        if (pending.current) return;
+        pending.current = true;
+        try {
+          const spelling = await confirmPronominalRename(word, libraryId);
+          if (!spelling) return;
+          void autoBackup();
+          await onRenamed(spelling);
+        } catch (error) {
+          await report(error);
+        } finally {
+          pending.current = false;
+        }
+      }}
+    />
+  );
 }

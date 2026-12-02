@@ -35,6 +35,7 @@ import { speakTexts, speakWord, stopSpeech } from "../speech";
 import { enrichWord } from "../lexicon";
 import { AIWordActions } from "../ai/workflow";
 import { RelatedConfusionGroups } from "./related-confusion-groups";
+import { NormalizePronominalSpellingAction } from "./pronominal-normalization";
 
 export const escapeMD = (s: string) => s.replace(/[\\`*_{}[\]<>#|]/g, "\\$&");
 export function wordMarkdown(w: Word, _lib?: Library, showIPA = false) {
@@ -45,10 +46,12 @@ export function WordActions({
   word: w,
   refresh,
   selectedSenseId,
+  pronominalNormalizationLibraryId,
 }: {
   word: Word;
   refresh: () => Promise<void>;
   selectedSenseId?: string;
+  pronominalNormalizationLibraryId?: string;
 }) {
   const { push } = useNavigation();
   const update = async (fn: (w: Word) => void) => {
@@ -154,6 +157,13 @@ export function WordActions({
         url={`eudic-fr://dict/${encodeURIComponent(speechWord(w))}`}
         shortcut={{ modifiers: ["cmd"], key: "d" }}
       />
+      {pronominalNormalizationLibraryId && (
+        <NormalizePronominalSpellingAction
+          word={w}
+          libraryId={pronominalNormalizationLibraryId}
+          onRenamed={refresh}
+        />
+      )}
       <Action.CopyToClipboard title="Copy Word" content={w.word} />
       <Action
         title={w.archived ? "Restore from Archive" : "Archive Word"}
