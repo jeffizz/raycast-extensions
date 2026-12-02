@@ -24,6 +24,30 @@ test("reinforcement always renders a full-width list with neutral initial focus"
   );
   assert.ok(!component.includes("onAction={() => select(c)} />"));
 });
+test("multiple-choice hints are opt-in and show the translation only after answering", () => {
+  assert.ok(
+    component.includes("const [showExample, setShowExample] = useState(false)"),
+  );
+  assert.match(
+    component,
+    /title="Show Example Hint"\s+shortcut=\{\{ modifiers: \["cmd"\], key: "h" \}\}\s+onAction=\{\(\) => setShowExample\(true\)\}/,
+  );
+  const hintStart = component.indexOf(
+    "{rowsReady && showExample && example && (",
+  );
+  const optionStart = component.indexOf(
+    "{(rowsReady ? choices : []).map((c, i) => (\n        <List.Item",
+  );
+  assert.ok(
+    hintStart > component.indexOf('id="question"') && hintStart < optionStart,
+  );
+  const hint = component.slice(hintStart, optionStart);
+  assert.ok(hint.includes("title={example.french}"));
+  assert.ok(
+    hint.includes("subtitle={picked ? example.translation : undefined}"),
+  );
+});
+
 test("choice rows share safe actions and explicitly identify outcome and correct answer", () => {
   assert.ok(component.includes("actions={actions()}"));
   assert.ok(component.includes('"Correct · Not Graded"'));

@@ -141,6 +141,8 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
 - Recall Meaning list hints sample one sentence from the earliest sense with saved examples, then fall back to unassigned examples.
   Keep only the current hint; show its translation after reveal. First generation writes one word only when it has no saved examples.
   Multiple-choice hints use saved examples for the actual answer sense only and never generate examples.
+  Hide them by default. Show one French hint above option A on Command-H without changing selection.
+  Show the displayed hint's translation only after answering.
   Study This Word loads missing notes sequentially on open, preferring saved data and then the shared AI tool cache.
   Senses, Examples, Mnemonic, Collocations and Word Family each have a bounded local disk cache (90 days, 400 entries).
   AI generation cache hits refresh the last-used timestamp. Expiry and capacity eviction use that timestamp.

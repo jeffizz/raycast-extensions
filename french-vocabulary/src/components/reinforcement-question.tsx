@@ -35,6 +35,7 @@ export function ReinforcementQuestion({
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<string>();
   const [rowsReady, setRowsReady] = useState(false);
+  const [showExample, setShowExample] = useState(false);
   const awaitingHeader = useRef(true);
   useEffect(() => {
     // Send a selection update after the native list has mounted.
@@ -65,7 +66,7 @@ export function ReinforcementQuestion({
     });
   };
   const selectedChoice = choices.find((c) => "option-" + c.wordId === selected);
-  const actions = (questionRow = false) => (
+  const actions = (questionRow = false, exampleRow = false) => (
     <ActionPanel>
       {picked && <Action title="Continue" onAction={onContinue} />}
       {questionRow && (
@@ -75,9 +76,16 @@ export function ReinforcementQuestion({
           onAction={() => onSpeak().catch(report)}
         />
       )}
+      {exampleRow && example && (
+        <Action
+          title="Speak Example"
+          icon={Icon.SpeakerHigh}
+          onAction={() => speakTexts([example.french]).catch(report)}
+        />
+      )}
       {!picked && (
         <>
-          {!questionRow && (
+          {!questionRow && !exampleRow && (
             <Action
               title={
                 selectedChoice ? "Submit Selected Answer" : "Choose with ⌘1–4"
@@ -85,6 +93,13 @@ export function ReinforcementQuestion({
               onAction={() =>
                 selectedChoice ? select(selectedChoice) : instructions()
               }
+            />
+          )}
+          {rowsReady && example && !showExample && (
+            <Action
+              title="Show Example Hint"
+              shortcut={{ modifiers: ["cmd"], key: "h" }}
+              onAction={() => setShowExample(true)}
             />
           )}
           <Action title="Answering Instructions" onAction={instructions} />
@@ -154,6 +169,14 @@ export function ReinforcementQuestion({
         }
         actions={actions(true)}
       />
+      {rowsReady && showExample && example && (
+        <List.Item
+          id="example"
+          title={example.french}
+          subtitle={picked ? example.translation : undefined}
+          actions={actions(false, true)}
+        />
+      )}
       {(rowsReady ? choices : []).map((c, i) => (
         <List.Item
           key={c.wordId}
@@ -182,37 +205,6 @@ export function ReinforcementQuestion({
           actions={actions()}
         />
       ))}
-      {rowsReady && example && (
-        <List.Section title="Example">
-          <List.Item
-            id="example"
-            title={example.french}
-            subtitle={picked ? example.translation : undefined}
-            actions={
-              <ActionPanel>
-                <Action
-                  title="Speak Example"
-                  onAction={() => speakTexts([example.french]).catch(report)}
-                />
-                {picked && <Action title="Continue" onAction={onContinue} />}
-                {!picked &&
-                  choices.map((c, i) => (
-                    <Action
-                      key={c.wordId}
-                      title={"Choose " + "ABCD"[i]}
-                      shortcut={{
-                        modifiers: ["cmd"],
-                        key: String(i + 1) as "1" | "2" | "3" | "4",
-                      }}
-                      onAction={() => select(c)}
-                    />
-                  ))}
-                <Action title="End Session" onAction={onEnd} />
-              </ActionPanel>
-            }
-          />
-        </List.Section>
-      )}
     </List>
   );
 }
