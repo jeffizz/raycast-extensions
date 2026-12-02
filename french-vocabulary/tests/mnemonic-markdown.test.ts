@@ -12,6 +12,15 @@ test("study mnemonics preserve paired emphasis in French and Chinese notes", () 
   );
 });
 
+test("study mnemonics keep multiline contrasts under one bullet", () => {
+  assert.equal(
+    studyMnemonicMarkdown(
+      "**poisson** n.m. 鱼\npoison n.m. 毒药\n鱼有两个 s。\n\n另一条线索。",
+    ),
+    "- **poisson** n.m. 鱼  \n  poison n.m. 毒药  \n  鱼有两个 s。\n- 另一条线索。",
+  );
+});
+
 test("study mnemonics escape unfinished emphasis and unsupported markup", () => {
   assert.equal(studyMnemonicMarkdown("   \n"), "");
   assert.equal(studyMnemonicMarkdown("« *incomplet"), "- « \\*incomplet");

@@ -272,12 +272,11 @@ test("collocation browsing counts and pages only active structured records", asy
 
 test("mnemonic prompt requests brief cues and collocations require structured fields", () => {
   const prompt = instruction("mnemonic");
-  assert.match(prompt, /1–2 extremely short/);
-  assert.match(prompt, /No method has priority or is required/);
-  assert.match(prompt, /Only if form-based contrast is the best cue/);
-  assert.match(prompt, /记忆点：/);
-  assert.match(prompt, /no heading or method label/);
-  assert.match(prompt, /one cue in one text item/);
+  assert.ok(
+    prompt.includes(
+      "Return only 1–2 extremely short mnemonic cues in Chinese, each one or two short sentences (at most 100 Chinese characters). Choose the most useful connection from morphology, word family, semantic links or an already-known anecdote. Do not give a survey or long explanations. Label folklore or disputed origins briefly. Do not invent stories or URLs; omit stories when none is known.",
+    ),
+  );
   assert.throws(() =>
     parseCandidates('{"items":[{"text":"Old Markdown"}]}', "collocations"),
   );
