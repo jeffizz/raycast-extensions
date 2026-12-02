@@ -271,7 +271,13 @@ test("collocation browsing counts and pages only active structured records", asy
 });
 
 test("mnemonic prompt requests brief cues and collocations require structured fields", () => {
-  assert.match(instruction("mnemonic"), /1–2 extremely short/);
+  const prompt = instruction("mnemonic");
+  assert.match(prompt, /1–2 extremely short/);
+  assert.match(prompt, /No method has priority or is required/);
+  assert.match(prompt, /Only if form-based contrast is the best cue/);
+  assert.match(prompt, /记忆点：/);
+  assert.match(prompt, /no heading or method label/);
+  assert.match(prompt, /one cue in one text item/);
   assert.throws(() =>
     parseCandidates('{"items":[{"text":"Old Markdown"}]}', "collocations"),
   );

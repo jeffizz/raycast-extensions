@@ -122,11 +122,13 @@ export async function generate(
   const hash = createHash("sha256")
     .update(
       JSON.stringify([
-        task === "senses" || task === "family" || task === "comparison"
-          ? 11
-          : independent
-            ? 12
-            : 6,
+        task === "mnemonic" && !searchSources
+          ? 7
+          : task === "senses" || task === "family" || task === "comparison"
+            ? 11
+            : independent
+              ? 12
+              : 6,
         config.connection ?? "api",
         config.cliPath ?? "",
         config.provider,
