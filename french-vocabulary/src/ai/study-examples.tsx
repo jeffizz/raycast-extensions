@@ -72,7 +72,7 @@ export async function loadStudyExamples(
   const result = await generate(
     config,
     "examples",
-    generationInput(word.word, word, "examples", sense.id, false),
+    generationInput(word.word, word, "examples", sense.id),
     signal,
   );
   signal.throwIfAborted();
@@ -96,7 +96,7 @@ function noteInput(word: Word, task: NoteTask, selectedSenseId?: string) {
         word: word.word,
         senses: sense ? [{ pos: sense.pos, zh: sense.zh, en: sense.en }] : [],
       })
-    : generationInput(word.word, word, task, sense?.id ?? "", false);
+    : generationInput(word.word, word, task, sense?.id ?? "");
 }
 
 async function localNotes(
@@ -235,7 +235,7 @@ export function StudyWord({
           const response = await generate(
             await getConfig(),
             "examples",
-            generationInput(word.word, word, "examples", sense.id, false),
+            generationInput(word.word, word, "examples", sense.id),
             signal,
             false,
             false,
@@ -282,7 +282,7 @@ export function StudyWord({
           const response = await generate(
             await getConfig(),
             "senses",
-            generationInput(word.word, word, "senses", sense?.id ?? "", false),
+            generationInput(word.word, word, "senses", sense?.id ?? ""),
             signal,
             false,
             false,

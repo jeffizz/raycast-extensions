@@ -313,7 +313,7 @@ function GenerateForm({
       }
       const input = group
         ? comparisonInput(data.lib.words, values.members ?? [])
-        : generationInput(spelling, word, task, values.sense, searchSources);
+        : generationInput(spelling, word, task, values.sense);
       setBusy(true);
       controller.current = new AbortController();
       const result = await generate(
@@ -509,7 +509,7 @@ function GenerateForm({
           ))}
         </Form.TagPicker>
       )}
-      {(task === "history" || task === "mnemonic") && (
+      {task === "history" && (
         <>
           <Form.Checkbox
             id="search-sources"
@@ -521,7 +521,7 @@ function GenerateForm({
         </>
       )}
       {task === "mnemonic" && (
-        <Form.Description text="One or two short memory cues: useful word connections or known anecdotes. Folklore is labeled; no invented stories. Search for Sources is optional and may cost more." />
+        <Form.Description text="One or two short memory cues: useful word connections or known anecdotes. Folklore is labeled; no invented stories. Mnemonics are generated without web search." />
       )}
     </Form>
   );

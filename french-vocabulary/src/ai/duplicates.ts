@@ -82,7 +82,6 @@ export function generationInput(
   word: Word | undefined,
   task: Task,
   senseId: string,
-  searchSources: boolean,
 ) {
   const senses = word?.senses
     .filter((sense) => task === "senses" || sense.id === senseId)
@@ -91,10 +90,7 @@ export function generationInput(
     return JSON.stringify({ word: spelling, senses });
   return JSON.stringify({
     word: spelling,
-    existingContent:
-      task === "mnemonic" && searchSources
-        ? []
-        : duplicateContext(word, task, senseId),
+    existingContent: duplicateContext(word, task, senseId),
     senses,
   });
 }

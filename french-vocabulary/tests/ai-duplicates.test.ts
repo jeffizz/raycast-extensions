@@ -273,7 +273,7 @@ test("usage generation input stays stable after saving, but local matches reflec
   const senseId = w.senses[0].id;
   const tasks = ["examples", "collocations"] as const;
   const input = (task: (typeof tasks)[number]) =>
-    generationInput(w.word, w, task, senseId, false);
+    generationInput(w.word, w, task, senseId);
   const before = tasks.map(input);
   const example = { french: "Il sert un plat.", translation: "他端上一道菜。" };
   const collocation = { pattern: "servir qch à qn", meaning: "给某人端上某物" };

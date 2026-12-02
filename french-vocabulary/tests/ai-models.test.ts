@@ -44,9 +44,15 @@ test("history defaults to unverified generation and search is explicit and cache
   );
   assert.ok(client.includes("searchSources = false"));
   assert.ok(
-    client.includes(
-      '(task === "history" || task === "mnemonic") && searchSources',
-    ),
+    client.includes('const history = task === "history" && searchSources'),
+  );
+  const workflow = readFileSync(
+    new URL("../src/ai/workflow.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    workflow,
+    /\{task === "history" && \([\s\S]*?label="Search for Sources \(Optional\)"/,
   );
   assert.ok(client.includes("unverified"));
   assert.match(instruction("history"), /Do not invent stories or source URLs/);

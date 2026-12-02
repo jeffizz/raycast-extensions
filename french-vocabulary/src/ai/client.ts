@@ -84,11 +84,11 @@ export async function generate(
     throw Error(
       "Choose fewer words or senses (input limit: 12,000 characters).",
     );
-  if (config.connection === "codex" && searchSources)
+  const history = task === "history" && searchSources;
+  if (config.connection === "codex" && history)
     throw Error(
       "Source search is unavailable in the isolated Codex connection. Disable Search for Sources or explicitly retry with API.",
     );
-  const history = (task === "history" || task === "mnemonic") && searchSources;
   if (history && config.provider !== "openai")
     throw Error(
       "Historical retrieval currently requires an OpenAI model supporting Responses web search. Activate OpenAI explicitly in Dashboard; no provider fallback is used.",
@@ -122,7 +122,7 @@ export async function generate(
   const hash = createHash("sha256")
     .update(
       JSON.stringify([
-        task === "mnemonic" && !searchSources
+        task === "mnemonic"
           ? 7
           : task === "senses" || task === "family" || task === "comparison"
             ? 11
@@ -135,7 +135,7 @@ export async function generate(
         config.model,
         task,
         input,
-        searchSources,
+        history,
       ]),
     )
     .digest("hex");

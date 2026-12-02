@@ -345,7 +345,7 @@ function SettingsForm({
           values.model || "Not selected — save the key to fetch the catalog."
         }
       />
-      <Form.Description text="Choose a model supporting JSON output. Calls are explicit and may incur charges. No automatic fallback. Stories default to a short unverified summary without search. Optional Search for Sources requires OpenAI web search. Codex CLI can be activated separately; API settings remain available for explicit fallback." />
+      <Form.Description text="Choose a model supporting JSON output. Calls are explicit and may incur charges. No automatic fallback. Mnemonics do not use web search. For historical stories, optional source search requires OpenAI. Codex CLI can be activated separately; API settings remain available for explicit fallback." />
     </Form>
   );
 }
