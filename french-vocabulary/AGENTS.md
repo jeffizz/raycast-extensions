@@ -178,7 +178,7 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
 - Word Family is inside AI Vocabulary, immediately before Chat About This Word. Show saved links and cached/generated candidates.
   Example, collocation and mnemonic review shows saved content separately from AI candidates.
   Mnemonics use one or two very short cues from morphology, word family, semantic links,
-  words similar in spelling, sound, or meaning, or known anecdotes.
+  words similar in spelling, sound, or meaning, or known anecdotes, without usage examples.
   Keep multiline mnemonic cues together in Study This Word.
   Word Family has its own 30-day / 300-entry disk cache. Examples and collocations share a separate
   30-day / 300-entry disk cache, generated from the word and selected sense without saved content.

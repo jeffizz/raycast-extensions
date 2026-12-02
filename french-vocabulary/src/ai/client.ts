@@ -111,7 +111,7 @@ export async function generate(
     .update(
       JSON.stringify([
         task === "mnemonic"
-          ? 10
+          ? 13
           : task === "senses" || task === "family" || task === "comparison"
             ? 11
             : independent

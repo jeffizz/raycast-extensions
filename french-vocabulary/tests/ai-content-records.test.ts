@@ -272,9 +272,10 @@ test("collocation browsing counts and pages only active structured records", asy
 
 test("mnemonic prompt requests brief cues and collocations require structured fields", () => {
   const prompt = instruction("mnemonic");
+  assert.doesNotMatch(prompt, /with French examples/);
   assert.ok(
     prompt.includes(
-      "Return only 1–2 extremely short mnemonic cues in Chinese, each one or two short sentences (at most 100 Chinese characters). Choose the most useful connection from morphology, word family, semantic links, words similar in spelling, sound, or meaning, or an already-known anecdote. Do not give a survey or long explanations. Label folklore or disputed origins briefly. Do not invent stories or URLs; omit stories when none is known.",
+      "Return only 1–2 extremely short mnemonic cues in Chinese, each one or two short sentences (at most 100 Chinese characters). Choose the most useful connection from morphology, word family, semantic links, words similar in spelling, sound, or meaning, or an already-known anecdote. Do not give a survey or long explanations. Do not include usage examples, whether sentences or phrases. Label folklore or disputed origins briefly. Do not invent stories or URLs; omit stories when none is known.",
     ),
   );
   assert.throws(() =>
