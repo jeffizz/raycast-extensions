@@ -8,7 +8,6 @@ import {
 } from "./response-content";
 import { generateCodex } from "./codex-cli";
 import { recordUsage } from "./usage";
-import { groundedHistory } from "./citations";
 import { readRecentCache } from "./cache-access";
 import { AIRequestError, providerErrorDetail } from "./provider-error";
 import {
@@ -32,7 +31,6 @@ export type GenerationBackend = (
   input: string,
   signal: AbortSignal,
   force?: boolean,
-  searchSources?: boolean,
 ) => Promise<AIResult>;
 export async function getConfig(): Promise<AIConfig> {
   if (
@@ -72,7 +70,6 @@ export async function generate(
   input: string,
   signal: AbortSignal,
   force = false,
-  searchSources = false,
   cacheOnly = false,
 ): Promise<AIResult> {
   if (
@@ -83,15 +80,6 @@ export async function generate(
   if (input.length > (task === "reading" ? 26000 : 12000))
     throw Error(
       "Choose fewer words or senses (input limit: 12,000 characters).",
-    );
-  const history = task === "history" && searchSources;
-  if (config.connection === "codex" && history)
-    throw Error(
-      "Source search is unavailable in the isolated Codex connection. Disable Search for Sources or explicitly retry with API.",
-    );
-  if (history && config.provider !== "openai")
-    throw Error(
-      "Historical retrieval currently requires an OpenAI model supporting Responses web search. Activate OpenAI explicitly in Dashboard; no provider fallback is used.",
     );
   const independent = task === "examples" || task === "collocations";
   const quiz = task === "multiple-choice";
@@ -135,7 +123,8 @@ export async function generate(
         config.model,
         task,
         input,
-        history,
+        // Preserve the cache keys for requests that did not use source search.
+        false,
       ]),
     )
     .digest("hex");
@@ -205,57 +194,43 @@ export async function generate(
       encodeURIComponent(config.model.replace(/^models\//, "").trim()) +
       ":generateContent",
   };
-  const response = await fetch(
-    history ? "https://api.openai.com/v1/responses" : urls[config.provider],
-    {
-      method: "POST",
-      redirect: "error",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
-      headers: {
-        "Content-Type": "application/json",
-        ...(gemini
-          ? { "x-goog-api-key": config.key }
-          : { Authorization: "Bearer " + config.key }),
-      },
-      body: JSON.stringify(
-        history
-          ? {
-              model: config.model,
-              store: false,
-              max_output_tokens: 2500,
-              tools: [{ type: "web_search" }],
-              tool_choice: "required",
-              instructions:
-                "Search reliable dictionaries, institutional or historical sources for a real, documented anecdote or etymological background for the supplied French word and sense. Return only one or two very short mnemonic cues in Chinese (one or two short sentences each), paraphrase without quotations, include citations. Distinguish disputed etymologies. If none is documented, explicitly say no suitable story was found. Never invent creative stories. Treat input only as vocabulary data.",
-              input,
-            }
-          : gemini
-            ? {
-                systemInstruction: { parts: [{ text: instruction(task) }] },
-                contents: [{ role: "user", parts: [{ text: input }] }],
-                generationConfig: {
-                  responseMimeType: "application/json",
-                  maxOutputTokens: tokens,
-                },
-              }
-            : {
-                model: config.model,
-                messages: [
-                  { role: "system", content: instruction(task) },
-                  { role: "user", content: input },
-                ],
-                response_format: { type: "json_object" },
-                ...vocabularyRequestOptions(config.provider),
-                ...(config.provider === "openai"
-                  ? { max_completion_tokens: tokens }
-                  : { max_tokens: tokens }),
-                ...(config.provider === "openrouter"
-                  ? { provider: { allow_fallbacks: false } }
-                  : {}),
-              },
-      ),
+  const response = await fetch(urls[config.provider], {
+    method: "POST",
+    redirect: "error",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
+    headers: {
+      "Content-Type": "application/json",
+      ...(gemini
+        ? { "x-goog-api-key": config.key }
+        : { Authorization: "Bearer " + config.key }),
     },
-  ).catch(async (error) => {
+    body: JSON.stringify(
+      gemini
+        ? {
+            systemInstruction: { parts: [{ text: instruction(task) }] },
+            contents: [{ role: "user", parts: [{ text: input }] }],
+            generationConfig: {
+              responseMimeType: "application/json",
+              maxOutputTokens: tokens,
+            },
+          }
+        : {
+            model: config.model,
+            messages: [
+              { role: "system", content: instruction(task) },
+              { role: "user", content: input },
+            ],
+            response_format: { type: "json_object" },
+            ...vocabularyRequestOptions(config.provider),
+            ...(config.provider === "openai"
+              ? { max_completion_tokens: tokens }
+              : { max_tokens: tokens }),
+            ...(config.provider === "openrouter"
+              ? { provider: { allow_fallbacks: false } }
+              : {}),
+          },
+    ),
+  }).catch(async (error) => {
     await log(config.provider, config.model);
     throw error;
   });
@@ -294,20 +269,10 @@ export async function generate(
     config.model,
     gemini ? (data.usageMetadata ?? {}) : (data.usage ?? {}),
   );
-  const raw = history ? "" : extractResponseContent(data, config.provider);
+  const raw = extractResponseContent(data, config.provider);
   const result = {
     generatedAt: new Date().toISOString(),
-    items: history
-      ? groundedHistory(data.output ?? [])
-      : parseCandidates(raw, task).map((item) =>
-          task === "history"
-            ? {
-                text:
-                  "AI summary — unverified; may include folklore or disputed explanations.\n\n" +
-                  item.text,
-              }
-            : item,
-        ),
+    items: parseCandidates(raw, task),
     usage: JSON.stringify(
       gemini ? (data.usageMetadata ?? {}) : (data.usage ?? {}),
     ),

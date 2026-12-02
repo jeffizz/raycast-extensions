@@ -153,7 +153,6 @@ async function readNote(
     noteInput(word, task, selectedSenseId),
     signal,
     false,
-    false,
     cacheOnly,
   );
   if (task === "mnemonic")
@@ -238,7 +237,6 @@ export function StudyWord({
             generationInput(word.word, word, "examples", sense.id),
             signal,
             false,
-            false,
             cacheOnly,
           );
           if (!signal.aborted)
@@ -284,7 +282,6 @@ export function StudyWord({
             "senses",
             generationInput(word.word, word, "senses", sense?.id ?? ""),
             signal,
-            false,
             false,
             cacheOnly,
           );

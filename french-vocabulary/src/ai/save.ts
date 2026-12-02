@@ -203,11 +203,10 @@ export function saveAI(
           createdAt: now(),
         });
     }
-  } else if (task === "mnemonic" || task === "history") {
+  } else if (task === "mnemonic") {
     const text = items.map((i) => i.text ?? "").join("\n\n");
-    const field = task === "history" ? "mnemonic" : task;
-    word[field] =
-      options.append && word[field] ? word[field] + "\n\n" + text : text;
+    word.mnemonic =
+      options.append && word.mnemonic ? word.mnemonic + "\n\n" + text : text;
   }
   if (!options.word && !word.senses.length) {
     lib.words = lib.words.filter((w) => w.id !== word!.id);

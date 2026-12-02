@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parseModels, recommendations } from "../src/ai/model-catalog";
-import { instruction } from "../src/ai/core";
 test("model discovery normalizes IDs and filters non-generation Gemini models", () => {
   assert.deepEqual(
     parseModels("gemini", {
@@ -37,25 +36,7 @@ test("model discovery normalizes IDs and filters non-generation Gemini models", 
   ] as const)
     assert.ok(recommendations[provider].includes("Not selected automatically"));
 });
-test("history defaults to unverified generation and search is explicit and cache-separated", () => {
-  const client = readFileSync(
-    new URL("../src/ai/client.ts", import.meta.url),
-    "utf8",
-  );
-  assert.ok(client.includes("searchSources = false"));
-  assert.ok(
-    client.includes('const history = task === "history" && searchSources'),
-  );
-  const workflow = readFileSync(
-    new URL("../src/ai/workflow.tsx", import.meta.url),
-    "utf8",
-  );
-  assert.match(
-    workflow,
-    /\{task === "history" && \([\s\S]*?label="Search for Sources \(Optional\)"/,
-  );
-  assert.ok(client.includes("unverified"));
-  assert.match(instruction("history"), /Do not invent stories or source URLs/);
+test("AI settings use a model picker instead of manual model IDs", () => {
   const settings = readFileSync(
     new URL("../src/ai/settings.tsx", import.meta.url),
     "utf8",

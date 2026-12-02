@@ -242,7 +242,6 @@ function GenerateForm({
     "";
   const { push } = useNavigation();
   const [busy, setBusy] = useState(false);
-  const [searchSources, setSearchSources] = useState(false);
   const [failure, setFailure] = useState<string>();
   const controller = useRef<AbortController | undefined>(undefined);
   const requestLock = useRef(false);
@@ -321,8 +320,6 @@ function GenerateForm({
         task,
         input,
         controller.current.signal,
-        false,
-        searchSources,
       );
       const reviewWord =
         task === "examples" && word && !word.examples.length && values.sense
@@ -354,7 +351,7 @@ function GenerateForm({
           }
           model={config.model}
           regenerate={async (signal) =>
-            generate(config, task, input, signal, true, searchSources)
+            generate(config, task, input, signal, true)
           }
         />
       );
@@ -509,17 +506,6 @@ function GenerateForm({
           ))}
         </Form.TagPicker>
       )}
-      {task === "history" && (
-        <>
-          <Form.Checkbox
-            id="search-sources"
-            label="Search for Sources (Optional)"
-            value={searchSources}
-            onChange={setSearchSources}
-          />
-          <Form.Description text="Off: short unverified story summary using the selected provider, without web search. On: OpenAI web search with citations and additional costs; no automatic provider switch." />
-        </>
-      )}
       {task === "mnemonic" && (
         <Form.Description text="One or two short memory cues: useful word connections or known anecdotes. Folklore is labeled; no invented stories. Mnemonics are generated without web search." />
       )}
@@ -656,7 +642,7 @@ function CandidateReview({
             replacements: selected.filter((i) => targets[i]).length,
             notesDestination: group
               ? "group notes"
-              : task === "mnemonic" || task === "history"
+              : task === "mnemonic"
                 ? "the word's mnemonic"
                 : undefined,
             append,
@@ -747,7 +733,7 @@ function CandidateReview({
           ))}
         </ActionPanel.Submenu>
       )}
-      {!group && (task === "mnemonic" || task === "history") && (
+      {!group && task === "mnemonic" && (
         <Action
           title={
             append

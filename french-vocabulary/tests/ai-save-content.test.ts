@@ -1,53 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groundedHistory } from "../src/ai/citations";
 import { saveAI } from "../src/ai/save";
 import { candidateSense } from "../src/ai/core";
 import { emptyLibrary, newWord } from "../src/core/model";
-test("history requires executed search and clickable citations", () => {
-  assert.throws(
-    () =>
-      groundedHistory([
-        {
-          type: "message",
-          content: [{ type: "output_text", text: "Invented tale" }],
-        },
-      ]),
-    /No web search/,
-  );
-  assert.throws(
-    () =>
-      groundedHistory([
-        { type: "web_search_call" },
-        {
-          type: "message",
-          content: [{ type: "output_text", text: "Unsourced" }],
-        },
-      ]),
-    /No sourced/,
-  );
-  const result = groundedHistory([
-    { type: "web_search_call" },
-    {
-      type: "message",
-      content: [
-        {
-          type: "output_text",
-          text: "Documented.",
-          annotations: [
-            {
-              type: "url_citation",
-              url: "https://example.com/source",
-              start_index: 0,
-              end_index: 11,
-            },
-          ],
-        },
-      ],
-    },
-  ]);
-  assert.ok(result[0].text.includes("[1](https://example.com/source)"));
-});
 test("examples keep target meaning and group comparison replaces notes with stale-write protection", () => {
   const lib = emptyLibrary();
   const w = newWord(
