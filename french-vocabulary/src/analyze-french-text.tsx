@@ -212,47 +212,45 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
     setValue: setCollectionId,
     isLoading: loadingPreference,
   } = useLocalStorage<string>("analysis-history-scope", ALL_ANALYSES);
+  const allScope = { id: ALL_ANALYSES, name: "All Analyses" };
+  const inboxScope = { id: ANALYSIS_INBOX, name: "Inbox" };
   const [selectedScope, setSelectedScope] = useState<AnalysisCollection>();
-  const preferredId = temporary
-    ? TEMPORARY_ANALYSES
-    : (selectedScope?.id ?? storedId ?? ALL_ANALYSES);
-  const {
-    data: choice,
-    isLoading: loadingCollection,
-    revalidate: reloadCollection,
-  } = usePromise(
-    async (id: string) => ({
-      id,
-      collection:
-        id === ALL_ANALYSES
-          ? { id, name: "All Analyses" }
-          : await history.collection(id),
-    }),
-    [preferredId],
-    { execute: temporary || !loadingPreference },
+  const selectionVersion = useRef(0);
+  const renderedVersion = selectionVersion.current;
+  const { data: initialScope } = usePromise(
+    async (id: string) =>
+      id === ALL_ANALYSES
+        ? allScope
+        : ((await history.collection(id)) ?? allScope),
+    [temporary ? TEMPORARY_ANALYSES : (storedId ?? ALL_ANALYSES)],
+    { execute: (temporary || !loadingPreference) && !selectedScope },
   );
-  const collection = choice?.id === preferredId ? choice.collection : undefined;
-  const collectionId = collection?.id ?? preferredId;
-  const ready =
-    !!collection ||
-    (!loadingPreference && !loadingCollection && choice?.id === preferredId);
-  const activeId = ready && !collection ? ALL_ANALYSES : collectionId;
-  const scopeOption = collection ?? selectedScope;
+  const collection = selectedScope ?? initialScope;
+  const ready = !!collection && (temporary || !loadingPreference);
+  const activeId = collection?.id ?? ALL_ANALYSES;
   const recentRequest = useRef<AbortController>(null);
   const { data: recent = [], revalidate: reloadRecent } = usePromise(
     () => history.recentCollections(recentRequest.current?.signal),
     [],
     { abortable: recentRequest, execute: !temporary },
   );
+  // Keep the active option first so native initialization cannot pick a different scope.
+  const scopeOptions = collection
+    ? [
+        collection,
+        ...[allScope, inboxScope, ...recent].filter(
+          ({ id }) => id !== activeId,
+        ),
+      ]
+    : [];
   const switchCollection = async (scope: AnalysisCollection) => {
-    if (request.current) return;
-    const { id } = scope;
+    if (request.current || scope.id === activeId) return;
+    selectionVersion.current++;
     setSelectedScope(scope);
     setQuery("");
     setPage(0);
-    await setCollectionId(id);
-    if (id === preferredId) void reloadCollection();
-    if (id !== ALL_ANALYSES) await history.useCollection(id);
+    await setCollectionId(scope.id);
+    if (scope.id !== ALL_ANALYSES) await history.useCollection(scope.id);
     void reloadRecent();
   };
   const abortable = useRef<AbortController>(null);
@@ -455,37 +453,24 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
       isLoading={isLoading || busy || !ready}
       filtering={false}
       searchBarAccessory={
-        !temporary ? (
+        !temporary && ready ? (
           <List.Dropdown
+            key={activeId}
             tooltip="History Scope"
             value={activeId}
             onChange={(id) => {
-              if (id === activeId || loadingPreference) return;
-              const scope =
-                id === ALL_ANALYSES
-                  ? { id, name: "All Analyses" }
-                  : id === ANALYSIS_INBOX
-                    ? { id, name: "Inbox" }
-                    : recent.find((item) => item.id === id);
+              if (
+                renderedVersion !== selectionVersion.current ||
+                id === activeId
+              )
+                return;
+              const scope = scopeOptions.find((item) => item.id === id);
               if (scope) void switchCollection(scope).catch(report);
             }}
           >
-            <List.Dropdown.Item title="All Analyses" value={ALL_ANALYSES} />
-            <List.Dropdown.Item title="Inbox" value={ANALYSIS_INBOX} />
-            <List.Dropdown.Section title="Recent Collections">
-              {recent.map(({ id, name }) => (
-                <List.Dropdown.Item key={id} value={id} title={name} />
-              ))}
-              {scopeOption &&
-                activeId !== ALL_ANALYSES &&
-                activeId !== ANALYSIS_INBOX &&
-                !recent.some(({ id }) => id === activeId) && (
-                  <List.Dropdown.Item
-                    value={activeId}
-                    title={scopeOption.name}
-                  />
-                )}
-            </List.Dropdown.Section>
+            {scopeOptions.map(({ id, name }) => (
+              <List.Dropdown.Item key={id} value={id} title={name} />
+            ))}
           </List.Dropdown>
         ) : undefined
       }
