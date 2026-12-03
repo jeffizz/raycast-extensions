@@ -212,9 +212,10 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
     setValue: setCollectionId,
     isLoading: loadingPreference,
   } = useLocalStorage<string>("analysis-history-scope", ALL_ANALYSES);
+  const [selectedScope, setSelectedScope] = useState<AnalysisCollection>();
   const preferredId = temporary
     ? TEMPORARY_ANALYSES
-    : (storedId ?? ALL_ANALYSES);
+    : (selectedScope?.id ?? storedId ?? ALL_ANALYSES);
   const {
     data: choice,
     isLoading: loadingCollection,
@@ -236,18 +237,22 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
     !!collection ||
     (!loadingPreference && !loadingCollection && choice?.id === preferredId);
   const activeId = ready && !collection ? ALL_ANALYSES : collectionId;
+  const scopeOption = collection ?? selectedScope;
   const recentRequest = useRef<AbortController>(null);
   const { data: recent = [], revalidate: reloadRecent } = usePromise(
     () => history.recentCollections(recentRequest.current?.signal),
     [],
     { abortable: recentRequest, execute: !temporary },
   );
-  const switchCollection = async ({ id }: AnalysisCollection) => {
-    if (id !== ALL_ANALYSES) await history.useCollection(id);
-    await setCollectionId(id);
+  const switchCollection = async (scope: AnalysisCollection) => {
+    if (request.current) return;
+    const { id } = scope;
+    setSelectedScope(scope);
     setQuery("");
     setPage(0);
+    await setCollectionId(id);
     if (id === preferredId) void reloadCollection();
+    if (id !== ALL_ANALYSES) await history.useCollection(id);
     void reloadRecent();
   };
   const abortable = useRef<AbortController>(null);
@@ -450,13 +455,19 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
       isLoading={isLoading || busy || !ready}
       filtering={false}
       searchBarAccessory={
-        !temporary && ready && !busy ? (
+        !temporary ? (
           <List.Dropdown
             tooltip="History Scope"
             value={activeId}
             onChange={(id) => {
-              if (id !== activeId)
-                void switchCollection({ id, name: "" }).catch(report);
+              if (id === activeId || loadingPreference) return;
+              const scope =
+                id === ALL_ANALYSES
+                  ? { id, name: "All Analyses" }
+                  : id === ANALYSIS_INBOX
+                    ? { id, name: "Inbox" }
+                    : recent.find((item) => item.id === id);
+              if (scope) void switchCollection(scope).catch(report);
             }}
           >
             <List.Dropdown.Item title="All Analyses" value={ALL_ANALYSES} />
@@ -465,13 +476,13 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
               {recent.map(({ id, name }) => (
                 <List.Dropdown.Item key={id} value={id} title={name} />
               ))}
-              {collection &&
+              {scopeOption &&
                 activeId !== ALL_ANALYSES &&
                 activeId !== ANALYSIS_INBOX &&
                 !recent.some(({ id }) => id === activeId) && (
                   <List.Dropdown.Item
                     value={activeId}
-                    title={collection.name}
+                    title={scopeOption.name}
                   />
                 )}
             </List.Dropdown.Section>
