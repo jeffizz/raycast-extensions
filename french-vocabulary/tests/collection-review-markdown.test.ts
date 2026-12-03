@@ -12,6 +12,19 @@ test("collection review renders originals and translations in input order", () =
   );
 });
 
+test("collection review highlights saved quotes only in the original", () => {
+  assert.equal(
+    collectionReviewMarkdown("texts", [
+      {
+        title: "J’en tiens compte et je note (ça).",
+        gloss: "J’en tiens compte.",
+        quotes: ["j'en tiens compte", "tiens compte", "(ça)", "unmatched"],
+      },
+    ]),
+    "**J’en tiens compte** et je note **(ça)**.\n\nJ’en tiens compte.",
+  );
+});
+
 test("collection review escapes pipes and keeps each table entry on one line", () => {
   const rows = [{ title: "mot | expression", gloss: "释义\n说明" }];
   for (const kind of ["vocabulary", "collocations"] as const) {

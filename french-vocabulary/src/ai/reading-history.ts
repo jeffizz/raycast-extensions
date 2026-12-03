@@ -245,6 +245,14 @@ export class ReadingHistory {
       `
       SELECT r.id, ${texts ? "0" : "item.key"} AS position, ${title} AS title,
         ${gloss} AS gloss, r.excerpt AS source
+        ${
+          texts
+            ? `, (SELECT json_group_array(quote) FROM (
+          SELECT value ->> '$.quote' AS quote FROM json_each(r.data, '$.analysis.vocabulary')
+          UNION SELECT value ->> '$.quote' FROM json_each(r.data, '$.analysis.collocations')
+        ) WHERE quote IS NOT NULL) AS quoteJson`
+            : ""
+        }
       FROM readings r ${texts ? "" : `JOIN json_each(r.data, '$.analysis.${kind}') item`}
       WHERE (${collectionKey})=${sql(id)}
       ORDER BY r.at, r.id, position LIMIT ${READING_HISTORY_PAGE + 1} OFFSET ${offset};
@@ -259,10 +267,16 @@ export class ReadingHistory {
       title: string;
       gloss: string;
       source: string;
+      quoteJson?: string;
     }[];
     return {
       page,
-      rows: rows.slice(0, READING_HISTORY_PAGE),
+      rows: rows
+        .slice(0, READING_HISTORY_PAGE)
+        .map(({ quoteJson, ...row }) => ({
+          ...row,
+          quotes: quoteJson ? (JSON.parse(quoteJson) as string[]) : undefined,
+        })),
       hasNext: rows.length > READING_HISTORY_PAGE,
     };
   }

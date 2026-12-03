@@ -111,7 +111,14 @@ function CollectionOverview({
   kind: CollectionContent;
 }) {
   const [page, setPage] = useState(0);
-  const [markdownLayout, setMarkdownLayout] = useState(false);
+  const {
+    value: markdownLayout = true,
+    setValue: setMarkdownLayout,
+    isLoading: loadingLayout,
+  } = useLocalStorage<boolean>(
+    `analysis-collection-review-markdown-${kind}`,
+    true,
+  );
   const [selected, setSelected] = useState<string>();
   const abortable = useRef<AbortController>(null);
   const { data, error, isLoading, revalidate } = usePromise(
@@ -158,9 +165,11 @@ function CollectionOverview({
             ? "Use Markdown View"
             : "Use Markdown Table"
       }
-      onAction={() => setMarkdownLayout(!markdownLayout)}
+      onAction={() => setMarkdownLayout(!markdownLayout).catch(report)}
     />
   );
+  if (loadingLayout)
+    return <Detail navigationTitle={title} isLoading markdown="" />;
   if (markdownLayout)
     return (
       <Detail
