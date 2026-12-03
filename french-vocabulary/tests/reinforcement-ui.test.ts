@@ -32,6 +32,10 @@ test("multiple-choice hints are opt-in and show the translation only after answe
     component,
     /title="Show Example Hint"\s+shortcut=\{\{ modifiers: \["cmd"\], key: "h" \}\}\s+onAction=\{\(\) => setShowExample\(true\)\}/,
   );
+  assert.match(
+    component,
+    /if \(showExample && !picked\) setSelected\("example"\);\s*\}, \[showExample, picked\]\);/,
+  );
   const hintStart = component.indexOf(
     "{rowsReady && showExample && example && (",
   );
@@ -42,7 +46,9 @@ test("multiple-choice hints are opt-in and show the translation only after answe
     hintStart > component.indexOf('id="question"') && hintStart < optionStart,
   );
   const hint = component.slice(hintStart, optionStart);
+  assert.ok(hint.includes('id="example"'));
   assert.ok(hint.includes("title={example.french}"));
+  assert.ok(hint.includes("actions={actions(false, true)}"));
   assert.ok(
     hint.includes("subtitle={picked ? example.translation : undefined}"),
   );

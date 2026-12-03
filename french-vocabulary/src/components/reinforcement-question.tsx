@@ -41,6 +41,10 @@ export function ReinforcementQuestion({
     // Send a selection update after the native list has mounted.
     setSelected("question");
   }, []);
+  useEffect(() => {
+    // Select the hint only after the row has been added to the list.
+    if (showExample && !picked) setSelected("example");
+  }, [showExample, picked]);
   const lock = useRef(false);
   const select = async (choice: Choice) => {
     if (lock.current || picked) return;
