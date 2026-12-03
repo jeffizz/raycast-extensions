@@ -2,6 +2,7 @@ import {
   Action,
   ActionPanel,
   Detail,
+  Form,
   Icon,
   List,
   Toast,
@@ -9,12 +10,17 @@ import {
   showToast,
   useNavigation,
 } from "@raycast/api";
-import { usePromise } from "@raycast/utils";
+import { useLocalStorage, usePromise } from "@raycast/utils";
 import { useEffect, useRef, useState } from "react";
 import { generate, getConfig } from "./ai/client";
 import { providers } from "./ai/core";
 import { inspectReadingInput, READING_MAX_BYTES } from "./ai/reading-analysis";
-import type { ReadingRecord } from "./ai/reading-history";
+import {
+  ANALYSIS_INBOX,
+  TEMPORARY_ANALYSES,
+  type AnalysisCollection,
+  type ReadingRecord,
+} from "./ai/reading-history";
 import {
   autoBackupReading,
   readingHistory as history,
@@ -48,34 +54,215 @@ function OpenReading({ id }: { id: string }) {
   );
 }
 
+function NewCollection({
+  onCreated,
+}: {
+  onCreated: (collection: AnalysisCollection) => Promise<void>;
+}) {
+  const { pop } = useNavigation();
+  const saving = useRef(false);
+  return (
+    <Form
+      navigationTitle="New Analysis Collection"
+      actions={
+        <ActionPanel>
+          <Action.SubmitForm
+            title="Create Collection"
+            onSubmit={async ({ name }: { name: string }) => {
+              if (saving.current) return;
+              saving.current = true;
+              try {
+                await onCreated(await history.createCollection(name));
+                pop();
+              } catch (error) {
+                await report(error);
+              } finally {
+                saving.current = false;
+              }
+            }}
+          />
+        </ActionPanel>
+      }
+    >
+      <Form.TextField
+        id="name"
+        title="Collection Name"
+        placeholder="Article Title"
+      />
+    </Form>
+  );
+}
+
+function CollectionPicker({
+  onChoose,
+  moving = false,
+}: {
+  onChoose: (collection: AnalysisCollection) => Promise<void>;
+  moving?: boolean;
+}) {
+  const { pop } = useNavigation();
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
+  const applying = useRef(false);
+  const created = useRef(false);
+  const abortable = useRef<AbortController>(null);
+  const { data, error, isLoading, revalidate } = usePromise(
+    (query: string, page: number) =>
+      history.collections(query, page, abortable.current?.signal),
+    [query, page],
+    { abortable },
+  );
+  const choose = async (collection: AnalysisCollection) => {
+    if (applying.current) return;
+    applying.current = true;
+    try {
+      await onChoose(collection);
+      pop();
+    } catch (error) {
+      await report(error);
+    } finally {
+      applying.current = false;
+    }
+  };
+  const current =
+    data?.query === query && data.page === page ? data : undefined;
+  const pages = (
+    <>
+      {!moving && (
+        <Action.Push
+          title="New Collection"
+          icon={Icon.Plus}
+          target={
+            <NewCollection
+              onCreated={async (collection) => {
+                await onChoose(collection);
+                created.current = true;
+              }}
+            />
+          }
+          onPop={() => {
+            if (created.current) pop();
+          }}
+        />
+      )}
+      {page > 0 && (
+        <Action title="Previous Page" onAction={() => setPage(page - 1)} />
+      )}
+      {current?.hasNext && (
+        <Action title="Next Page" onAction={() => setPage(page + 1)} />
+      )}
+      {error && <Action title="Retry" onAction={() => revalidate()} />}
+    </>
+  );
+  const item = (collection: AnalysisCollection) => (
+    <List.Item
+      key={collection.id}
+      title={collection.name}
+      actions={
+        <ActionPanel>
+          <Action
+            title={moving ? "Move Analysis Here" : "Switch to Collection"}
+            onAction={() => choose(collection)}
+          />
+          {pages}
+        </ActionPanel>
+      }
+    />
+  );
+  const rows = current?.rows ?? [];
+  const recent =
+    !query.trim() && page === 0
+      ? rows.slice(0, 5).filter(({ used }) => used)
+      : [];
+  return (
+    <List
+      navigationTitle={moving ? "Move to Collection" : "Switch Collection"}
+      searchBarPlaceholder="Search collection names"
+      filtering={false}
+      isLoading={isLoading}
+      onSearchTextChange={(text) => {
+        setQuery(text);
+        setPage(0);
+      }}
+      actions={<ActionPanel>{pages}</ActionPanel>}
+    >
+      {page === 0 &&
+        "inbox".includes(query.trim().toLowerCase()) &&
+        item({ id: ANALYSIS_INBOX, name: "Inbox" })}
+      {recent.length > 0 && (
+        <List.Section title="Recent Collections">
+          {recent.map(item)}
+        </List.Section>
+      )}
+      <List.Section title="Collections">
+        {rows.slice(recent.length).map(item)}
+      </List.Section>
+    </List>
+  );
+}
+
 export default function AnalyzeFrenchText() {
+  return <AnalysisHistory />;
+}
+
+function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
   const { push } = useNavigation();
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
-    void autoBackupReading().catch(() => {});
+    void history.pruneTemporary().catch(report);
+    if (!temporary) void autoBackupReading().catch(() => {});
     return () => request.current?.abort();
-  }, []);
+  }, [temporary]);
   const [query, setQuery] = useState("");
   const [order, setOrder] = useState<"recent" | "oldest">("recent");
   const [page, setPage] = useState(0);
+  const {
+    value: storedId,
+    setValue: setCollectionId,
+    isLoading: loadingPreference,
+  } = useLocalStorage<string>("analysis-history-collection", ANALYSIS_INBOX);
+  const preferredId = temporary
+    ? TEMPORARY_ANALYSES
+    : (storedId ?? ANALYSIS_INBOX);
+  const {
+    data: choice,
+    isLoading: loadingCollection,
+    revalidate: reloadCollection,
+  } = usePromise(
+    async (id: string) => ({ id, collection: await history.collection(id) }),
+    [preferredId],
+    { execute: temporary || !loadingPreference },
+  );
+  const collection = choice?.id === preferredId ? choice.collection : undefined;
+  const collectionId = collection?.id ?? preferredId;
+  const ready =
+    !!collection ||
+    (!loadingPreference && !loadingCollection && choice?.id === preferredId);
+  const activeId = ready && !collection ? ANALYSIS_INBOX : collectionId;
+  const switchCollection = async ({ id }: AnalysisCollection) => {
+    await history.useCollection(id);
+    await setCollectionId(id);
+    setQuery("");
+    setPage(0);
+    if (id === preferredId) void reloadCollection();
+  };
   const abortable = useRef<AbortController>(null);
   const { data, error, isLoading, revalidate } = usePromise(
-    (query: string, order: "recent" | "oldest", page: number) =>
-      history.page(query, order, page, abortable.current?.signal),
-    [query, order, page],
-    { abortable },
+    (query: string, order: "recent" | "oldest", page: number, id: string) =>
+      history.page(query, order, page, abortable.current?.signal, id),
+    [query, order, page, activeId],
+    { abortable, execute: ready },
   );
   const current =
-    data?.query === query && data.page === page && data.order === order
+    data?.query === query &&
+    data.page === page &&
+    data.order === order &&
+    data.collectionId === activeId
       ? data
       : undefined;
-  const analyze = async (
-    saveHistory: boolean,
-    reuse = true,
-    selectedId?: string,
-  ) => {
-    if (request.current || !query.trim()) return;
+  const analyze = async (destination = activeId, reuse = true) => {
+    if (!ready || request.current || !query.trim()) return;
     const text = query.trim();
     const input = inspectReadingInput(text);
     const controller = new AbortController();
@@ -83,11 +270,14 @@ export default function AnalyzeFrenchText() {
     setBusy(true);
     try {
       if (reuse && Buffer.byteLength(text, "utf8") <= READING_MAX_BYTES) {
-        const existing = await history.findOriginal(text, controller.signal);
+        const existing = await history.findOriginal(
+          text,
+          controller.signal,
+          destination,
+        );
         controller.signal.throwIfAborted();
-        const match = existing ?? selectedId;
-        if (match) {
-          push(<OpenReading id={match} />);
+        if (existing) {
+          push(<OpenReading id={existing} />);
           return;
         }
       }
@@ -125,21 +315,29 @@ export default function AnalyzeFrenchText() {
         provider,
         model: config.model,
       };
-      if (saveHistory) {
-        try {
-          record = await history.save({
-            text,
-            analysis,
-            provider,
-            model: config.model,
-          });
+      try {
+        const target = await history.collection(destination);
+        if (!target)
+          throw Error("Destination collection is no longer available.");
+        record = await history.save({
+          text,
+          analysis,
+          provider,
+          model: config.model,
+          ...(destination === TEMPORARY_ANALYSES
+            ? { temporary: true }
+            : destination === ANALYSIS_INBOX
+              ? {}
+              : { collection: target }),
+        });
+        if (!record.temporary)
           void autoBackupReading(record.id).catch(() => {});
-        } catch {
-          await showToast({
-            style: Toast.Style.Failure,
-            title: "Analysis Ready · History Not Saved",
-          });
-        }
+        void revalidate();
+      } catch {
+        await showToast({
+          style: Toast.Style.Failure,
+          title: "Analysis Ready · History Not Saved",
+        });
       }
       controller.signal.throwIfAborted();
       push(<ReadingResults record={record} />);
@@ -160,22 +358,63 @@ export default function AnalyzeFrenchText() {
     <Action title="Cancel Analysis" onAction={() => request.current?.abort()} />
   ) : query.trim() ? (
     <>
-      {current?.rows.length ? (
-        <Action title="Analyze as New" onAction={() => analyze(true, false)} />
-      ) : (
+      <Action
+        title="Find or Analyze Text"
+        icon={Icon.Stars}
+        onAction={() => analyze()}
+      />
+      {!temporary && (
         <Action
-          title="Find or Analyze Text"
-          icon={Icon.Stars}
-          onAction={() => analyze(true)}
+          title="Analyze Temporarily"
+          icon={Icon.Clock}
+          shortcut={{ modifiers: ["cmd"], key: "return" }}
+          onAction={() => analyze(TEMPORARY_ANALYSES)}
         />
       )}
       <Action
-        title="Analyze Without Saving History"
-        icon={Icon.EyeDisabled}
-        onAction={() => analyze(false, false)}
+        title="Analyze as New"
+        onAction={() => analyze(activeId, false)}
       />
     </>
   ) : null;
+  const settings = !busy && (
+    <>
+      {!temporary && (
+        <>
+          <Action.Push
+            title="Switch Collection"
+            icon={Icon.Folder}
+            shortcut={{ modifiers: ["cmd"], key: "g" }}
+            target={<CollectionPicker onChoose={switchCollection} />}
+          />
+          <Action.Push
+            title="New Collection"
+            icon={Icon.Plus}
+            target={<NewCollection onCreated={switchCollection} />}
+          />
+          <Action.Push
+            title="Temporary Analyses"
+            icon={Icon.Clock}
+            target={<AnalysisHistory temporary />}
+            onPop={() => revalidate()}
+          />
+        </>
+      )}
+      <ActionPanel.Submenu title="Sort History">
+        {(["recent", "oldest"] as const).map((value) => (
+          <Action
+            key={value}
+            title={value === "recent" ? "Newest First" : "Oldest First"}
+            icon={value === order ? Icon.Checkmark : undefined}
+            onAction={() => {
+              setOrder(value);
+              setPage(0);
+            }}
+          />
+        ))}
+      </ActionPanel.Submenu>
+    </>
+  );
   const pages = (
     <ActionPanel.Section title="Pages">
       {page > 0 && (
@@ -198,9 +437,12 @@ export default function AnalyzeFrenchText() {
   return (
     <List
       navigationTitle={
-        page ? `Analysis History · Page ${page + 1}` : "Analysis History"
+        "Analysis History · " +
+        (collection?.name ?? (temporary ? "Temporary Analyses" : "Inbox")) +
+        (page ? ` · Page ${page + 1}` : "")
       }
-      isLoading={isLoading || busy}
+      isLoading={isLoading || busy || !ready}
+      filtering={false}
       searchText={query}
       searchBarPlaceholder="Search history or paste French text, then press Return"
       onSearchTextChange={(text) => {
@@ -210,21 +452,9 @@ export default function AnalyzeFrenchText() {
       actions={
         <ActionPanel>
           {queryActions}
+          {settings}
           {pages}
         </ActionPanel>
-      }
-      searchBarAccessory={
-        <List.Dropdown
-          tooltip="History Order"
-          value={order}
-          onChange={(value) => {
-            setOrder(value === "oldest" ? "oldest" : "recent");
-            setPage(0);
-          }}
-        >
-          <List.Dropdown.Item title="Newest First" value="recent" />
-          <List.Dropdown.Item title="Oldest First" value="oldest" />
-        </List.Dropdown>
       }
     >
       {!isLoading && !current?.rows.length && (
@@ -240,6 +470,7 @@ export default function AnalyzeFrenchText() {
           actions={
             <ActionPanel>
               {queryActions}
+              {settings}
               {pages}
             </ActionPanel>
           }
@@ -254,17 +485,34 @@ export default function AnalyzeFrenchText() {
           accessories={[{ date: new Date(row.at) }]}
           actions={
             <ActionPanel>
+              {query.trim() && queryActions}
               {!busy && (
-                <Action
-                  title="Open Matching Analysis"
-                  onAction={() =>
-                    query.trim()
-                      ? analyze(true, true, row.id)
-                      : push(<OpenReading id={row.id} />)
-                  }
-                />
+                <>
+                  <Action
+                    title="Open Saved Analysis"
+                    onAction={() => push(<OpenReading id={row.id} />)}
+                  />
+                  <Action.Push
+                    title={
+                      temporary ? "Keep in Collection" : "Move to Collection"
+                    }
+                    icon={Icon.Folder}
+                    target={
+                      <CollectionPicker
+                        moving
+                        onChoose={async ({ id }) => {
+                          await history.move(row.id, id);
+                          void autoBackupReading(row.id).catch(() => {});
+                          setPage(0);
+                          void revalidate();
+                        }}
+                      />
+                    }
+                  />
+                </>
               )}
-              {queryActions}
+              {!query.trim() && queryActions}
+              {settings}
               {pages}
             </ActionPanel>
           }

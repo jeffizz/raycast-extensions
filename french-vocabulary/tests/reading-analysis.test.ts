@@ -402,6 +402,25 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
       answer: "It replaces a de complement.",
     };
     await local.addChatTurn(record.id, turn);
+    const temporary = await local.save({
+      text: original,
+      analysis,
+      provider: "Test",
+      model: "Fixture",
+      temporary: true,
+    });
+    await local.addChatTurn(temporary.id, turn);
+    assert.deepEqual(await backupReadings(local, config, [temporary.id]), {
+      uploaded: 0,
+      unchanged: 0,
+      failed: 0,
+    });
+    assert.equal(files.size, 0);
+    assert.equal(
+      await local.findOriginal(original, undefined, "temporary"),
+      temporary.id,
+    );
+    assert.equal(await local.findOriginal(original), record.id);
     assert.deepEqual(await backupReadings(local, config), {
       uploaded: 1,
       unchanged: 0,
@@ -412,13 +431,34 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
       unchanged: 0,
       failed: 0,
     });
+    const collection = await local.createCollection("Article A");
+    await local.move(record.id, collection.id);
+    assert.equal((await backupReadings(local, config)).uploaded, 1);
+    assert.equal((await backupReadings(local, config)).uploaded, 0);
+    assert.equal(await local.findOriginal(original), undefined);
+    assert.equal(
+      await local.findOriginal(original, undefined, collection.id),
+      record.id,
+    );
+    assert.equal(
+      (await local.page("", "recent", 0, undefined, collection.id)).rows[0]?.id,
+      record.id,
+    );
+    await assert.rejects(local.move(record.id, "temporary"));
+    await local.pruneTemporary(
+      new Date(Date.parse(temporary.at) + 30 * 86_400_000),
+    );
+    await assert.rejects(local.read(temporary.id));
+    assert.deepEqual(await local.chatTurns(temporary.id), []);
     const name = readingBackupName(record.id);
     assert.ok(files.has(`/dav/analysis-history/v1/${name}`));
     assert.deepEqual(
       (await listRemoteReadings(config)).map((file) => file.name),
       [name],
     );
-    assert.deepEqual((await readRemoteReading(config, name)).turns, [turn]);
+    const remote = await readRemoteReading(config, name);
+    assert.deepEqual(remote.turns, [turn]);
+    assert.deepEqual(remote.record.collection, collection);
     const fetchMock = globalThis.fetch as typeof fetch & {
       mock: { callCount: () => number };
     };
@@ -441,6 +481,23 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
       failed: 0,
     });
     assert.equal((await fresh.read(record.id)).text, original);
+    assert.deepEqual(await fresh.collection(collection.id), collection);
+    assert.equal(
+      (await fresh.collections("article", 0)).rows[0]?.id,
+      collection.id,
+    );
+    const keep = await local.save({
+      text: original,
+      analysis,
+      provider: "Test",
+      model: "Fixture",
+      temporary: true,
+    });
+    await local.addChatTurn(keep.id, turn);
+    await local.move(keep.id, "inbox");
+    assert.equal((await local.read(keep.id)).temporary, undefined);
+    assert.deepEqual(await local.chatTurns(keep.id), [turn]);
+    assert.equal((await backupReadings(local, config, [keep.id])).uploaded, 1);
     assert.deepEqual(await fresh.chatTurns(record.id), [turn]);
 
     const freshTurn = { ...turn, id: "new", answer: "New Mac answer." };
@@ -460,7 +517,7 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
     ]);
     assert.deepEqual(await restoreReadings(local, config), {
       restored: 0,
-      skipped: 1,
+      skipped: 2,
       failed: 0,
     });
     assert.deepEqual(await local.chatTurns(record.id), [turn, localTurn]);

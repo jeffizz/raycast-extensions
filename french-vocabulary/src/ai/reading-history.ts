@@ -10,6 +10,12 @@ import {
 
 export const READING_HISTORY_PAGE = 30;
 export const ANALYSIS_HISTORY_FILENAME = "analysis-history.sqlite";
+export const ANALYSIS_INBOX = "inbox";
+export const TEMPORARY_ANALYSES = "temporary";
+export type AnalysisCollection = { id: string; name: string };
+export const ANALYSIS_COLLECTION_PAGE = 30;
+const collectionKey = `CASE WHEN json_extract(data,'$.temporary')=1 THEN 'temporary' ELSE coalesce(json_extract(data,'$.collection.id'),'inbox') END`;
+const permanent = "coalesce(json_extract(data,'$.temporary'),0)=0";
 const MAX_HISTORY = 500;
 type HistoryOrder = "recent" | "oldest";
 export type ReadingRecord = {
@@ -17,6 +23,8 @@ export type ReadingRecord = {
   at: string;
   text: string;
   analysis: ReadingAnalysis;
+  collection?: AnalysisCollection;
+  temporary?: true;
   provider: string;
   model: string;
 };
@@ -72,6 +80,10 @@ export class ReadingHistory {
         this.path,
         `PRAGMA secure_delete=ON;
         CREATE TABLE IF NOT EXISTS readings(id TEXT PRIMARY KEY, at TEXT NOT NULL, excerpt TEXT NOT NULL, translation TEXT NOT NULL, search TEXT NOT NULL, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS analysis_collections(id TEXT PRIMARY KEY, name TEXT NOT NULL, search TEXT NOT NULL, used TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS analysis_collections_name ON analysis_collections(search, id);
+        CREATE INDEX IF NOT EXISTS analysis_collections_used ON analysis_collections(used DESC, id);
+        CREATE INDEX IF NOT EXISTS reading_history_collection ON readings(${collectionKey}, at, id);
         CREATE INDEX IF NOT EXISTS reading_history_date ON readings(at, id);
         CREATE TABLE IF NOT EXISTS reading_chat_turns(seq INTEGER PRIMARY KEY, reading_id TEXT NOT NULL, id TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS reading_chat_by_reading ON reading_chat_turns(reading_id, seq);
@@ -88,6 +100,125 @@ export class ReadingHistory {
       this.ready = undefined;
       throw error;
     }));
+  }
+
+  async collection(id: string): Promise<AnalysisCollection | undefined> {
+    if (id === ANALYSIS_INBOX) return { id, name: "Inbox" };
+    if (id === TEMPORARY_ANALYSES) return { id, name: "Temporary Analyses" };
+    await this.init();
+    const raw = await sqlite(
+      this.path,
+      `SELECT id,name FROM analysis_collections WHERE id=${sql(id)};`,
+      true,
+    );
+    return JSON.parse(raw || "[]")[0];
+  }
+
+  async collections(query: string, page: number, signal?: AbortSignal) {
+    const offset = page * ANALYSIS_COLLECTION_PAGE;
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(page))
+      throw Error("Invalid collection page.");
+    await this.init();
+    const key = readingQuoteKey(query.slice(0, 120));
+    const rows = JSON.parse(
+      (await sqlite(
+        this.path,
+        `
+      SELECT id,name,used FROM analysis_collections WHERE instr(search,${sql(key)})>0
+      ORDER BY ${
+        key
+          ? "search,id"
+          : `CASE WHEN id IN (
+        SELECT id FROM analysis_collections WHERE used<>'' ORDER BY used DESC,id LIMIT 5
+      ) THEN used ELSE '' END DESC,search,id`
+      }
+      LIMIT ${ANALYSIS_COLLECTION_PAGE + 1} OFFSET ${offset};
+    `,
+        true,
+        "json",
+        { signal, maxBytes: 64_000 },
+      )) || "[]",
+    ) as (AnalysisCollection & { used: string })[];
+    return {
+      query,
+      page,
+      rows: rows.slice(0, ANALYSIS_COLLECTION_PAGE),
+      hasNext: rows.length > ANALYSIS_COLLECTION_PAGE,
+    };
+  }
+
+  async createCollection(value: string): Promise<AnalysisCollection> {
+    const name = value.trim();
+    const key = readingQuoteKey(name);
+    if (
+      !key ||
+      name.length > 120 ||
+      name.includes("\0") ||
+      name.includes("\n") ||
+      name.includes("\r") ||
+      ["inbox", "temporary analyses"].includes(key)
+    )
+      throw Error(
+        "Use a collection name of 1–120 characters, other than Inbox or Temporary Analyses.",
+      );
+    await this.init();
+    const id = uid();
+    const result = await sqlite(
+      this.path,
+      `
+      INSERT INTO analysis_collections SELECT ${sql(id)},${sql(name)},${sql(key)},${sql(now())}
+      WHERE NOT EXISTS(SELECT 1 FROM analysis_collections WHERE search=${sql(key)});
+      SELECT changes();
+    `,
+      false,
+      "list",
+    );
+    if (result.trim() !== "1") throw Error("This collection already exists.");
+    return { id, name };
+  }
+
+  async useCollection(id: string) {
+    if (id === ANALYSIS_INBOX || id === TEMPORARY_ANALYSES) return;
+    await this.init();
+    await sqlite(
+      this.path,
+      `UPDATE analysis_collections SET used=${sql(now())} WHERE id=${sql(id)};`,
+    );
+  }
+
+  async move(id: string, destination: string) {
+    const collection = await this.collection(destination);
+    if (!collection || destination === TEMPORARY_ANALYSES)
+      throw Error("Choose a permanent destination collection.");
+    await this.init();
+    const data = "json_remove(data,'$.temporary','$.collection')";
+    const updated =
+      destination === ANALYSIS_INBOX
+        ? data
+        : `json_set(${data},'$.collection',json(${sql(JSON.stringify(collection))}))`;
+    const result = await sqlite(
+      this.path,
+      `
+      UPDATE readings SET data=${updated} WHERE id=${sql(id)};
+      SELECT changes();
+    `,
+      false,
+      "list",
+    );
+    if (result.trim() !== "1")
+      throw Error("This analysis is no longer in history.");
+  }
+
+  async pruneTemporary(today = new Date()) {
+    await this.init();
+    const cutoff = new Date(today.getTime() - 30 * 86_400_000).toISOString();
+    await sqlite(
+      this.path,
+      `
+      PRAGMA secure_delete=ON;
+      DELETE FROM readings WHERE (${collectionKey})='temporary' AND at<=${sql(cutoff)};
+    `,
+    );
   }
 
   async save(value: Omit<ReadingRecord, "id" | "at">) {
@@ -107,12 +238,18 @@ export class ReadingHistory {
       ].join(" "),
     );
     const id = sql(row.id);
+    const collection = row.collection;
+    const importCollection =
+      collection && !row.temporary
+        ? `INSERT OR IGNORE INTO analysis_collections SELECT ${sql(collection.id)},${sql(collection.name)},${sql(readingQuoteKey(collection.name))},'' WHERE (SELECT ok FROM imported)=1;`
+        : "";
     const result = await sqlite(
       this.path,
       `PRAGMA secure_delete=ON; BEGIN IMMEDIATE;
       CREATE TEMP TABLE imported(ok INTEGER);
       INSERT OR IGNORE INTO readings VALUES(${sql(row.id)},${sql(row.at)},${sql(row.text.slice(0, 240))},${sql(row.analysis.translation.slice(0, 180))},${sql(search)},${sql(JSON.stringify(row))});
       INSERT INTO imported VALUES(changes());
+      ${importCollection}
       ${turns
         .map(
           (
@@ -121,7 +258,7 @@ export class ReadingHistory {
         SELECT ${id},${sql(turn.id)},${sql(turn.question)},${sql(turn.answer)} WHERE (SELECT ok FROM imported)=1;`,
         )
         .join("\n")}
-      DELETE FROM readings WHERE id IN (SELECT id FROM readings ORDER BY at DESC, id DESC LIMIT -1 OFFSET ${MAX_HISTORY});
+      DELETE FROM readings WHERE id IN (SELECT id FROM readings WHERE ${permanent} ORDER BY at DESC, id DESC LIMIT -1 OFFSET ${MAX_HISTORY});
       SELECT ok AND EXISTS(SELECT 1 FROM readings WHERE id=${id}) FROM imported;
       COMMIT;`,
       false,
@@ -136,9 +273,10 @@ export class ReadingHistory {
       this.path,
       `SELECT r.id FROM readings r
       LEFT JOIN analysis_backup_state b ON b.reading_id=r.id AND b.destination=${sql(destination)}
-      WHERE b.reading_id IS NULL OR b.chat_token <> coalesce(
-        (SELECT t.id FROM reading_chat_turns t WHERE t.reading_id=r.id ORDER BY t.seq DESC LIMIT 1), ''
-      )
+      WHERE ${permanent} AND (b.reading_id IS NULL OR b.chat_token <>
+        coalesce((r.data ->> '$.collection.id') || ':','') || coalesce(
+          (SELECT t.id FROM reading_chat_turns t WHERE t.reading_id=r.id ORDER BY t.seq DESC LIMIT 1), ''
+        ))
       ORDER BY r.at DESC, r.id DESC LIMIT ${MAX_HISTORY};`,
       true,
       "json",
@@ -216,15 +354,19 @@ export class ReadingHistory {
     );
   }
 
-  async findOriginal(text: string, signal?: AbortSignal) {
+  async findOriginal(
+    text: string,
+    signal?: AbortSignal,
+    collectionId = ANALYSIS_INBOX,
+  ) {
     await this.init();
     const rows = JSON.parse(
       (await sqlite(
         this.path,
         `
       SELECT id, data ->> '$.text' AS original FROM readings
-      WHERE data ->> '$.text' = ${sql(text.trim())}
-        OR instr(search,${sql(readingQuoteKey(text))})=1
+      WHERE (${collectionKey})=${sql(collectionId)} AND
+        (data ->> '$.text' = ${sql(text.trim())} OR instr(search,${sql(readingQuoteKey(text))})=1)
       ORDER BY (data ->> '$.text' = ${sql(text.trim())}) DESC,
         length(CAST(data ->> '$.text' AS BLOB)), at DESC, id DESC
       LIMIT 12;`,
@@ -242,7 +384,9 @@ export class ReadingHistory {
     order: HistoryOrder,
     page: number,
     signal?: AbortSignal,
+    collectionId = ANALYSIS_INBOX,
   ) {
+    if (collectionId === TEMPORARY_ANALYSES) await this.pruneTemporary();
     await this.init();
     const offset = page * READING_HISTORY_PAGE;
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(page))
@@ -262,7 +406,7 @@ export class ReadingHistory {
         this.path,
         `
       SELECT id, at, excerpt, translation FROM readings
-      WHERE ${exact}${fuzzy ? ` OR (${fuzzy})` : ""}
+      WHERE (${collectionKey})=${sql(collectionId)} AND (${exact}${fuzzy ? ` OR (${fuzzy})` : ""})
       ORDER BY at ${direction}, id ${direction}
       LIMIT ${READING_HISTORY_PAGE + 1} OFFSET ${offset};`,
         true,
@@ -272,6 +416,7 @@ export class ReadingHistory {
     ) as { id: string; at: string; excerpt: string; translation: string }[];
     return {
       query,
+      collectionId,
       order,
       page,
       rows: rows.slice(0, READING_HISTORY_PAGE),

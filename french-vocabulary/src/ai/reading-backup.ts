@@ -35,6 +35,18 @@ export function decodeReadingBackup(raw: string, name: string) {
   if (
     data?.version !== 1 ||
     !record ||
+    record.temporary !== undefined ||
+    (record.collection !== undefined &&
+      (!record.collection ||
+        typeof record.collection.id !== "string" ||
+        !/^[a-z0-9-]{1,100}$/i.test(record.collection.id) ||
+        ["inbox", "temporary"].includes(record.collection.id) ||
+        typeof record.collection.name !== "string" ||
+        !record.collection.name.trim() ||
+        record.collection.name.length > 120 ||
+        record.collection.name.includes("\\n") ||
+        record.collection.name.includes("\\r") ||
+        record.collection.name.includes("\\0"))) ||
     typeof record.id !== "string" ||
     !record.id ||
     record.id.length > 100 ||
@@ -76,6 +88,14 @@ export function decodeReadingBackup(raw: string, name: string) {
       analysis: parseReadingAnalysis(JSON.stringify(record.analysis)),
       provider: record.provider,
       model: record.model,
+      ...(record.collection
+        ? {
+            collection: {
+              id: record.collection.id,
+              name: record.collection.name,
+            },
+          }
+        : {}),
     },
     turns: turns.map(({ id, question, answer }) => ({ id, question, answer })),
   };
@@ -182,6 +202,10 @@ export async function listRemoteReadings(
   );
 }
 
+const backupToken = (record: ReadingRecord, turns: ReadingChatTurn[]) =>
+  (record.collection ? record.collection.id + ":" : "") +
+  (turns.at(-1)?.id ?? "");
+
 export async function backupReadings(
   db: ReadingHistory,
   config: BackupConfig,
@@ -196,8 +220,9 @@ export async function backupReadings(
       const tracking = await db.backupTracking(id, destination);
       const name = readingBackupName(id);
       const record = await db.read(id);
+      if (record.temporary) continue;
       const turns = await db.chatTurns(id);
-      const chatToken = turns.at(-1)?.id ?? "";
+      const chatToken = backupToken(record, turns);
       const body = JSON.stringify(
         decodeReadingBackup(
           JSON.stringify({
@@ -275,7 +300,7 @@ export async function restoreReadings(
             destination,
             etag,
             digest: hash(JSON.stringify(snapshot)),
-            chatToken: snapshot.turns.at(-1)?.id ?? "",
+            chatToken: backupToken(snapshot.record, snapshot.turns),
           });
         result.restored++;
       } else result.skipped++;
