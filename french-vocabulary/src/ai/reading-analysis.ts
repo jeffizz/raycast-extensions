@@ -215,7 +215,7 @@ export function readingQuoteMatch(text: string, fragment: string) {
   const before = /^[\p{L}\p{M}\p{N}]/u.test(quote) ? `(?<!${chars})` : "";
   const after = /[\p{L}\p{M}\p{N}]$/u.test(quote) ? `(?!${chars})` : "";
   const pattern = quote
-    .replace(/[.*+?^${}()|[\]\\]/g, "\\export function readingQuoteOccurs(")
+    .replace(/[.*+?^${}()|[\]\\]/g, (character) => "\\" + character)
     .replace(/'/g, "['’‘]")
     .replace(/ /g, "\\s+");
   return new RegExp(before + pattern + after, "iu").exec(text);

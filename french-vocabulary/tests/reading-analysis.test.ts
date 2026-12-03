@@ -168,6 +168,11 @@ test("reading checks input and keeps a validated original source sentence", () =
   assert.equal(isBasicReadingWord(" Très "), true);
   assert.equal(isBasicReadingWord("s’apercevoir"), false);
   assert.equal(readingQuoteMatch(original, "j'en parle")?.[0], "J’en parle");
+  const punctuation = "Finies les agences matrimoniales coûteuses !";
+  assert.equal(readingQuoteMatch(punctuation, punctuation)?.[0], punctuation);
+  const literal = "coûteuses (ou non) ?";
+  assert.equal(readingQuoteMatch(literal, literal)?.[0], literal);
+  assert.equal(readingQuoteMatch("coûteuses ou non", literal), null);
   assert.deepEqual(readingExample(original, parsed, fixed), {
     french: "J’en parle souvent.",
     translation: "我经常谈起它。",
