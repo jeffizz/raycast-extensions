@@ -203,8 +203,9 @@ export async function listRemoteReadings(
 }
 
 const backupToken = (record: ReadingRecord, turns: ReadingChatTurn[]) =>
-  (record.collection ? record.collection.id + ":" : "") +
-  (turns.at(-1)?.id ?? "");
+  (record.collection
+    ? record.collection.id + ":" + record.collection.name + ":"
+    : "") + (turns.at(-1)?.id ?? "");
 
 export async function backupReadings(
   db: ReadingHistory,

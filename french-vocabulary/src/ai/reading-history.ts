@@ -37,6 +37,25 @@ export type ReadingBackupTracking = {
   chatToken: string;
 };
 
+function collectionName(value: string) {
+  const name = value.trim();
+  const key = readingQuoteKey(name);
+  if (
+    !key ||
+    name.length > 120 ||
+    name.includes("\0") ||
+    name.includes("\n") ||
+    name.includes("\r") ||
+    ["inbox", "temporary analyses"].includes(key)
+  )
+    throw Error(
+      "Use a collection name of 1–120 characters, other than Inbox or Temporary Analyses.",
+    );
+  return { name, key };
+}
+
+export type CollectionContent = "texts" | "collocations" | "vocabulary";
+
 export class ReadingHistory {
   private ready?: Promise<void>;
   private path: string;
@@ -155,19 +174,7 @@ export class ReadingHistory {
   }
 
   async createCollection(value: string): Promise<AnalysisCollection> {
-    const name = value.trim();
-    const key = readingQuoteKey(name);
-    if (
-      !key ||
-      name.length > 120 ||
-      name.includes("\0") ||
-      name.includes("\n") ||
-      name.includes("\r") ||
-      ["inbox", "temporary analyses"].includes(key)
-    )
-      throw Error(
-        "Use a collection name of 1–120 characters, other than Inbox or Temporary Analyses.",
-      );
+    const { name, key } = collectionName(value);
     await this.init();
     const id = uid();
     const result = await sqlite(
@@ -182,6 +189,82 @@ export class ReadingHistory {
     );
     if (result.trim() !== "1") throw Error("This collection already exists.");
     return { id, name };
+  }
+
+  async renameCollection(
+    id: string,
+    value: string,
+  ): Promise<AnalysisCollection> {
+    const { name, key } = collectionName(value);
+    await this.init();
+    const result = await sqlite(
+      this.path,
+      `BEGIN IMMEDIATE;
+      UPDATE analysis_collections SET name=${sql(name)}, search=${sql(key)}
+      WHERE id=${sql(id)} AND NOT EXISTS (
+        SELECT 1 FROM analysis_collections WHERE search=${sql(key)} AND id<>${sql(id)}
+      );
+      CREATE TEMP TABLE renamed AS SELECT changes() AS ok;
+      UPDATE readings SET data=json_set(data,'$.collection.name',${sql(name)})
+      WHERE (${collectionKey})=${sql(id)} AND (SELECT ok FROM renamed)=1;
+      SELECT ok FROM renamed;
+      COMMIT;`,
+      false,
+      "list",
+    );
+    if (result.trim() !== "1")
+      throw Error("Collection unavailable or that name is already in use.");
+    return { id, name };
+  }
+
+  async collectionContent(
+    id: string,
+    kind: CollectionContent,
+    page: number,
+    signal?: AbortSignal,
+  ) {
+    if (!id || id === ALL_ANALYSES || id === TEMPORARY_ANALYSES)
+      throw Error("Choose a permanent collection.");
+    const offset = page * READING_HISTORY_PAGE;
+    if (!Number.isSafeInteger(offset) || offset < 0)
+      throw Error("Invalid collection page.");
+    await this.init();
+    const texts = kind === "texts";
+    const title = texts
+      ? "r.data ->> '$.text'"
+      : kind === "collocations"
+        ? "item.value ->> '$.pattern'"
+        : "item.value ->> '$.headword'";
+    const gloss = texts
+      ? "r.data ->> '$.analysis.translation'"
+      : kind === "collocations"
+        ? "item.value ->> '$.meaning'"
+        : "item.value ->> '$.zh'";
+    const raw = await sqlite(
+      this.path,
+      `
+      SELECT r.id, ${texts ? "0" : "item.key"} AS position, ${title} AS title,
+        ${gloss} AS gloss, r.excerpt AS source
+      FROM readings r ${texts ? "" : `JOIN json_each(r.data, '$.analysis.${kind}') item`}
+      WHERE (${collectionKey})=${sql(id)}
+      ORDER BY r.at, r.id, position LIMIT ${READING_HISTORY_PAGE + 1} OFFSET ${offset};
+    `,
+      true,
+      "json",
+      { signal, maxBytes: 512_000 },
+    );
+    const rows = JSON.parse(raw || "[]") as {
+      id: string;
+      position: number;
+      title: string;
+      gloss: string;
+      source: string;
+    }[];
+    return {
+      page,
+      rows: rows.slice(0, READING_HISTORY_PAGE),
+      hasNext: rows.length > READING_HISTORY_PAGE,
+    };
   }
 
   async useCollection(id: string) {
@@ -281,7 +364,7 @@ export class ReadingHistory {
       `SELECT r.id FROM readings r
       LEFT JOIN analysis_backup_state b ON b.reading_id=r.id AND b.destination=${sql(destination)}
       WHERE ${permanent} AND (b.reading_id IS NULL OR b.chat_token <>
-        coalesce((r.data ->> '$.collection.id') || ':','') || coalesce(
+        coalesce((r.data ->> '$.collection.id') || ':' || (r.data ->> '$.collection.name') || ':','') || coalesce(
           (SELECT t.id FROM reading_chat_turns t WHERE t.reading_id=r.id ORDER BY t.seq DESC LIMIT 1), ''
         ))
       ORDER BY r.at DESC, r.id DESC LIMIT ${MAX_HISTORY};`,

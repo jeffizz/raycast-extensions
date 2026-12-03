@@ -431,7 +431,7 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
       unchanged: 0,
       failed: 0,
     });
-    const collection = await local.createCollection("Article A");
+    let collection = await local.createCollection("Article A");
     const newer = await local.createCollection("Article B");
     await local.useCollection(collection.id);
     assert.deepEqual((await local.collections("", 0)).rows, [
@@ -467,6 +467,29 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
     );
     await assert.rejects(local.read(temporary.id));
     assert.deepEqual(await local.chatTurns(temporary.id), []);
+    await assert.rejects(local.renameCollection(collection.id, newer.name));
+    const collectionId = collection.id;
+    collection = await local.renameCollection(collectionId, "Renamed Article");
+    assert.equal(collection.id, collectionId);
+    assert.deepEqual((await local.read(record.id)).collection, collection);
+    assert.deepEqual(await local.chatTurns(record.id), [turn]);
+    assert.equal(
+      (await local.collectionContent(collectionId, "texts", 0)).rows[0]?.title,
+      original,
+    );
+    assert.deepEqual(
+      (await local.collectionContent(collectionId, "vocabulary", 0)).rows.map(
+        ({ title }) => title,
+      ),
+      analysis.vocabulary.map(({ headword }) => headword),
+    );
+    assert.deepEqual(
+      (await local.collectionContent(collectionId, "collocations", 0)).rows.map(
+        ({ title }) => title,
+      ),
+      analysis.collocations.map(({ pattern }) => pattern),
+    );
+    assert.equal((await backupReadings(local, config)).uploaded, 1);
     const name = readingBackupName(record.id);
     assert.ok(files.has(`/dav/analysis-history/v1/${name}`));
     assert.deepEqual(
@@ -500,7 +523,7 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
     assert.equal((await fresh.read(record.id)).text, original);
     assert.deepEqual(await fresh.collection(collection.id), collection);
     assert.equal(
-      (await fresh.collections("article", 0)).rows[0]?.id,
+      (await fresh.collections("renamed article", 0)).rows[0]?.id,
       collection.id,
     );
     const keep = await local.save({

@@ -21,6 +21,7 @@ import {
   TEMPORARY_ANALYSES,
   type AnalysisCollection,
   type ReadingRecord,
+  type CollectionContent,
 } from "./ai/reading-history";
 import {
   autoBackupReading,
@@ -28,6 +29,7 @@ import {
 } from "./ai/reading-runtime";
 import { ReadingResults } from "./ai/reading-review";
 import { report } from "./runtime";
+import { md } from "./core/presentation";
 
 const summary = (value: string) => value.trim().replace(/\s+/g, " ");
 
@@ -94,11 +96,190 @@ function NewCollection({
   );
 }
 
+const overviewTitles: Record<CollectionContent, string> = {
+  texts: "All Originals and Translations",
+  collocations: "All Collocations in This Collection",
+  vocabulary: "All Recommended Vocabulary in This Collection",
+};
+
+function CollectionOverview({
+  collection,
+  kind,
+}: {
+  collection: AnalysisCollection;
+  kind: CollectionContent;
+}) {
+  const [page, setPage] = useState(0);
+  const [selected, setSelected] = useState<string>();
+  const abortable = useRef<AbortController>(null);
+  const { data, error, isLoading, revalidate } = usePromise(
+    (id: string, kind: CollectionContent, page: number) =>
+      history.collectionContent(id, kind, page, abortable.current?.signal),
+    [collection.id, kind, page],
+    { abortable },
+  );
+  const current = data?.page === page ? data : undefined;
+  const pages = (
+    <>
+      {page > 0 && (
+        <Action
+          title="Previous Page"
+          onAction={() => {
+            setSelected(undefined);
+            setPage(page - 1);
+          }}
+        />
+      )}
+      {current?.hasNext && (
+        <Action
+          title="Next Page"
+          onAction={() => {
+            setSelected(undefined);
+            setPage(page + 1);
+          }}
+        />
+      )}
+      {error && <Action title="Retry" onAction={() => revalidate()} />}
+    </>
+  );
+  const rowId = (row: { id: string; position: number }) =>
+    JSON.stringify([row.id, row.position]);
+  const selectedId = selected ?? (current?.rows[0] && rowId(current.rows[0]));
+  return (
+    <List
+      navigationTitle={collection.name + " · " + overviewTitles[kind]}
+      isLoading={isLoading}
+      isShowingDetail
+      filtering={false}
+      onSelectionChange={(id) => setSelected(id ?? undefined)}
+      actions={<ActionPanel>{pages}</ActionPanel>}
+    >
+      {!isLoading && !current?.rows.length && (
+        <List.EmptyView
+          title={
+            error ? "Could Not Load Collection" : "No Items in This Collection"
+          }
+          actions={<ActionPanel>{pages}</ActionPanel>}
+        />
+      )}
+      {current?.rows.map((row) => {
+        const id = rowId(row);
+        const detail =
+          id === selectedId
+            ? [row.title, row.gloss, ...(kind === "texts" ? [] : [row.source])]
+                .filter(Boolean)
+                .map(md)
+                .join("\n\n")
+            : "";
+        return (
+          <List.Item
+            key={id}
+            id={id}
+            title={summary(row.title).slice(0, 240)}
+            detail={
+              id === selectedId ? (
+                <List.Item.Detail markdown={detail} />
+              ) : undefined
+            }
+            actions={
+              <ActionPanel>
+                <Action.Push
+                  title="Open Source Analysis"
+                  target={<OpenReading id={row.id} />}
+                />
+                {pages}
+              </ActionPanel>
+            }
+          />
+        );
+      })}
+    </List>
+  );
+}
+
+function RenameCollection({
+  collection,
+  onRenamed,
+}: {
+  collection: AnalysisCollection;
+  onRenamed: (collection: AnalysisCollection) => void;
+}) {
+  const { pop } = useNavigation();
+  const saving = useRef(false);
+  return (
+    <Form
+      navigationTitle="Rename Collection"
+      actions={
+        <ActionPanel>
+          <Action.SubmitForm
+            title="Save Collection Name"
+            onSubmit={async ({ name }: { name: string }) => {
+              if (saving.current) return;
+              saving.current = true;
+              try {
+                const renamed = await history.renameCollection(
+                  collection.id,
+                  name,
+                );
+                void autoBackupReading().catch(() => {});
+                onRenamed(renamed);
+                pop();
+              } catch (error) {
+                await report(error);
+              } finally {
+                saving.current = false;
+              }
+            }}
+          />
+        </ActionPanel>
+      }
+    >
+      <Form.TextField
+        id="name"
+        title="Collection Name"
+        defaultValue={collection.name}
+      />
+    </Form>
+  );
+}
+
+function CollectionActions({
+  collection,
+  onRenamed,
+}: {
+  collection: AnalysisCollection;
+  onRenamed: (collection: AnalysisCollection) => void;
+}) {
+  if ([ALL_ANALYSES, TEMPORARY_ANALYSES].includes(collection.id)) return null;
+  return (
+    <ActionPanel.Submenu title="Collection Review" icon={Icon.Folder}>
+      {(Object.keys(overviewTitles) as CollectionContent[]).map((kind) => (
+        <Action.Push
+          key={kind}
+          title={overviewTitles[kind]}
+          target={<CollectionOverview collection={collection} kind={kind} />}
+        />
+      ))}
+      {collection.id !== ANALYSIS_INBOX && (
+        <Action.Push
+          title="Rename Collection"
+          icon={Icon.Pencil}
+          target={
+            <RenameCollection collection={collection} onRenamed={onRenamed} />
+          }
+        />
+      )}
+    </ActionPanel.Submenu>
+  );
+}
+
 function CollectionPicker({
   onChoose,
+  onRenamed,
   moving = false,
 }: {
   onChoose: (collection: AnalysisCollection) => Promise<void>;
+  onRenamed?: (collection: AnalysisCollection) => void;
   moving?: boolean;
 }) {
   const { pop } = useNavigation();
@@ -165,6 +346,15 @@ function CollectionPicker({
             title={moving ? "Move Analysis Here" : "Switch to Collection"}
             onAction={() => choose(collection)}
           />
+          {!moving && (
+            <CollectionActions
+              collection={collection}
+              onRenamed={(renamed) => {
+                onRenamed?.(renamed);
+                void revalidate();
+              }}
+            />
+          )}
           {pages}
         </ActionPanel>
       }
@@ -385,6 +575,10 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
       />
     </>
   ) : null;
+  const refreshCollectionName = (renamed: AnalysisCollection) => {
+    if (renamed.id === activeId) setSelectedScope(renamed);
+    void reloadRecent();
+  };
   const settings = !busy && (
     <>
       {!temporary && (
@@ -393,13 +587,24 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
             title="Switch Collection"
             icon={Icon.Folder}
             shortcut={{ modifiers: ["cmd"], key: "g" }}
-            target={<CollectionPicker onChoose={switchCollection} />}
+            target={
+              <CollectionPicker
+                onChoose={switchCollection}
+                onRenamed={refreshCollectionName}
+              />
+            }
           />
           <Action.Push
             title="New Collection"
             icon={Icon.Plus}
             target={<NewCollection onCreated={switchCollection} />}
           />
+          {collection && (
+            <CollectionActions
+              collection={collection}
+              onRenamed={refreshCollectionName}
+            />
+          )}
           <Action.Push
             title="Temporary Analyses"
             icon={Icon.Clock}
