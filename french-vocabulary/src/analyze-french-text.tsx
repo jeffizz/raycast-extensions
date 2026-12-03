@@ -4,6 +4,7 @@ import {
   Detail,
   Form,
   Icon,
+  Keyboard,
   List,
   Toast,
   confirmAlert,
@@ -105,10 +106,30 @@ const overviewTitles: Record<CollectionContent, string> = {
 
 function CollectionOverview({
   collection,
-  kind,
+  kind: initialKind,
 }: {
   collection: AnalysisCollection;
   kind: CollectionContent;
+}) {
+  const [kind, setKind] = useState(initialKind);
+  return (
+    <CollectionOverviewPage
+      key={kind}
+      collection={collection}
+      kind={kind}
+      onSwitch={setKind}
+    />
+  );
+}
+
+function CollectionOverviewPage({
+  collection,
+  kind,
+  onSwitch,
+}: {
+  collection: AnalysisCollection;
+  kind: CollectionContent;
+  onSwitch: (kind: CollectionContent) => void;
 }) {
   const [page, setPage] = useState(0);
   const {
@@ -154,6 +175,19 @@ function CollectionOverview({
   const rowId = (row: { id: string; position: number }) =>
     JSON.stringify([row.id, row.position]);
   const selectedId = selected ?? (current?.rows[0] && rowId(current.rows[0]));
+  const switchViewAction = (
+    <ActionPanel.Submenu title="Switch Review View">
+      {(Object.keys(overviewTitles) as CollectionContent[])
+        .filter((view) => view !== kind)
+        .map((view) => (
+          <Action
+            key={view}
+            title={overviewTitles[view]}
+            onAction={() => onSwitch(view)}
+          />
+        ))}
+    </ActionPanel.Submenu>
+  );
   const title =
     collection.name + " · " + overviewTitles[kind] + ` · Page ${page + 1}`;
   const layoutAction = (
@@ -184,6 +218,7 @@ function CollectionOverview({
         }
         actions={
           <ActionPanel>
+            {switchViewAction}
             {layoutAction}
             {pages}
           </ActionPanel>
@@ -199,6 +234,7 @@ function CollectionOverview({
       onSelectionChange={(id) => setSelected(id ?? undefined)}
       actions={
         <ActionPanel>
+          {switchViewAction}
           {layoutAction}
           {pages}
         </ActionPanel>
@@ -211,6 +247,7 @@ function CollectionOverview({
           }
           actions={
             <ActionPanel>
+              {switchViewAction}
               {layoutAction}
               {pages}
             </ActionPanel>
@@ -242,6 +279,7 @@ function CollectionOverview({
                   title="Open Source Analysis"
                   target={<OpenReading id={row.id} />}
                 />
+                {switchViewAction}
                 {layoutAction}
                 {pages}
               </ActionPanel>
@@ -309,7 +347,11 @@ function CollectionActions({
   if ([ALL_ANALYSES, TEMPORARY_ANALYSES].includes(collection.id)) return null;
   return (
     <>
-      <ActionPanel.Submenu title="Collection Review" icon={Icon.Folder}>
+      <ActionPanel.Submenu
+        title="Collection Review"
+        icon={Icon.Folder}
+        shortcut={Keyboard.Shortcut.Common.Refresh}
+      >
         {(Object.keys(overviewTitles) as CollectionContent[]).map((kind) => (
           <Action.Push
             key={kind}

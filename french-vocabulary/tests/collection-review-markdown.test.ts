@@ -12,16 +12,15 @@ test("collection review renders originals and translations in input order", () =
   );
 });
 
-test("collection review highlights saved quotes only in the original", () => {
+test("collection review leaves originals and translations unhighlighted", () => {
   assert.equal(
     collectionReviewMarkdown("texts", [
       {
         title: "J’en tiens compte et je note (ça).",
         gloss: "J’en tiens compte.",
-        quotes: ["j'en tiens compte", "tiens compte", "(ça)", "unmatched"],
       },
     ]),
-    "**J’en tiens compte** et je note **(ça)**.\n\nJ’en tiens compte.",
+    "J’en tiens compte et je note (ça).\n\nJ’en tiens compte.",
   );
 });
 
