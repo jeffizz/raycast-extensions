@@ -30,6 +30,7 @@ import {
 import { ReadingResults } from "./ai/reading-review";
 import { report } from "./runtime";
 import { md } from "./core/presentation";
+import { collectionReviewMarkdown } from "./ai/collection-review-markdown";
 
 const summary = (value: string) => value.trim().replace(/\s+/g, " ");
 
@@ -110,6 +111,7 @@ function CollectionOverview({
   kind: CollectionContent;
 }) {
   const [page, setPage] = useState(0);
+  const [markdownLayout, setMarkdownLayout] = useState(false);
   const [selected, setSelected] = useState<string>();
   const abortable = useRef<AbortController>(null);
   const { data, error, isLoading, revalidate } = usePromise(
@@ -145,21 +147,65 @@ function CollectionOverview({
   const rowId = (row: { id: string; position: number }) =>
     JSON.stringify([row.id, row.position]);
   const selectedId = selected ?? (current?.rows[0] && rowId(current.rows[0]));
+  const title =
+    collection.name + " · " + overviewTitles[kind] + ` · Page ${page + 1}`;
+  const layoutAction = (
+    <Action
+      title={
+        markdownLayout
+          ? "Use List View"
+          : kind === "texts"
+            ? "Use Markdown View"
+            : "Use Markdown Table"
+      }
+      onAction={() => setMarkdownLayout(!markdownLayout)}
+    />
+  );
+  if (markdownLayout)
+    return (
+      <Detail
+        navigationTitle={title}
+        isLoading={isLoading}
+        markdown={
+          current
+            ? collectionReviewMarkdown(kind, current.rows)
+            : error
+              ? "Could not load this collection."
+              : ""
+        }
+        actions={
+          <ActionPanel>
+            {layoutAction}
+            {pages}
+          </ActionPanel>
+        }
+      />
+    );
   return (
     <List
-      navigationTitle={collection.name + " · " + overviewTitles[kind]}
+      navigationTitle={title}
       isLoading={isLoading}
       isShowingDetail
       filtering={false}
       onSelectionChange={(id) => setSelected(id ?? undefined)}
-      actions={<ActionPanel>{pages}</ActionPanel>}
+      actions={
+        <ActionPanel>
+          {layoutAction}
+          {pages}
+        </ActionPanel>
+      }
     >
       {!isLoading && !current?.rows.length && (
         <List.EmptyView
           title={
             error ? "Could Not Load Collection" : "No Items in This Collection"
           }
-          actions={<ActionPanel>{pages}</ActionPanel>}
+          actions={
+            <ActionPanel>
+              {layoutAction}
+              {pages}
+            </ActionPanel>
+          }
         />
       )}
       {current?.rows.map((row) => {
@@ -187,6 +233,7 @@ function CollectionOverview({
                   title="Open Source Analysis"
                   target={<OpenReading id={row.id} />}
                 />
+                {layoutAction}
                 {pages}
               </ActionPanel>
             }
@@ -252,14 +299,16 @@ function CollectionActions({
 }) {
   if ([ALL_ANALYSES, TEMPORARY_ANALYSES].includes(collection.id)) return null;
   return (
-    <ActionPanel.Submenu title="Collection Review" icon={Icon.Folder}>
-      {(Object.keys(overviewTitles) as CollectionContent[]).map((kind) => (
-        <Action.Push
-          key={kind}
-          title={overviewTitles[kind]}
-          target={<CollectionOverview collection={collection} kind={kind} />}
-        />
-      ))}
+    <>
+      <ActionPanel.Submenu title="Collection Review" icon={Icon.Folder}>
+        {(Object.keys(overviewTitles) as CollectionContent[]).map((kind) => (
+          <Action.Push
+            key={kind}
+            title={overviewTitles[kind]}
+            target={<CollectionOverview collection={collection} kind={kind} />}
+          />
+        ))}
+      </ActionPanel.Submenu>
       {collection.id !== ANALYSIS_INBOX && (
         <Action.Push
           title="Rename Collection"
@@ -269,7 +318,7 @@ function CollectionActions({
           }
         />
       )}
-    </ActionPanel.Submenu>
+    </>
   );
 }
 
