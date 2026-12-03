@@ -10,6 +10,7 @@ import {
 
 export const READING_HISTORY_PAGE = 30;
 export const ANALYSIS_HISTORY_FILENAME = "analysis-history.sqlite";
+export const ALL_ANALYSES = "all";
 export const ANALYSIS_INBOX = "inbox";
 export const TEMPORARY_ANALYSES = "temporary";
 export type AnalysisCollection = { id: string; name: string };
@@ -124,27 +125,33 @@ export class ReadingHistory {
       (await sqlite(
         this.path,
         `
-      SELECT id,name,used FROM analysis_collections WHERE instr(search,${sql(key)})>0
-      ORDER BY ${
-        key
-          ? "search,id"
-          : `CASE WHEN id IN (
-        SELECT id FROM analysis_collections WHERE used<>'' ORDER BY used DESC,id LIMIT 5
-      ) THEN used ELSE '' END DESC,search,id`
-      }
+      SELECT id,name FROM analysis_collections WHERE instr(search,${sql(key)})>0
+      ORDER BY rowid DESC
       LIMIT ${ANALYSIS_COLLECTION_PAGE + 1} OFFSET ${offset};
     `,
         true,
         "json",
         { signal, maxBytes: 64_000 },
       )) || "[]",
-    ) as (AnalysisCollection & { used: string })[];
+    ) as AnalysisCollection[];
     return {
       query,
       page,
       rows: rows.slice(0, ANALYSIS_COLLECTION_PAGE),
       hasNext: rows.length > ANALYSIS_COLLECTION_PAGE,
     };
+  }
+
+  async recentCollections(signal?: AbortSignal) {
+    await this.init();
+    const raw = await sqlite(
+      this.path,
+      "SELECT id,name FROM analysis_collections WHERE used<>'' ORDER BY used DESC,id LIMIT 5;",
+      true,
+      "json",
+      { signal, maxBytes: 8192 },
+    );
+    return JSON.parse(raw || "[]") as AnalysisCollection[];
   }
 
   async createCollection(value: string): Promise<AnalysisCollection> {
@@ -365,7 +372,7 @@ export class ReadingHistory {
         this.path,
         `
       SELECT id, data ->> '$.text' AS original FROM readings
-      WHERE (${collectionKey})=${sql(collectionId)} AND
+      WHERE ${collectionId === ALL_ANALYSES ? permanent : `(${collectionKey})=${sql(collectionId)}`} AND
         (data ->> '$.text' = ${sql(text.trim())} OR instr(search,${sql(readingQuoteKey(text))})=1)
       ORDER BY (data ->> '$.text' = ${sql(text.trim())}) DESC,
         length(CAST(data ->> '$.text' AS BLOB)), at DESC, id DESC
@@ -406,7 +413,7 @@ export class ReadingHistory {
         this.path,
         `
       SELECT id, at, excerpt, translation FROM readings
-      WHERE (${collectionKey})=${sql(collectionId)} AND (${exact}${fuzzy ? ` OR (${fuzzy})` : ""})
+      WHERE ${collectionId === ALL_ANALYSES ? permanent : `(${collectionKey})=${sql(collectionId)}`} AND (${exact}${fuzzy ? ` OR (${fuzzy})` : ""})
       ORDER BY at ${direction}, id ${direction}
       LIMIT ${READING_HISTORY_PAGE + 1} OFFSET ${offset};`,
         true,

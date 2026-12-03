@@ -432,6 +432,13 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
       failed: 0,
     });
     const collection = await local.createCollection("Article A");
+    const newer = await local.createCollection("Article B");
+    await local.useCollection(collection.id);
+    assert.deepEqual((await local.collections("", 0)).rows, [
+      newer,
+      collection,
+    ]);
+    assert.equal((await local.recentCollections())[0]?.id, collection.id);
     await local.move(record.id, collection.id);
     assert.equal((await backupReadings(local, config)).uploaded, 1);
     assert.equal((await backupReadings(local, config)).uploaded, 0);
@@ -443,6 +450,16 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
     assert.equal(
       (await local.page("", "recent", 0, undefined, collection.id)).rows[0]?.id,
       record.id,
+    );
+    assert.equal(
+      await local.findOriginal(original, undefined, "all"),
+      record.id,
+    );
+    assert.deepEqual(
+      (await local.page("", "recent", 0, undefined, "all")).rows.map(
+        ({ id }) => id,
+      ),
+      [record.id],
     );
     await assert.rejects(local.move(record.id, "temporary"));
     await local.pruneTemporary(

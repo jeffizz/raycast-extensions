@@ -16,6 +16,7 @@ import { generate, getConfig } from "./ai/client";
 import { providers } from "./ai/core";
 import { inspectReadingInput, READING_MAX_BYTES } from "./ai/reading-analysis";
 import {
+  ALL_ANALYSES,
   ANALYSIS_INBOX,
   TEMPORARY_ANALYSES,
   type AnalysisCollection,
@@ -170,10 +171,6 @@ function CollectionPicker({
     />
   );
   const rows = current?.rows ?? [];
-  const recent =
-    !query.trim() && page === 0
-      ? rows.slice(0, 5).filter(({ used }) => used)
-      : [];
   return (
     <List
       navigationTitle={moving ? "Move to Collection" : "Switch Collection"}
@@ -189,14 +186,7 @@ function CollectionPicker({
       {page === 0 &&
         "inbox".includes(query.trim().toLowerCase()) &&
         item({ id: ANALYSIS_INBOX, name: "Inbox" })}
-      {recent.length > 0 && (
-        <List.Section title="Recent Collections">
-          {recent.map(item)}
-        </List.Section>
-      )}
-      <List.Section title="Collections">
-        {rows.slice(recent.length).map(item)}
-      </List.Section>
+      <List.Section title="Collections">{rows.map(item)}</List.Section>
     </List>
   );
 }
@@ -221,16 +211,22 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
     value: storedId,
     setValue: setCollectionId,
     isLoading: loadingPreference,
-  } = useLocalStorage<string>("analysis-history-collection", ANALYSIS_INBOX);
+  } = useLocalStorage<string>("analysis-history-scope", ALL_ANALYSES);
   const preferredId = temporary
     ? TEMPORARY_ANALYSES
-    : (storedId ?? ANALYSIS_INBOX);
+    : (storedId ?? ALL_ANALYSES);
   const {
     data: choice,
     isLoading: loadingCollection,
     revalidate: reloadCollection,
   } = usePromise(
-    async (id: string) => ({ id, collection: await history.collection(id) }),
+    async (id: string) => ({
+      id,
+      collection:
+        id === ALL_ANALYSES
+          ? { id, name: "All Analyses" }
+          : await history.collection(id),
+    }),
     [preferredId],
     { execute: temporary || !loadingPreference },
   );
@@ -239,13 +235,20 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
   const ready =
     !!collection ||
     (!loadingPreference && !loadingCollection && choice?.id === preferredId);
-  const activeId = ready && !collection ? ANALYSIS_INBOX : collectionId;
+  const activeId = ready && !collection ? ALL_ANALYSES : collectionId;
+  const recentRequest = useRef<AbortController>(null);
+  const { data: recent = [], revalidate: reloadRecent } = usePromise(
+    () => history.recentCollections(recentRequest.current?.signal),
+    [],
+    { abortable: recentRequest, execute: !temporary },
+  );
   const switchCollection = async ({ id }: AnalysisCollection) => {
-    await history.useCollection(id);
+    if (id !== ALL_ANALYSES) await history.useCollection(id);
     await setCollectionId(id);
     setQuery("");
     setPage(0);
     if (id === preferredId) void reloadCollection();
+    void reloadRecent();
   };
   const abortable = useRef<AbortController>(null);
   const { data, error, isLoading, revalidate } = usePromise(
@@ -316,7 +319,9 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
         model: config.model,
       };
       try {
-        const target = await history.collection(destination);
+        const saveTo =
+          destination === ALL_ANALYSES ? ANALYSIS_INBOX : destination;
+        const target = await history.collection(saveTo);
         if (!target)
           throw Error("Destination collection is no longer available.");
         record = await history.save({
@@ -326,7 +331,7 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
           model: config.model,
           ...(destination === TEMPORARY_ANALYSES
             ? { temporary: true }
-            : destination === ANALYSIS_INBOX
+            : saveTo === ANALYSIS_INBOX
               ? {}
               : { collection: target }),
         });
@@ -438,11 +443,41 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
     <List
       navigationTitle={
         "Analysis History · " +
-        (collection?.name ?? (temporary ? "Temporary Analyses" : "Inbox")) +
+        (collection?.name ??
+          (temporary ? "Temporary Analyses" : "All Analyses")) +
         (page ? ` · Page ${page + 1}` : "")
       }
       isLoading={isLoading || busy || !ready}
       filtering={false}
+      searchBarAccessory={
+        !temporary && ready && !busy ? (
+          <List.Dropdown
+            tooltip="History Scope"
+            value={activeId}
+            onChange={(id) => {
+              if (id !== activeId)
+                void switchCollection({ id, name: "" }).catch(report);
+            }}
+          >
+            <List.Dropdown.Item title="All Analyses" value={ALL_ANALYSES} />
+            <List.Dropdown.Item title="Inbox" value={ANALYSIS_INBOX} />
+            <List.Dropdown.Section title="Recent Collections">
+              {recent.map(({ id, name }) => (
+                <List.Dropdown.Item key={id} value={id} title={name} />
+              ))}
+              {collection &&
+                activeId !== ALL_ANALYSES &&
+                activeId !== ANALYSIS_INBOX &&
+                !recent.some(({ id }) => id === activeId) && (
+                  <List.Dropdown.Item
+                    value={activeId}
+                    title={collection.name}
+                  />
+                )}
+            </List.Dropdown.Section>
+          </List.Dropdown>
+        ) : undefined
+      }
       searchText={query}
       searchBarPlaceholder="Search history or paste French text, then press Return"
       onSearchTextChange={(text) => {
