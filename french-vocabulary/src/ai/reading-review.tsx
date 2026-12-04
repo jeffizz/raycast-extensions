@@ -1,6 +1,7 @@
 import {
   Action,
   ActionPanel,
+  Alert,
   Form,
   Icon,
   List,
@@ -442,15 +443,19 @@ function readingDescription(title: string, value: string) {
 
 export function ReadingResults({
   record: initialRecord,
+  onChanged,
 }: {
   record: ReadingRecord;
+  onChanged?: () => void;
 }) {
+  const { pop } = useNavigation();
+  const deleting = useRef(false);
   const [record, setRecord] = useState(initialRecord);
   const [reanalysing, setReanalysing] = useState(false);
   const request = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => request.current?.abort(), []);
   const reanalyse = async () => {
-    if (request.current) return;
+    if (request.current || deleting.current) return;
     const controller = new AbortController();
     request.current = controller;
     setReanalysing(true);
@@ -462,16 +467,8 @@ export function ReadingResults({
       if (!generated) return;
       let next: ReadingRecord = generated;
       if (record.id) {
-        const source = await readingHistory.read(record.id, controller.signal);
-        controller.signal.throwIfAborted();
-        next = await readingHistory.save({
-          text: generated.text,
-          analysis: generated.analysis,
-          provider: generated.provider,
-          model: generated.model,
-          collection: source.collection,
-          temporary: source.temporary,
-        });
+        next = await readingHistory.replaceAnalysis(record.id, generated);
+        onChanged?.();
         if (!next.temporary) void autoBackupReading(next.id).catch(() => {});
       }
       controller.signal.throwIfAborted();
@@ -483,12 +480,38 @@ export function ReadingResults({
       setReanalysing(false);
     }
   };
+  const deleteAnalysis = async () => {
+    if (!record.id || request.current || deleting.current) return;
+    deleting.current = true;
+    try {
+      if (
+        !(await confirmAlert({
+          title: "Delete Analysis?",
+          message:
+            "This deletes the analysis and its follow-up chat from this Mac. Any existing WebDAV backup and saved vocabulary are unchanged.",
+          primaryAction: {
+            title: "Delete Analysis",
+            style: Alert.ActionStyle.Destructive,
+          },
+        }))
+      )
+        return;
+      await readingHistory.deleteAnalysis(record.id);
+      onChanged?.();
+      pop();
+    } catch (error) {
+      await report(error);
+    } finally {
+      deleting.current = false;
+    }
+  };
   return (
     <ReadingResultView
-      key={record.id || record.at}
+      key={record.revision ?? (record.id || record.at)}
       record={record}
       reanalysing={reanalysing}
       onReanalyse={reanalyse}
+      onDelete={deleteAnalysis}
       onCancel={() => request.current?.abort()}
     />
   );
@@ -499,11 +522,13 @@ function ReadingResultView({
   reanalysing,
   onReanalyse,
   onCancel,
+  onDelete,
 }: {
   record: ReadingRecord;
   reanalysing: boolean;
   onReanalyse: () => Promise<void>;
   onCancel: () => void;
+  onDelete: () => Promise<void>;
 }) {
   const { push } = useNavigation();
   const { analysis } = record;
@@ -704,6 +729,14 @@ function ReadingResultView({
                 content={record.text}
               />
               {refreshAction}
+              {record.id && !reanalysing && (
+                <Action
+                  title="Delete Analysis"
+                  icon={Icon.Trash}
+                  style={Action.Style.Destructive}
+                  onAction={onDelete}
+                />
+              )}
             </ActionPanel>
           }
         />

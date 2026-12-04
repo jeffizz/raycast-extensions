@@ -24,6 +24,7 @@ export type ReadingRecord = {
   at: string;
   text: string;
   analysis: ReadingAnalysis;
+  revision?: string;
   collection?: AnalysisCollection;
   temporary?: true;
   provider: string;
@@ -317,9 +318,8 @@ export class ReadingHistory {
     return row;
   }
 
-  async restore(row: ReadingRecord, turns: ReadingChatTurn[]) {
-    await this.init();
-    const search = readingQuoteKey(
+  private searchKey(row: Pick<ReadingRecord, "text" | "analysis">) {
+    return readingQuoteKey(
       [
         row.text,
         row.analysis.translation,
@@ -327,6 +327,54 @@ export class ReadingHistory {
         ...row.analysis.collocations.map((item) => item.headword),
       ].join(" "),
     );
+  }
+
+  async replaceAnalysis(
+    id: string,
+    value: Pick<ReadingRecord, "text" | "analysis" | "provider" | "model">,
+  ) {
+    await this.init();
+    const revision = uid();
+    const output = await sqlite(
+      this.path,
+      `
+      PRAGMA secure_delete=ON;
+      UPDATE readings SET
+        translation=${sql(value.analysis.translation.slice(0, 180))},
+        search=${sql(this.searchKey(value))},
+        data=json_set(data, '$.analysis', json(${sql(JSON.stringify(value.analysis))}),
+          '$.provider', ${sql(value.provider)}, '$.model', ${sql(value.model)}, '$.revision', ${sql(revision)})
+      WHERE id=${sql(id)} AND (data ->> '$.text')=${sql(value.text)}
+      RETURNING data;
+    `,
+      false,
+      "list",
+      { maxBytes: 120000 },
+    );
+    const [, raw] = output.split("\n", 2);
+    if (!raw) throw Error("This reading is no longer in history.");
+    return JSON.parse(raw) as ReadingRecord;
+  }
+
+  async deleteAnalysis(id: string) {
+    await this.init();
+    const result = await sqlite(
+      this.path,
+      `
+      PRAGMA secure_delete=ON;
+      DELETE FROM readings WHERE id=${sql(id)};
+      SELECT changes();
+    `,
+      false,
+      "list",
+    );
+    if (result.trim().split("\n").at(-1) !== "1")
+      throw Error("This reading is no longer in history.");
+  }
+
+  async restore(row: ReadingRecord, turns: ReadingChatTurn[]) {
+    await this.init();
+    const search = this.searchKey(row);
     const id = sql(row.id);
     const collection = row.collection;
     const importCollection =
@@ -364,6 +412,7 @@ export class ReadingHistory {
       `SELECT r.id FROM readings r
       LEFT JOIN analysis_backup_state b ON b.reading_id=r.id AND b.destination=${sql(destination)}
       WHERE ${permanent} AND (b.reading_id IS NULL OR b.chat_token <>
+        coalesce((r.data ->> '$.revision') || ':','') ||
         coalesce((r.data ->> '$.collection.id') || ':' || (r.data ->> '$.collection.name') || ':','') || coalesce(
           (SELECT t.id FROM reading_chat_turns t WHERE t.reading_id=r.id ORDER BY t.seq DESC LIMIT 1), ''
         ))

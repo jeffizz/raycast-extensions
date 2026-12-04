@@ -86,6 +86,10 @@ export function decodeReadingBackup(raw: string, name: string) {
       at: new Date(record.at).toISOString(),
       text: record.text,
       analysis: parseReadingAnalysis(JSON.stringify(record.analysis)),
+      ...(typeof record.revision === "string" &&
+      /^[a-z0-9-]{1,100}$/i.test(record.revision)
+        ? { revision: record.revision }
+        : {}),
       provider: record.provider,
       model: record.model,
       ...(record.collection
@@ -203,9 +207,11 @@ export async function listRemoteReadings(
 }
 
 const backupToken = (record: ReadingRecord, turns: ReadingChatTurn[]) =>
+  (record.revision ? record.revision + ":" : "") +
   (record.collection
     ? record.collection.id + ":" + record.collection.name + ":"
-    : "") + (turns.at(-1)?.id ?? "");
+    : "") +
+  (turns.at(-1)?.id ?? "");
 
 export async function backupReadings(
   db: ReadingHistory,

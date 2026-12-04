@@ -40,7 +40,10 @@ import { excerptSpeechRoute } from "../src/tts/segments";
 
 test("reading prompt prioritizes useful grammar and requests patterns when needed", () => {
   const prompt = instruction("reading");
-  assert.match(prompt, /Prioritize constructions that are central to understanding/);
+  assert.match(
+    prompt,
+    /Prioritize constructions that are central to understanding/,
+  );
   assert.match(prompt, /Do not limit the analysis to pronouns/);
   assert.match(prompt, /Use qch, qn, and inf as placeholders/);
   assert.match(prompt, /only when the text supplies a clear antecedent/);
@@ -313,6 +316,66 @@ test("reading chat reopens locally, is bounded and follows its parent reading", 
       answer: "Because.",
     });
     assert.deepEqual(await reopened.chatTurns(record.id), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("reanalysis updates a single reading and deletion removes only that reading and its chat", async () => {
+  const root = await mkdtemp(join(tmpdir(), "fv-reading-replace-"));
+  try {
+    const db = new ReadingHistory(root);
+    const collection = await db.createCollection("Article");
+    const source = await db.save({
+      text: original,
+      analysis,
+      provider: "Test",
+      model: "Fixture",
+      collection,
+    });
+    const other = await db.save({
+      text: "Autre phrase.",
+      analysis,
+      provider: "Test",
+      model: "Fixture",
+      collection,
+    });
+    const turn = { id: "turn", question: "Why?", answer: "Because." };
+    await db.addChatTurn(source.id, turn);
+    const tracking = {
+      destination: "test",
+      etag: '"v1"',
+      digest: "test",
+      chatToken: collection.id + ":" + collection.name + ":" + turn.id,
+    };
+    await db.markBackup(source.id, tracking);
+    const next = await db.replaceAnalysis(source.id, {
+      ...source,
+      analysis: { ...analysis, translation: "更新后的译文" },
+      model: "New Model",
+    });
+    assert.deepEqual(
+      { id: next.id, at: next.at, collection: next.collection },
+      { id: source.id, at: source.at, collection },
+    );
+    assert.deepEqual(await db.chatTurns(source.id), [turn]);
+    assert.deepEqual(await db.backupTracking(source.id, "test"), tracking);
+    assert.ok((await db.pendingBackupIds("test")).includes(source.id));
+    assert.equal(
+      (await db.page("更新后的译文", "recent", 0, undefined, collection.id))
+        .rows[0]?.id,
+      source.id,
+    );
+    assert.equal(
+      (await db.page("", "recent", 0, undefined, collection.id)).rows.length,
+      2,
+    );
+    await db.deleteAnalysis(source.id);
+    await assert.rejects(db.read(source.id));
+    await assert.rejects(db.replaceAnalysis(source.id, source));
+    assert.deepEqual(await db.chatTurns(source.id), []);
+    assert.equal(await db.backupTracking(source.id, "test"), undefined);
+    assert.equal((await db.read(other.id)).id, other.id);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

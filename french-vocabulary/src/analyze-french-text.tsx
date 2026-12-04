@@ -33,14 +33,20 @@ import { collectionReviewMarkdown } from "./ai/collection-review-markdown";
 
 const summary = (value: string) => value.trim().replace(/\s+/g, " ");
 
-function OpenReading({ id }: { id: string }) {
+function OpenReading({
+  id,
+  onChanged,
+}: {
+  id: string;
+  onChanged?: () => void;
+}) {
   const abortable = useRef<AbortController>(null);
   const { data, error, isLoading, revalidate } = usePromise(
     (id: string) => history.read(id, abortable.current?.signal),
     [id],
     { abortable },
   );
-  if (data) return <ReadingResults record={data} />;
+  if (data) return <ReadingResults record={data} onChanged={onChanged} />;
   return (
     <Detail
       navigationTitle="French Reading Analysis"
@@ -275,7 +281,14 @@ function CollectionOverviewPage({
               <ActionPanel>
                 <Action.Push
                   title="Open Source Analysis"
-                  target={<OpenReading id={row.id} />}
+                  target={
+                    <OpenReading
+                      id={row.id}
+                      onChanged={() => {
+                        void revalidate();
+                      }}
+                    />
+                  }
                 />
                 {switchViewAction}
                 {layoutAction}
@@ -571,7 +584,14 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
         );
         controller.signal.throwIfAborted();
         if (existing) {
-          push(<OpenReading id={existing} />);
+          push(
+            <OpenReading
+              id={existing}
+              onChanged={() => {
+                void revalidate();
+              }}
+            />,
+          );
           return;
         }
       }
@@ -606,7 +626,14 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
         });
       }
       controller.signal.throwIfAborted();
-      push(<ReadingResults record={record} />);
+      push(
+        <ReadingResults
+          record={record}
+          onChanged={() => {
+            void revalidate();
+          }}
+        />,
+      );
     } catch {
       if (!controller.signal.aborted)
         await report(
@@ -794,7 +821,16 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
                 <>
                   <Action
                     title="Open Saved Analysis"
-                    onAction={() => push(<OpenReading id={row.id} />)}
+                    onAction={() =>
+                      push(
+                        <OpenReading
+                          id={row.id}
+                          onChanged={() => {
+                            void revalidate();
+                          }}
+                        />,
+                      )
+                    }
                   />
                   <Action.Push
                     title={
