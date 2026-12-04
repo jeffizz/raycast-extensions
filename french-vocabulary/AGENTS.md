@@ -9,6 +9,10 @@ do not reconstruct missing requirements from assumptions about previous conversa
 
 Keep the three Basics commands independent of the personal library, reading history, and WebDAV. Share the bundled read-only LeXiK asset and the pronunciation service, preserving offline alphabet playback and the selected noun article/number rules. DeepL credentials are extension-wide. Keep Pronounce independent of vocabulary storage; select a provider before cache lookup and enforce ElevenLabs above 175 characters. Clipboard input is opt-in and always strictly screened. Pronounce translates with DeepL only when configured.
 
+## Verb tools
+
+Keep the three Verb commands independent of the personal vocabulary database and WebDAV. Lookup and single-verb practice can read selection, then a bounded clipboard snippet for local lookup only. Use read-only, cancellable SQLite queries for inflected forms and bound temporary grid previews. Preserve alternate forms and practice grading. Use shared pronunciation only on explicit actions; never send practice answers or invoke translation.
+
 ## Working agreement
 
 - Keep code comments, documentation and UI strings in English. Preserve French and Chinese vocabulary data.

@@ -29,6 +29,35 @@
       "mode": "no-view"
     },
     {
+      "name": "verb-conjugation",
+      "title": "Verb Conjugation",
+      "description": "Look up French conjugations and reverse-search inflected forms",
+      "mode": "view",
+      "preferences": [
+        {
+          "name": "showAlternateForms",
+          "title": "Show Alternate Conjugations",
+          "type": "checkbox",
+          "label": "Show all available forms in the conjugation table",
+          "description": "When off, show one form per cell by default.",
+          "default": false,
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "verb-practice",
+      "title": "Verb Practice",
+      "description": "Practise conjugating one French verb",
+      "mode": "view"
+    },
+    {
+      "name": "verb-practice-mine",
+      "title": "Verb Practice (My Verbs)",
+      "description": "Practise one tense across a saved list of French verbs",
+      "mode": "view"
+    },
+    {
       "name": "add-with-ai",
       "title": "Add Vocabulary with AI",
       "description": "Review AI-generated French senses before saving",
@@ -333,7 +362,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "ray lint",
     "test": "tsx --test tests/*.test.ts",
-    "format": "prettier --write 'src/**/*.{ts,tsx}' 'tests/**/*.ts'"
+    "format": "prettier --write 'src/**/*.{ts,tsx}' 'tests/**/*.ts'",
+    "test:verbs": "TSX_TSCONFIG_PATH=tests/verbs/tsconfig.json node --max-old-space-size=100 --import tsx --test tests/verbs/*.test.ts"
   },
   "dependencies": {
     "@raycast/api": "^2.12.1",

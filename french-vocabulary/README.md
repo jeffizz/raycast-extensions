@@ -14,6 +14,12 @@ Run the migrated regression suites from this directory with `for test in tests/b
 
 Online speech uses the configured Frdic percentage through 175 characters and ElevenLabs above 175, without provider fallback. French and English have separate voice settings. All tools use the same disk audio cache when the effective provider, language, text, and synthesis parameters match. ElevenLabs caches separately by Voice ID by default; turning that off may reuse audio from a previous voice. Cached audio is not encrypted or backed up to WebDAV. Run **Clear Audio Cache** to clear it with confirmation. Re-enter DeepL settings at extension scope and reassign shortcuts when migrating; old standalone credentials and cache files are not imported.
 
+## Verb tools
+
+**Verb Conjugation** looks up infinitives and reverse-searches inflected forms offline (try “peut”). **Verb Practice** checks one verb; **Verb Practice (My Verbs)** practises a tense or participles across your saved verbs. Lookup and single-verb practice start from selected text, then try a short clipboard snippet; both are local until an explicit pronunciation action. Alternate forms, recent lookups, practice counts, and layout preferences belong to the verb tools, not the vocabulary library or WebDAV. To bring over My Verbs, paste one infinitive per line into **Edit My Verbs**. Old history, preferences, and shortcuts are not imported.
+
+Verb audio uses the extension's pronunciation configuration and disk cache, preparing speech separately for each provider from the same ordered conjugation phrases. It does not invoke DeepL. The read-only LeXiK verb database is separate from the noun lexicon; see [LeXiK data notice](assets/LEXiK-NOTICE.md). The bundled conjugation catalogue is tagged academie-francaise-9e. Verify catalogue, glyph and reference-image provenance and redistribution terms before publishing. Run the migrated tests with npm run test:verbs.
+
 ## Run
 
 ```sh
