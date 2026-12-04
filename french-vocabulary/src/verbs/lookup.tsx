@@ -38,7 +38,7 @@ function practiceActions(
       )}
       <Action.Push
         title="Verb Practice"
-        icon={Icon.Pencil}
+        icon={Icon.Play}
         shortcut={
           hasMyVerbs ? { modifiers: ["cmd"], key: "return" } : undefined
         }
