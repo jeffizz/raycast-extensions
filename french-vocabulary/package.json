@@ -58,12 +58,6 @@
       "mode": "view"
     },
     {
-      "name": "add-with-ai",
-      "title": "Add Vocabulary with AI",
-      "description": "Review AI-generated French senses before saving",
-      "mode": "view"
-    },
-    {
       "name": "analyze-french-text",
       "title": "Analyze French Text",
       "description": "Preview and analyze a French excerpt, then review vocabulary and collocations",

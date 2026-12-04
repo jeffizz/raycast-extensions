@@ -37,7 +37,9 @@ import {
 import { autoBackup, preferences, report, store, useLibrary } from "./runtime";
 import { speakWord, stopSpeech } from "./speech";
 import { StudyWord } from "./ai/study-examples";
-import { AIWordActions } from "./ai/workflow";
+import { AIWordActions, AIWorkflow } from "./ai/workflow";
+import { safeVocabulary } from "./ai/core";
+import { familyMatchKey } from "./ai/family";
 import { AddToGroup, WordActions } from "./components/word";
 import ImportVocabulary from "./import-vocabulary";
 import { PracticeSession } from "./practice";
@@ -538,6 +540,33 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
       ...contentAccessories(w, chatPresence?.has(w.id)),
     ];
   };
+  const newHeadword =
+    !archived &&
+    !processing &&
+    !loading &&
+    !sessionLoading &&
+    !filterLoading &&
+    !collectionLoading &&
+    !orderLoading &&
+    !batchBusy
+      ? safeVocabulary(query)
+      : "";
+  const newHeadwordKey = familyMatchKey(newHeadword);
+  const addSearchWord =
+    newHeadwordKey &&
+    !lib.words.some((word) => familyMatchKey(word.word) === newHeadwordKey) ? (
+      <Action.Push
+        title={
+          words.length
+            ? `Add “${newHeadword}” with AI`
+            : "Add Vocabulary with AI"
+        }
+        icon={Icon.Stars}
+        target={
+          <AIWorkflow initialSpelling={newHeadword} onSaved={safeRefresh} />
+        }
+      />
+    ) : undefined;
   return (
     <List
       isLoading={
@@ -643,7 +672,17 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
         description={
           processing
             ? "Change search or filters to find remaining words, or pause this session."
-            : undefined
+            : addSearchWord
+              ? "Use Add Vocabulary with AI to review candidates for this search."
+              : undefined
+        }
+        actions={
+          addSearchWord ? (
+            <ActionPanel>
+              {addSearchWord}
+              {searchActions}
+            </ActionPanel>
+          ) : undefined
         }
       />
       <List.Section
@@ -740,6 +779,7 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
                   {processingActions}
                   {layoutAction}
                   {collectionActions()}
+                  {addSearchWord}
                   {searchActions}
                   <Action
                     title="Study This Word"

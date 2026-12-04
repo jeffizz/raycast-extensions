@@ -161,9 +161,11 @@ export function AIWorkflow({
   onSaved,
   switchActions,
   prefillFromClipboard = true,
+  initialSpelling,
 }: {
   switchActions?: SwitchActions;
   prefillFromClipboard?: boolean;
+  initialSpelling?: string;
   word?: Word;
   task?: Task;
   selectedSenseId?: string;
@@ -179,7 +181,7 @@ export function AIWorkflow({
     clipboard:
       word || group || !prefillFromClipboard
         ? ""
-        : safeVocabulary((await Clipboard.readText()) ?? ""),
+        : safeVocabulary(initialSpelling ?? (await Clipboard.readText()) ?? ""),
   }));
   const switchAction = switchActions?.();
   if (isLoading)

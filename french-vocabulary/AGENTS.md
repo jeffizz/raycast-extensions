@@ -31,6 +31,7 @@ Keep the three Verb commands independent of the personal vocabulary database and
 - Do not run `ray develop` in the normal workflow. Use a temporary background process only for necessary
   runtime debugging and stop it afterward.
 - Avoid broad refactors, dependency additions or schema changes for small UI tasks.
+- Browse offers AI vocabulary creation for screened searches without an exact headword, even if partial matches exist. Do not read the clipboard or send a request until generation is explicitly triggered.
 - Multiple-choice candidates use bounded SQLite pages. Reject overlapping glosses across all target senses.
   Optional background AI may choose existing sense IDs only, never supply option text. Do not block practice on AI.
   Limit automatic requests per open session and report their usage separately.
