@@ -16,6 +16,25 @@ import { speechLines, tableMarkdown, type SpeechLine } from "./model";
 import { addMine, removeMine } from "./mine";
 import { OpenVerb, type MatchedCell } from "./open-verb";
 import { playSpeech } from "./speech";
+import VerbPractice from "./practice";
+import PracticeMine from "./practice-mine";
+
+function practiceActions(infinitive?: string) {
+  return (
+    <ActionPanel.Section title="Verb Practice">
+      <Action.Push
+        title="Verb Practice"
+        icon={Icon.Pencil}
+        target={<VerbPractice infinitive={infinitive} />}
+      />
+      <Action.Push
+        title="Verb Practice (My Verbs)"
+        icon={Icon.List}
+        target={<PracticeMine />}
+      />
+    </ActionPanel.Section>
+  );
+}
 
 const TENSE_KEYS = ["1", "2", "3", "4", "5", "6"] as const;
 
@@ -24,6 +43,7 @@ export default function LookupCommand(props: LaunchProps) {
     <OpenVerb
       fallbackText={props.fallbackText}
       resolveInflected
+      practiceActions={practiceActions}
       render={({ infinitive, matchedCells, pick }) => (
         <LookupView
           infinitive={infinitive}
@@ -68,6 +88,7 @@ function LookupView({
               onAction={() => playSpeech(line.speech, line.zh)}
             />
           ))}
+          {practiceActions(infinitive)}
           <Action
             title={showAlternates ? "Show One Form Per Cell" : "Show All Forms"}
             icon={Icon.Eye}

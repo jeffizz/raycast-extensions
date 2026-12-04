@@ -17,10 +17,14 @@ type Launch = {
 
 export function OpenVerb({
   fallbackText,
+  initialInfinitive,
+  practiceActions,
   resolveInflected = false,
   render,
 }: {
   fallbackText?: string | null;
+  initialInfinitive?: string | null;
+  practiceActions?: (infinitive?: string) => ReactElement;
   resolveInflected?: boolean;
   render: (ctx: {
     infinitive: string;
@@ -37,7 +41,10 @@ export function OpenVerb({
     let active = true;
     const controller = new AbortController();
     async function load() {
-      const context = await verbFromContext(fallbackText);
+      const context =
+        initialInfinitive === undefined
+          ? await verbFromContext(fallbackText)
+          : { query: "", infinitive: initialInfinitive };
       if (!active) return;
       if (context.infinitive) {
         setLaunch({
@@ -82,7 +89,7 @@ export function OpenVerb({
       active = false;
       controller.abort();
     };
-  }, [fallbackText, resolveInflected]);
+  }, [fallbackText, initialInfinitive, resolveInflected]);
 
   function open(selection: Selection) {
     if (resolveInflected) {
@@ -119,6 +126,7 @@ export function OpenVerb({
       initialQuery={revision === 0 ? launch.query : ""}
       initialMatches={revision === 0 ? launch.candidates : []}
       resolveInflected={resolveInflected}
+      practiceActions={practiceActions}
       onPick={(infinitive, matchedCells = []) =>
         open({ infinitive, matchedCells })
       }

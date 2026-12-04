@@ -6,7 +6,7 @@ import {
   showToast,
   Toast,
 } from "@raycast/api";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { book, randomVerb } from "./data";
 import { EditMine } from "./edit-mine";
 import { searchVerbs } from "./model";
@@ -25,11 +25,13 @@ export function PickVerb({
   initialQuery = "",
   initialMatches = [],
   resolveInflected = false,
+  practiceActions,
 }: {
   onPick: (infinitive: string, matchedCells?: MatchedCell[]) => void;
   initialQuery?: string;
   initialMatches?: VerbMatch[];
   resolveInflected?: boolean;
+  practiceActions?: (infinitive?: string) => ReactElement;
 }) {
   const [query, setQuery] = useState(initialQuery);
   const [mine, setMine] = useState<string[]>([]);
@@ -220,6 +222,9 @@ export function PickVerb({
           : "Infinitive, e.g. aller, être, or souvenir"
       }
       isLoading={searching}
+      actions={
+        practiceActions && <ActionPanel>{practiceActions()}</ActionPanel>
+      }
       searchText={query}
       onSearchTextChange={onSearch}
       selectedItemId={selected}
@@ -246,6 +251,7 @@ export function PickVerb({
                     onAction={() => onPick(name)}
                   />
                   {extra}
+                  {practiceActions?.(name)}
                 </ActionPanel>
               }
             />
@@ -271,6 +277,7 @@ export function PickVerb({
                       onAction={() => onPick(name)}
                     />
                     {extra}
+                    {practiceActions?.(name)}
                   </ActionPanel>
                 }
               />
@@ -289,6 +296,7 @@ export function PickVerb({
                       <EditMine onSaved={() => void loadMine().then(setMine)} />
                     }
                   />
+                  {practiceActions?.()}
                 </ActionPanel>
               }
             />
@@ -313,6 +321,7 @@ export function PickVerb({
                     }
                   />
                   {extra}
+                  {practiceActions?.(match.infinitive)}
                 </ActionPanel>
               }
             />
@@ -336,6 +345,7 @@ export function PickVerb({
                   onAction={() => onPick(name)}
                 />
                 {extra}
+                {practiceActions?.(name)}
               </ActionPanel>
             }
           />

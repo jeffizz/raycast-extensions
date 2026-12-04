@@ -6,7 +6,6 @@ import {
   LocalStorage,
   showToast,
   Toast,
-  type LaunchProps,
 } from "@raycast/api";
 import { useEffect, useRef, useState, type JSX } from "react";
 import { cellImage, type BoardSlot, type CellStyle } from "./cell-image";
@@ -35,10 +34,10 @@ import { playSpeech } from "./speech";
 
 const TENSE_KEYS = ["1", "2", "3", "4", "5", "6"] as const;
 
-export default function PracticeCommand(props: LaunchProps) {
+export default function VerbPractice({ infinitive }: { infinitive?: string }) {
   return (
     <OpenVerb
-      fallbackText={props.fallbackText}
+      initialInfinitive={infinitive ?? null}
       render={({ infinitive, pick }) => (
         <PracticeGrid key={infinitive} infinitive={infinitive} onPick={pick} />
       )}

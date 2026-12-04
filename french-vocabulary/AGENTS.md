@@ -11,7 +11,7 @@ Keep the three Basics commands independent of the personal library, reading hist
 
 ## Verb tools
 
-Keep the three Verb commands independent of the personal vocabulary database and WebDAV. Lookup and single-verb practice can read selection, then a bounded clipboard snippet for local lookup only. Use read-only, cancellable SQLite queries for inflected forms and bound temporary grid previews. Preserve alternate forms and practice grading. Use shared pronunciation only on explicit actions; never send practice answers or invoke translation.
+Keep Verb Conjugation and its practice views independent of the personal vocabulary database and WebDAV. Only initial lookup can read selection, then a bounded clipboard snippet for local lookup. Launch practice from lookup Actions without reading selection or the clipboard again. Use read-only, cancellable SQLite queries for inflected forms and bound temporary grid previews. Preserve alternate forms and practice grading. Use shared pronunciation only on explicit actions; never send practice answers or invoke translation.
 
 ## Working agreement
 

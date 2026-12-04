@@ -46,18 +46,6 @@
       ]
     },
     {
-      "name": "verb-practice",
-      "title": "Verb Practice",
-      "description": "Practise conjugating one French verb",
-      "mode": "view"
-    },
-    {
-      "name": "verb-practice-mine",
-      "title": "Verb Practice (My Verbs)",
-      "description": "Practise one tense across a saved list of French verbs",
-      "mode": "view"
-    },
-    {
       "name": "analyze-french-text",
       "title": "Analyze French Text",
       "description": "Preview and analyze a French excerpt, then review vocabulary and collocations",
