@@ -2,7 +2,7 @@
   "$schema": "https://raycast.github.io/templates/v1/package-schema.json",
   "name": "french-pronounce",
   "title": "French Pronounce",
-  "description": "Pronounce selected French and English text with frdic and ElevenLabs, local privacy checks, and managed API keys.",
+  "description": "Pronounce selected or (opt-in) clipboard French and English text with frdic and ElevenLabs, local privacy checks, and managed API keys.",
   "scripts": {
     "dev": "ray develop",
     "build": "ray build",
@@ -21,6 +21,15 @@
       "required": false,
       "default": true,
       "description": "Heuristically block emails, URLs, credentials, long digit strings and markup. Not a guarantee of privacy. The 175-character and control-character limits always apply."
+    },
+    {
+      "name": "clipboardInputEnabled",
+      "title": "Clipboard Input",
+      "type": "checkbox",
+      "label": "Allow French Pronounce (Clipboard) to read clipboard text",
+      "required": false,
+      "default": false,
+      "description": "Off by default. When on, the Clipboard command reads plain text from the clipboard and sends it to frdic/ElevenLabs (and the translation engine, if enabled). Other apps can place passwords or private data on the clipboard, so strict privacy checks always apply to clipboard text. The selection commands are unaffected."
     },
     {
       "name": "elevenFrenchVoiceId",
@@ -155,6 +164,12 @@
       "name": "pronounce",
       "title": "French Pronounce (Selected Text)",
       "description": "Play pronunciation of the selected text; never reads the clipboard",
+      "mode": "no-view"
+    },
+    {
+      "name": "pronounce-clipboard",
+      "title": "French Pronounce (Clipboard)",
+      "description": "Play French pronunciation of clipboard text; requires Clipboard Input in preferences",
       "mode": "no-view"
     },
     {

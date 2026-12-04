@@ -9,6 +9,7 @@ export interface Preferences {
   deeplApiKey?: string;
   translationToastDurationSeconds?: string;
   strictPrivacyChecks?: boolean;
+  clipboardInputEnabled?: boolean;
   randomFrdicPercentage?: string;
   elevenFrenchVoiceId?: string;
   elevenEnglishVoiceId?: string;

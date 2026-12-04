@@ -1,6 +1,6 @@
 # French Pronounce
 
-Pronounce selected French and English text in Raycast with frdic and ElevenLabs. No command reads the clipboard. Existing optional Chinese translation and French conjugation formatting are retained.
+Pronounce selected French and English text in Raycast with frdic and ElevenLabs. Selection commands never read the clipboard; an opt-in **French Pronounce (Clipboard)** command reads clipboard text only when **Clipboard Input** is enabled. Existing optional Chinese translation and French conjugation formatting are retained.
 
 ## Setup / rename migration
 
@@ -29,10 +29,19 @@ Alternatively use Raycast's Import Extension command and choose this directory. 
 | Cycle Speech Strategy | Persistently cycle Default → frdic only → ElevenLabs only → Random → Default; HUD shows result; supports a global hotkey |
 | Select Speech Strategy | View current strategy and select one directly |
 | Manage ElevenLabs Keys | Add/edit credentials and labels, enable/disable/delete, reactivate, view usage/cooldown |
+| French Pronounce (Clipboard) | Only when **Clipboard Input** is on (preference, persisted, default off). Reads plain text from the clipboard, always applies strict privacy checks, then pronounces in French. Off: reads nothing and shows a HUD message |
 | Clear Pronunciation Audio Cache | Confirm, then permanently remove hashed Frdic and ElevenLabs audio files; report count and size |
 | Toggle Translation | Existing optional Chinese translation switch |
 
-Only two **pronunciation/input** commands remain; the other commands manage settings. Optional translation toast Copy actions still write a translation to the clipboard when explicitly clicked; they never read it.
+Three **pronunciation/input** commands exist; the others manage settings. Optional translation toast Copy actions still write a translation to the clipboard when explicitly clicked; they never read it.
+
+## Clipboard input (opt-in)
+
+* Preference **Clipboard Input** (checkbox) is off by default and persists across Raycast restarts. Turn it on only when you need the clipboard command.
+* Other apps can place passwords, tokens or private text on the clipboard. Clipboard text is therefore always checked with strict heuristics (emails, URLs, credentials, long digit strings, markup, paths, hidden/control characters, 175-character limit), even if **Local Privacy Checks** is unchecked.
+* Empty or non-text clipboard content (images, files) is rejected before anything is sent.
+* Line breaks (CR, LF, CRLF) are replaced with a single space before checks and playback. Tabs are kept, so tab-separated conjugation cells still format; newline-only tables are flattened into one line.
+* Clipboard text is sent to frdic/ElevenLabs, and to the translation engine if one is enabled, exactly like selected text. Heuristics are not a guarantee; concealed password-manager entries are not identifiable through the Raycast API, so avoid copying secrets while this command is in use.
 
 ## Provider strategies
 

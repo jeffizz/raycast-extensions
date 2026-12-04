@@ -10,6 +10,8 @@
 type ExtensionPreferences = {
   /** Local Privacy Checks - Heuristically block emails, URLs, credentials, long digit strings and markup. Not a guarantee of privacy. The 175-character and control-character limits always apply. */
   "strictPrivacyChecks": boolean,
+  /** Clipboard Input - Off by default. When on, the Clipboard command reads plain text from the clipboard and sends it to frdic/ElevenLabs (and the translation engine, if enabled). Other apps can place passwords or private data on the clipboard, so strict privacy checks always apply to clipboard text. The selection commands are unaffected. */
+  "clipboardInputEnabled": boolean,
   /** ElevenLabs French Voice IDs - One or more Voice IDs separated by commas (or newlines if pasted). With Cache by Voice ID off, choose a voice only on a cache miss and share audio across voices. With it on, choose a voice per playback and cache it separately. Blank uses FvmvwvObRqIHojkEGh5N. Each voice must be available to the API key. */
   "elevenFrenchVoiceId": string,
   /** ElevenLabs English Voice IDs - One or more Voice IDs separated by commas (or newlines if pasted). With Cache by Voice ID off, choose a voice only on a cache miss and share audio across voices. With it on, choose a voice per playback and cache it separately. Blank uses bGnz83yTAb7caZSC7BBz. Each voice must be available to the API key. */
@@ -42,6 +44,8 @@ declare type Preferences = ExtensionPreferences
 declare namespace Preferences {
   /** Preferences accessible in the `pronounce` command */
   export type Pronounce = ExtensionPreferences & {}
+  /** Preferences accessible in the `pronounce-clipboard` command */
+  export type PronounceClipboard = ExtensionPreferences & {}
   /** Preferences accessible in the `pronounce-english` command */
   export type PronounceEnglish = ExtensionPreferences & {}
   /** Preferences accessible in the `cycle-speech-strategy` command */
@@ -59,6 +63,8 @@ declare namespace Preferences {
 declare namespace Arguments {
   /** Arguments passed to the `pronounce` command */
   export type Pronounce = {}
+  /** Arguments passed to the `pronounce-clipboard` command */
+  export type PronounceClipboard = {}
   /** Arguments passed to the `pronounce-english` command */
   export type PronounceEnglish = {}
   /** Arguments passed to the `cycle-speech-strategy` command */

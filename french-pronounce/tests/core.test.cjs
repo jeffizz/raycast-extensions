@@ -19,6 +19,8 @@ let translations = 0;
 let confirmAnswer = false;
 let confirmOptions;
 let hudMessages = [];
+let clipboardValue;
+let clipboardReads = 0;
 const originalLoad = Module._load;
 Module._load = function(request, parent, main) {
   if (request === '@raycast/api') return {
@@ -26,6 +28,7 @@ Module._load = function(request, parent, main) {
     getPreferenceValues: () => preferences,
     LocalStorage: { getItem: async (key) => storage.get(key), setItem: async (key, value) => storage.set(key, value) },
     showHUD: async (message) => { hudMessages.push(message); },
+    Clipboard: { readText: async () => { clipboardReads++; return clipboardValue; } },
     confirmAlert: async (options) => { confirmOptions = options; return confirmAnswer; },
     Alert: { ActionStyle: { Destructive: 'destructive' } },
   };
@@ -45,9 +48,11 @@ const { speakAndMaybeTranslate } = require('../src/workflow.ts');
 const { isMp3, cachedAudio, clearAudioCache } = require('../src/audio-cache.ts');
 const clearAudioCacheCommand = require('../src/clear-audio-cache.tsx').default;
 const { formatConjugation, stripBoundaryParentheses } = require('../src/conjugation.ts');
+const { validateClipboardText, replaceLineBreaksWithSpaces, CLIPBOARD_DISABLED_MESSAGE } = require('../src/clipboard-input.ts');
+const clipboardCommand = require('../src/pronounce-clipboard.tsx').default;
 const audio = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(200)]);
 const key = (id) => ({ id, label: id, secret: `sk_${id.repeat(20)}`, enabled: true, weight: 1, createdAt: 1, requests: 0, submittedCharacters: 0, successfulCharacters: 0, failures: 0, cycleCharacters: 0, cycleFailures: 0 });
-function reset() { storage.clear(); playbackError = false; translations = 0; confirmAnswer = false; confirmOptions = undefined; hudMessages = []; preferences = { strictPrivacyChecks: true, translationEngine: 'none', elevenFrenchVoiceId: 'FrenchVoice', elevenEnglishVoiceId: 'EnglishVoice' }; }
+function reset() { storage.clear(); playbackError = false; translations = 0; confirmAnswer = false; confirmOptions = undefined; hudMessages = []; clipboardValue = undefined; clipboardReads = 0; preferences = { strictPrivacyChecks: true, translationEngine: 'none', elevenFrenchVoiceId: 'FrenchVoice', elevenEnglishVoiceId: 'EnglishVoice' }; }
 const response = () => new Response(audio, { headers: { 'Content-Type': 'audio/mpeg' } });
 
 test('Unicode limits, normalization and privacy heuristics', () => {
@@ -517,3 +522,39 @@ test('cache-by-voice remains compatible with random provider strategy and provid
   assert.equal(calls.length, 2); assert.ok(calls[0].includes('frdic')); assert.ok(calls[1].includes('/VoiceA?'));
 });
 test.after(() => { fs.rmSync(supportPath, { recursive: true, force: true }); Module._load = originalLoad; });
+
+test('Clipboard input is validated strictly and never read while disabled', async () => {
+  assert.equal(validateClipboardText('  élève  '), 'élève');
+  assert.equal(validateClipboardText('bonjour\n\tje parle\n'), 'bonjour \tje parle');
+  assert.equal(validateClipboardText('je\r\nparle\r\n\r\nnous'), 'je parle nous');
+  assert.equal(replaceLineBreaksWithSpaces('a\rb\nc\r\nd'), 'a b c d');
+  assert.equal(replaceLineBreaksWithSpaces('a\tb'), 'a\tb');
+  assert.throws(() => validateClipboardText(undefined), /no plain text/);
+  assert.throws(() => validateClipboardText('   '), /no plain text/);
+  assert.throws(() => validateClipboardText('name@example.com'), /Possible private data/);
+  assert.throws(() => validateClipboardText('password=bonjour'), /Possible private data/);
+  assert.throws(() => validateClipboardText('a'.repeat(176)), /175/);
+  assert.throws(() => validateClipboardText('bon\u202ejour'), /hidden/);
+
+  reset();
+  preferences = { ...preferences, strictPrivacyChecks: false, clipboardInputEnabled: false };
+  clipboardValue = 'bonjour';
+  await clipboardCommand();
+  assert.equal(clipboardReads, 0);
+  assert.equal(hudMessages.at(-1), CLIPBOARD_DISABLED_MESSAGE);
+  assert.equal(CLIPBOARD_DISABLED_MESSAGE.includes('Clipboard Input'), true);
+
+  reset();
+  preferences = { ...preferences, strictPrivacyChecks: false, clipboardInputEnabled: true };
+  clipboardValue = 'name@example.com';
+  await clipboardCommand();
+  assert.equal(clipboardReads, 1);
+  assert.match(hudMessages.at(-1), /Possible private data/);
+
+  reset();
+  preferences = { ...preferences, clipboardInputEnabled: true };
+  clipboardValue = 'bonjour';
+  await clipboardCommand();
+  assert.equal(clipboardReads, 1);
+  assert.equal(hudMessages.length, 0);
+});
