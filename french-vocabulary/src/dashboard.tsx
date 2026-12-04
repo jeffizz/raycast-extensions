@@ -58,6 +58,7 @@ import { AIUsage } from "./ai/usage-view";
 import { AISettings } from "./ai/settings";
 import { AIWorkflow } from "./ai/workflow";
 import { VocabularyList } from "./browse";
+import ImportVocabulary from "./import-vocabulary";
 import { restoreReadings } from "./ai/reading-backup";
 import { autoBackupReading, readingHistory } from "./ai/reading-runtime";
 import { RemoteReadingBackups } from "./ai/reading-backup-view";
@@ -498,6 +499,21 @@ export default function Dashboard() {
         />
       </List.Section>
       <List.Section title="Vocabulary Maintenance">
+        <List.Item
+          title="Import Vocabulary"
+          icon={Icon.Upload}
+          detail={
+            <List.Item.Detail markdown="Paste vocabulary as TSV or CSV, then review the column mapping and duplicates before saving." />
+          }
+          actions={
+            <ActionPanel>
+              <Action.Push
+                title="Open Import Vocabulary"
+                target={<ImportVocabulary onImported={reload} />}
+              />
+            </ActionPanel>
+          }
+        />
         <List.Item
           title="Archived Vocabulary"
           icon={Icon.Folder}

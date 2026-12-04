@@ -33,9 +33,8 @@ npm run dev
 * **Browse Vocabulary** — compact two-pane vocabulary, editing, filters, batch selection, pronunciation, and practice inclusion.
   * **Actions → Browse Views → Browse Collocations** — search saved structured collocations from active words, grouped by headword. In Inline Examples mode, press Return to expand, then Return again to speak. Moving to another row closes the preview. In Detail Pane mode, the selected collocation appears on the right and Return speaks the example. Switch modes from the action panel; the choice persists. The top-right dropdown sorts by recent views (default), most views, or headword. Use **Actions → Filter by Part of Speech** to show only collocations linked to a noun, verb, adjective, or adverb sense. The filter combines with search and sorting. Expanding an example or speaking it from the Detail Pane records one local view for its word; moving the selection does not count. Use Open AI Collocation Candidates to review or generate candidates with the existing AI tool.
   * **Actions → Browse Views → Browse Confusion Groups** — manually link words and compare spelling, part of speech, and translations side by side. Both subviews have independent searches and return to the same vocabulary list.
-* **Import Vocabulary** — paste Excel TSV or CSV; confirm column mapping and duplicate preview before saving.
 * **Practice Vocabulary** — Copy Spelling, Recall Meaning, Recall Spelling, and Noun Gender, with independent FSRS schedules.
-* **Vocabulary Dashboard** — statistics, SQLite WebDAV backup/restore, and library health. Under **Vocabulary Maintenance → Archived Vocabulary**, browse and restore archived words without losing notes or review history.
+* **Vocabulary Dashboard** — statistics, SQLite WebDAV backup/restore, and library health. Under **Vocabulary Maintenance**, use **Import Vocabulary** to paste Excel TSV or CSV and review column mapping and duplicates before saving, or **Archived Vocabulary** to browse and restore archived words without losing notes or review history. The existing **Browse Vocabulary → Actions → Import Vocabulary** shortcut to the import view is also available.
 
 ## Analyze French Text
 
@@ -159,7 +158,7 @@ SQLite stdout is decoded after concatenating binary chunks, fixing split UTF-8 s
 
 Large previews load vocabulary without review history, clone only touched words, memoize calculations, and render only the selected conflict detail. Conflict and word pages contain at most 50 items each. Resolving a conflict saves the decision locally before advancing to the next unresolved row (across pages); after the last one, selection moves to the summary. Repeated decisions can reveal new conflicts in later rows; all must still be resolved before import.
 
-The latest review draft (input rows, mapping and decisions) is saved in local SQLite metadata, not WebDAV backups. Reopen Import Vocabulary and choose **Resume Import Review** after exiting or a command crash. Starting a different preview replaces this single draft; a changed library can invalidate old decisions and require review again. Successful import clears the draft. This cannot recover choices lost before draft saving was introduced.
+The latest review draft (input rows, mapping and decisions) is saved in local SQLite metadata, not WebDAV backups. Reopen **Vocabulary Dashboard → Vocabulary Maintenance → Import Vocabulary** and choose **Resume Import Review** after exiting or a command crash. Starting a different preview replaces this single draft; a changed library can invalidate old decisions and require review again. Successful import clears the draft. This cannot recover choices lost before draft saving was introduced.
 
 Conflict shortcuts: **⌘1 Keep Existing**, **⌘2 Update Existing**, **⌘3 Add as New Sense**, **⌘4 Merge Fields**. When several existing senses match, Update asks for a target and Merge provides a target picker; neither silently picks one for saving.
 

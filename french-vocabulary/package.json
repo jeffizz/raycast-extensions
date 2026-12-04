@@ -76,12 +76,6 @@
       "mode": "view"
     },
     {
-      "name": "import-vocabulary",
-      "title": "Import Vocabulary",
-      "description": "Paste vocabulary from Excel with column detection and duplicate preview",
-      "mode": "view"
-    },
-    {
       "name": "dashboard",
       "title": "Vocabulary Dashboard",
       "description": "Learning statistics, backups, WebDAV restore, and library health",
