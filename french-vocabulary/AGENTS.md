@@ -46,7 +46,7 @@ Paths below are relative to this extension, within a multi-extension Git reposit
 | Area | Start here |
 | --- | --- |
 | Manifest / validation scripts | `package.json` |
-| Browse and archive | `src/browse.tsx`, `src/archive.tsx` |
+| Browse and Dashboard archive view | `src/browse.tsx`, `src/dashboard.tsx` |
 | Practice and saved-session lifecycle | `src/practice.tsx`, `src/core/copy-session.ts` |
 | Data model / validation / SQLite | `src/core/model.ts`, `src/core/sqlite.ts` |
 | FSRS, daily limits, reinforcement | `src/core/learning.ts`, `daily-limits.ts`, `reinforcement.ts` |

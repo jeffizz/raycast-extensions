@@ -106,12 +106,6 @@
       "mode": "no-view"
     },
     {
-      "name": "archive",
-      "title": "Archived Vocabulary",
-      "description": "Browse and restore archived vocabulary",
-      "mode": "view"
-    },
-    {
       "name": "pronounce",
       "title": "Pronounce (French, Selection)",
       "description": "Pronounce selected French text",

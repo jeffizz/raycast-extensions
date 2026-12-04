@@ -35,8 +35,7 @@ npm run dev
 * **Import Vocabulary** — paste Excel TSV or CSV; confirm column mapping and duplicate preview before saving.
 * **Practice Vocabulary** — Copy Spelling, Recall Meaning, Recall Spelling, and Noun Gender, with independent FSRS schedules.
 * **Confusion Groups** — manually link any words and compare spelling/POS/EN/CN side by side.
-* **Archived Vocabulary** — restore words without losing notes or review history.
-* **Vocabulary Dashboard** — statistics, SQLite WebDAV backup/restore, and library health.
+* **Vocabulary Dashboard** — statistics, SQLite WebDAV backup/restore, and library health. Under **Vocabulary Maintenance → Archived Vocabulary**, browse and restore archived words without losing notes or review history.
 
 ## Analyze French Text
 

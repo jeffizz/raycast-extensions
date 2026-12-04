@@ -57,6 +57,7 @@ import { IndicatorColorSettings } from "./components/indicator-colors";
 import { AIUsage } from "./ai/usage-view";
 import { AISettings } from "./ai/settings";
 import { AIWorkflow } from "./ai/workflow";
+import { VocabularyList } from "./browse";
 import { restoreReadings } from "./ai/reading-backup";
 import { autoBackupReading, readingHistory } from "./ai/reading-runtime";
 import { RemoteReadingBackups } from "./ai/reading-backup-view";
@@ -485,6 +486,24 @@ export default function Dashboard() {
         />
       </List.Section>
       <List.Section title="Vocabulary Maintenance">
+        <List.Item
+          title="Archived Vocabulary"
+          icon={Icon.Folder}
+          detail={
+            <List.Item.Detail markdown="Browse and restore archived words without losing notes or review history." />
+          }
+          actions={
+            <ActionPanel>
+              <Action.Push
+                title="Open Archived Vocabulary"
+                target={<VocabularyList archived />}
+                onPop={() => {
+                  void reload().catch(report);
+                }}
+              />
+            </ActionPanel>
+          }
+        />
         <List.Item
           title="Review Pronominal Spellings"
           icon={Icon.Pencil}
