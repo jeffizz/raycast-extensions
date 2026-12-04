@@ -41,6 +41,8 @@ import { AIWordActions, AIWorkflow } from "./ai/workflow";
 import { safeVocabulary } from "./ai/core";
 import { familyMatchKey } from "./ai/family";
 import { AddToGroup, WordActions } from "./components/word";
+import BrowseCollocations from "./browse-collocations";
+import Groups from "./groups";
 import ImportVocabulary from "./import-vocabulary";
 import { PracticeSession } from "./practice";
 import { copyQuestionsInOrder } from "./core/learning";
@@ -552,6 +554,26 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
       ? safeVocabulary(query)
       : "";
   const newHeadwordKey = familyMatchKey(newHeadword);
+  const browseViews = !archived && (
+    <ActionPanel.Section title="Browse Views">
+      <Action.Push
+        title="Browse Collocations"
+        icon={Icon.Text}
+        target={<BrowseCollocations />}
+        onPop={() => {
+          void safeRefresh().catch(report);
+        }}
+      />
+      <Action.Push
+        title="Browse Confusion Groups"
+        icon={Icon.Folder}
+        target={<Groups />}
+        onPop={() => {
+          void safeRefresh().catch(report);
+        }}
+      />
+    </ActionPanel.Section>
+  );
   const addSearchWord =
     newHeadwordKey &&
     !lib.words.some((word) => familyMatchKey(word.word) === newHeadwordKey) ? (
@@ -638,6 +660,7 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
           {processingActions}
           {layoutAction}
           {collectionActions()}
+          {browseViews}
           {searchActions}
           <Action
             title="Import Vocabulary"
@@ -677,9 +700,10 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
               : undefined
         }
         actions={
-          addSearchWord ? (
+          addSearchWord || browseViews ? (
             <ActionPanel>
               {addSearchWord}
+              {browseViews}
               {searchActions}
             </ActionPanel>
           ) : undefined
@@ -780,6 +804,7 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
                   {layoutAction}
                   {collectionActions()}
                   {addSearchWord}
+                  {browseViews}
                   {searchActions}
                   <Action
                     title="Study This Word"
