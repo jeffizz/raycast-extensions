@@ -30,6 +30,7 @@ import {
 import type { ReadingRecord } from "./reading-history";
 import {
   autoBackupReading,
+  deleteSavedReading,
   readingHistory,
   requestReadingAnalysis,
 } from "./reading-runtime";
@@ -487,8 +488,9 @@ export function ReadingResults({
       if (
         !(await confirmAlert({
           title: "Delete Analysis?",
-          message:
-            "This deletes the analysis and its follow-up chat from this Mac. Any existing WebDAV backup and saved vocabulary are unchanged.",
+          message: record.temporary
+            ? "This deletes the temporary analysis and its follow-up chat from this Mac."
+            : "This deletes the analysis and its follow-up chat from this Mac and removes its backup from the configured WebDAV folder. Saved vocabulary is unchanged.",
           primaryAction: {
             title: "Delete Analysis",
             style: Alert.ActionStyle.Destructive,
@@ -496,7 +498,7 @@ export function ReadingResults({
         }))
       )
         return;
-      await readingHistory.deleteAnalysis(record.id);
+      await deleteSavedReading(record.id);
       onChanged?.();
       pop();
     } catch (error) {

@@ -94,7 +94,8 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
   uses ElevenLabs only for 176–250 characters and rejects longer text; up to 175 uses the existing provider preference.
   Send only the explicitly confirmed excerpt through the configured AI transport.
   Reanalysis uses the same input checks and replaces the result in place, preserving ID, date, scope, and chat.
-  Confirm local analysis deletion; remove its chat but never delete an existing remote backup.
+  Confirm analysis deletion. For permanent records, conditionally delete their configured WebDAV backup first;
+  keep the local record and chat if remote deletion cannot be confirmed. Never upload or remotely delete temporary records.
   Explain useful grammar first; use qch, qn, and inf to show underlying patterns when they clarify a construction.
   Never put readings in the generation cache. Use `analysis-history.sqlite`; snapshot the legacy database
   only if the new path is absent, and never overwrite an already-initialized database.

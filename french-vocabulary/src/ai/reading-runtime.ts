@@ -3,7 +3,7 @@ import { generate, getConfig } from "./client";
 import { providers } from "./core";
 import { inspectReadingInput } from "./reading-analysis";
 import { preferences, webdavConfig } from "../runtime";
-import { backupReadings } from "./reading-backup";
+import { backupReadings, deleteReadingBackup } from "./reading-backup";
 import { ReadingHistory } from "./reading-history";
 
 export const readingHistory = new ReadingHistory(environment.supportPath);
@@ -48,7 +48,24 @@ export async function requestReadingAnalysis(
 
 const pending = new Set<string>();
 let sweep = false;
-let uploading = false;
+let uploading: Promise<void> | undefined;
+let deleting = false;
+
+export async function deleteSavedReading(id: string) {
+  if (deleting) throw Error("An analysis deletion is already in progress.");
+  deleting = true;
+  try {
+    await uploading?.catch(() => {});
+    const record = await readingHistory.read(id);
+    if (!record.temporary && preferences().webdavUrl)
+      await deleteReadingBackup(readingHistory, webdavConfig(), record);
+    await readingHistory.deleteAnalysis(id);
+    pending.delete(id);
+  } finally {
+    deleting = false;
+    if (sweep || pending.size) void autoBackupReading().catch(() => {});
+  }
+}
 
 function enabled() {
   const prefs = preferences();
@@ -60,18 +77,27 @@ export async function autoBackupReading(id?: string) {
   if (id === undefined) sweep = true;
   else if (pending.size < 500) pending.add(id);
   else sweep = true;
-  if (uploading) return;
-  uploading = true;
+  if (uploading || deleting) return;
+  uploading = drainBackups();
   try {
-    while (enabled() && (sweep || pending.size)) {
+    await uploading;
+  } finally {
+    uploading = undefined;
+  }
+}
+
+async function drainBackups() {
+  try {
+    while (!deleting && enabled() && (sweep || pending.size)) {
       const ids = sweep ? undefined : [...pending];
       sweep = false;
       pending.clear();
       await backupReadings(readingHistory, webdavConfig(), ids);
     }
   } finally {
-    uploading = false;
-    pending.clear();
-    sweep = false;
+    if (!deleting) {
+      pending.clear();
+      sweep = false;
+    }
   }
 }

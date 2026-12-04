@@ -16,6 +16,7 @@ import {
 import { readingChatContext } from "../src/ai/reading-chat-context";
 import {
   backupReadings,
+  deleteReadingBackup,
   listRemoteReadings,
   readingBackupName,
   readRemoteReading,
@@ -420,6 +421,72 @@ test("analysis history migrates the old SQLite file without overwriting the new 
 
     await sqlite(legacy, "DELETE FROM readings;");
     assert.deepEqual(await new ReadingHistory(root).read(saved.id), saved);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("WebDAV analysis deletion targets one backup and requires a matching ETag", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "fv-reading-webdav-delete-"));
+  try {
+    const db = new ReadingHistory(root);
+    const record = await db.save({
+      text: original,
+      analysis,
+      provider: "Test",
+      model: "Fixture",
+    });
+    const config = {
+      url: "https://reading.example.test/dav/",
+      username: "test",
+      password: "fixture",
+    };
+    const body = JSON.stringify({ version: 1, record, turns: [] });
+    let exists = true;
+    let deleteStatus = 412;
+    let etag = 'W/"weak"';
+    const fetchMock = t.mock.method(
+      globalThis,
+      "fetch",
+      async (url: string, init: RequestInit) => {
+        assert.equal(
+          new URL(url).pathname,
+          "/dav/analysis-history/v1/" + readingBackupName(record.id),
+        );
+        if (init.method === "GET")
+          return exists
+            ? new Response(body, { headers: { etag } })
+            : new Response(null, { status: 404 });
+        assert.equal(init.method, "DELETE");
+        assert.equal(new Headers(init.headers).get("If-Match"), etag);
+        if (deleteStatus === 204) exists = false;
+        return new Response(null, { status: deleteStatus });
+      },
+    );
+    await deleteReadingBackup(db, config, { ...record, temporary: true });
+    assert.equal(fetchMock.mock.callCount(), 0);
+    await assert.rejects(
+      deleteReadingBackup(db, config, record),
+      /strong ETag/,
+    );
+    assert.equal(fetchMock.mock.callCount(), 1);
+    etag = '"v1"';
+    await assert.rejects(
+      deleteReadingBackup(db, config, record),
+      /changed during deletion/,
+    );
+    deleteStatus = 202;
+    await assert.rejects(
+      deleteReadingBackup(db, config, record),
+      /did not confirm deletion/,
+    );
+    assert.equal((await db.read(record.id)).id, record.id);
+    deleteStatus = 204;
+    await deleteReadingBackup(db, config, record);
+    assert.equal(exists, false);
+    const calls = fetchMock.mock.callCount();
+    await deleteReadingBackup(db, config, record);
+    assert.equal(fetchMock.mock.callCount(), calls + 1);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

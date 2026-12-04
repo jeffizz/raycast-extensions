@@ -213,6 +213,46 @@ const backupToken = (record: ReadingRecord, turns: ReadingChatTurn[]) =>
     : "") +
   (turns.at(-1)?.id ?? "");
 
+export async function deleteReadingBackup(
+  db: ReadingHistory,
+  config: BackupConfig,
+  record: ReadingRecord,
+) {
+  if (record.temporary || !record.id) return;
+  const tracking = await db.backupTracking(record.id, destinationKey(config));
+  const name = readingBackupName(record.id);
+  const path = folder + name;
+  const response = await requestWebDAV(config, path, { method: "GET" });
+  if (!response.ok) {
+    await response.body?.cancel();
+    if (response.status === 404) return;
+    throw Error(`Could not check the WebDAV backup (HTTP ${response.status}).`);
+  }
+  const etag = strongTag(response.headers.get("etag"));
+  const raw = (await limitedBody(response, maxFile)).toString("utf8");
+  const snapshot = decodeReadingBackup(raw, name);
+  if (!etag) throw Error("WebDAV did not supply a strong ETag.");
+  if (
+    snapshot.record.text !== record.text ||
+    (tracking && tracking.etag !== etag)
+  )
+    throw Error(
+      "The WebDAV backup differs from the expected copy. Neither copy was deleted.",
+    );
+
+  const deleted = await requestWebDAV(config, path, {
+    method: "DELETE",
+    headers: { "If-Match": etag },
+  });
+  await deleted.body?.cancel();
+  if (deleted.status === 412)
+    throw Error(
+      "The WebDAV backup changed during deletion. Neither copy was deleted.",
+    );
+  if (![200, 204, 404].includes(deleted.status))
+    throw Error(`WebDAV did not confirm deletion (HTTP ${deleted.status}).`);
+}
+
 export async function backupReadings(
   db: ReadingHistory,
   config: BackupConfig,
