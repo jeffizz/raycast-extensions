@@ -93,6 +93,8 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
 - Analyze French Text rejects new excerpts over 1,000 characters. Original-text speech is explicit and
   uses ElevenLabs only for 176–250 characters and rejects longer text; up to 175 uses the existing provider preference.
   Send only the explicitly confirmed excerpt through the configured AI transport.
+  Reanalysis uses the same input checks and creates a separate record in the same scope without copying chat.
+  Explain useful grammar first; use qch, qn, and inf to show underlying patterns when they clarify a construction.
   Never put readings in the generation cache. Use `analysis-history.sqlite`; snapshot the legacy database
   only if the new path is absent, and never overwrite an already-initialized database.
   Default to all permanent analyses, newest first. Persist the scope and keep the recent collection dropdown bounded.

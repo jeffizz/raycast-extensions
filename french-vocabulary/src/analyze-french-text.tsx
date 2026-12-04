@@ -7,14 +7,11 @@ import {
   Keyboard,
   List,
   Toast,
-  confirmAlert,
   showToast,
   useNavigation,
 } from "@raycast/api";
 import { useLocalStorage, usePromise } from "@raycast/utils";
 import { useEffect, useRef, useState } from "react";
-import { generate, getConfig } from "./ai/client";
-import { providers } from "./ai/core";
 import { inspectReadingInput, READING_MAX_BYTES } from "./ai/reading-analysis";
 import {
   ALL_ANALYSES,
@@ -27,6 +24,7 @@ import {
 import {
   autoBackupReading,
   readingHistory as history,
+  requestReadingAnalysis,
 } from "./ai/reading-runtime";
 import { ReadingResults } from "./ai/reading-review";
 import { report } from "./runtime";
@@ -578,39 +576,9 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
         }
       }
       if (!input.sentences) return await report(Error(input.error));
-      const config = await getConfig();
-      const provider =
-        config.connection === "codex"
-          ? "Codex CLI"
-          : providers[config.provider];
-      if (
-        input.warning &&
-        !(await confirmAlert({
-          title: "Send Possible Personal Information?",
-          message: `The preview may contain personal contact or account information. Review it before sending to ${provider}.`,
-          primaryAction: { title: "Send Text" },
-        }))
-      )
-        return;
-      controller.signal.throwIfAborted();
-      const result = await generate(
-        config,
-        "reading",
-        JSON.stringify({ text, sentences: input.sentences }),
-        controller.signal,
-      );
-      controller.signal.throwIfAborted();
-      const analysis = result.items[0]?.reading;
-      if (!analysis)
-        throw Error("The AI did not return a valid reading analysis.");
-      let record: ReadingRecord = {
-        id: "",
-        at: result.generatedAt ?? new Date().toISOString(),
-        text,
-        analysis,
-        provider,
-        model: config.model,
-      };
+      const generated = await requestReadingAnalysis(text, controller.signal);
+      if (!generated) return;
+      let record: ReadingRecord = generated;
       try {
         const saveTo =
           destination === ALL_ANALYSES ? ANALYSIS_INBOX : destination;
@@ -619,9 +587,9 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
           throw Error("Destination collection is no longer available.");
         record = await history.save({
           text,
-          analysis,
-          provider,
-          model: config.model,
+          analysis: generated.analysis,
+          provider: generated.provider,
+          model: generated.model,
           ...(destination === TEMPORARY_ANALYSES
             ? { temporary: true }
             : saveTo === ANALYSIS_INBOX

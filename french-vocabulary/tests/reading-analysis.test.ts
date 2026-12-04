@@ -38,6 +38,15 @@ import { candidateSense } from "../src/ai/core";
 import { Store, sqlite } from "../src/core/sqlite";
 import { excerptSpeechRoute } from "../src/tts/segments";
 
+test("reading prompt prioritizes useful grammar and requests patterns when needed", () => {
+  const prompt = instruction("reading");
+  assert.match(prompt, /Prioritize constructions that are central to understanding/);
+  assert.match(prompt, /Do not limit the analysis to pronouns/);
+  assert.match(prompt, /Use qch, qn, and inf as placeholders/);
+  assert.match(prompt, /only when the text supplies a clear antecedent/);
+  assert.doesNotMatch(prompt, /say that context is needed/);
+});
+
 test("reading limits count characters rather than UTF-8 bytes", () => {
   assert.equal(excerptSpeechRoute("é".repeat(175)), "default");
   assert.equal(excerptSpeechRoute("é".repeat(176)), "elevenlabs");

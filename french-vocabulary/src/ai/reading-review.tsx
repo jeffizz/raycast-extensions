@@ -27,7 +27,11 @@ import {
   readingQuoteOccurs,
 } from "./reading-analysis";
 import type { ReadingRecord } from "./reading-history";
-import { autoBackupReading, readingHistory } from "./reading-runtime";
+import {
+  autoBackupReading,
+  readingHistory,
+  requestReadingAnalysis,
+} from "./reading-runtime";
 import {
   READING_CHAT_SESSION_LIMIT,
   type ReadingChatTurn,
@@ -436,7 +440,71 @@ function readingDescription(title: string, value: string) {
   return `### ${md(title)}\n\n${md(value)}`;
 }
 
-export function ReadingResults({ record }: { record: ReadingRecord }) {
+export function ReadingResults({
+  record: initialRecord,
+}: {
+  record: ReadingRecord;
+}) {
+  const [record, setRecord] = useState(initialRecord);
+  const [reanalysing, setReanalysing] = useState(false);
+  const request = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => request.current?.abort(), []);
+  const reanalyse = async () => {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setReanalysing(true);
+    try {
+      const generated = await requestReadingAnalysis(
+        record.text,
+        controller.signal,
+      );
+      if (!generated) return;
+      let next: ReadingRecord = generated;
+      if (record.id) {
+        const source = await readingHistory.read(record.id, controller.signal);
+        controller.signal.throwIfAborted();
+        next = await readingHistory.save({
+          text: generated.text,
+          analysis: generated.analysis,
+          provider: generated.provider,
+          model: generated.model,
+          collection: source.collection,
+          temporary: source.temporary,
+        });
+        if (!next.temporary) void autoBackupReading(next.id).catch(() => {});
+      }
+      controller.signal.throwIfAborted();
+      setRecord(next);
+    } catch (error) {
+      if (!controller.signal.aborted) await report(error);
+    } finally {
+      request.current = undefined;
+      setReanalysing(false);
+    }
+  };
+  return (
+    <ReadingResultView
+      key={record.id || record.at}
+      record={record}
+      reanalysing={reanalysing}
+      onReanalyse={reanalyse}
+      onCancel={() => request.current?.abort()}
+    />
+  );
+}
+
+function ReadingResultView({
+  record,
+  reanalysing,
+  onReanalyse,
+  onCancel,
+}: {
+  record: ReadingRecord;
+  reanalysing: boolean;
+  onReanalyse: () => Promise<void>;
+  onCancel: () => void;
+}) {
   const { push } = useNavigation();
   const { analysis } = record;
   useEffect(() => () => stopSpeech(), []);
@@ -585,7 +653,7 @@ export function ReadingResults({ record }: { record: ReadingRecord }) {
     <List
       navigationTitle="French Reading Analysis"
       isShowingDetail
-      isLoading={isLoading}
+      isLoading={isLoading || reanalysing}
     >
       <List.Section>
         <List.Item
@@ -619,6 +687,13 @@ export function ReadingResults({ record }: { record: ReadingRecord }) {
                 title="Continue with AI"
                 icon={Icon.Message}
                 onAction={openChat}
+              />
+              <Action
+                title={
+                  reanalysing ? "Cancel Reanalysis" : "Reanalyze Original Text"
+                }
+                icon={Icon.ArrowClockwise}
+                onAction={reanalysing ? onCancel : onReanalyse}
               />
               <Action.CopyToClipboard
                 title="Copy Translation"
