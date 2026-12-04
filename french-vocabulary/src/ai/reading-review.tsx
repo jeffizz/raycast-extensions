@@ -13,6 +13,7 @@ import {
 import { usePromise } from "@raycast/utils";
 import { useEffect, useRef, useState } from "react";
 import { generate, getConfig } from "./client";
+import { VocabularyList } from "../browse";
 import { md } from "../core/presentation";
 import { autoBackup, report, store } from "../runtime";
 import { speakTexts, stopSpeech } from "../speech";
@@ -762,6 +763,14 @@ function ReadingResultView({
                 }
                 icon={Icon.ArrowClockwise}
                 onAction={reanalysing ? onCancel : onReanalyse}
+              />
+              <Action.Push
+                title="Browse Vocabulary"
+                icon={Icon.Book}
+                target={<VocabularyList />}
+                onPop={() => {
+                  void revalidate();
+                }}
               />
               <Action.CopyToClipboard
                 title="Copy Translation"
