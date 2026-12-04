@@ -1,3 +1,4 @@
+import { clearPronunciationCache } from "./tts/clear-cache";
 import {
   Action,
   ActionPanel,
@@ -15,7 +16,7 @@ import {
   Keyboard,
 } from "@raycast/api";
 import { useEffect, useState } from "react";
-import { readFile, writeFile, rm, stat } from "node:fs/promises";
+import { readFile, writeFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   archiveBeforeReset,
@@ -381,20 +382,7 @@ export default function Dashboard() {
 
               <Action
                 title="Clear Audio Cache"
-                onAction={() =>
-                  run(async () => {
-                    const ok = await confirmAlert({
-                      title: "Clear cached pronunciation audio?",
-                      message:
-                        "Word data and backups are not affected. Frdic and ElevenLabs audio will download again as needed; ElevenLabs downloads may consume credits.",
-                    });
-                    if (ok)
-                      await rm(join(environment.supportPath, "speech-cache"), {
-                        recursive: true,
-                        force: true,
-                      });
-                  })
-                }
+                onAction={() => run(clearPronunciationCache)}
               />
             </ActionPanel>
           }

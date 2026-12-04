@@ -5,6 +5,10 @@ This is a development guide, not a replacement for the current user request or a
 Read the relevant code and tests before changing an existing feature. Ask about material ambiguities;
 do not reconstruct missing requirements from assumptions about previous conversations.
 
+## French Basics tools
+
+Keep the three Basics commands independent of the personal library, reading history, and WebDAV. Share the bundled read-only LeXiK asset and the pronunciation service, preserving offline alphabet playback and the selected noun article/number rules. DeepL credentials are extension-wide. Keep Pronounce independent of vocabulary storage; select a provider before cache lookup and enforce ElevenLabs above 175 characters. Clipboard input is opt-in and always strictly screened. Pronounce translates with DeepL only when configured.
+
 ## Working agreement
 
 - Keep code comments, documentation and UI strings in English. Preserve French and Chinese vocabulary data.

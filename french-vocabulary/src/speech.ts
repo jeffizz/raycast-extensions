@@ -17,9 +17,12 @@ import {
 } from "./tts/preferences";
 import {
   getElevenConfig,
+  getElevenSynthesisConfig,
   elevenRequestBody,
   requestElevenAudio,
 } from "./tts/elevenlabs";
+import { forceElevenForParts, speechCacheIdentity } from "./tts/shared-routing";
+
 let playback: ChildProcess | undefined,
   generation = 0;
 let download: AbortController | undefined;
@@ -45,25 +48,36 @@ export function stopSpeech() {
   playback?.kill();
   playback = undefined;
 }
-async function audio(texts: string[], signal: AbortSignal, elevenOnly = false) {
+async function audio(
+  texts: string[],
+  signal: AbortSignal,
+  elevenOnly = false,
+  language: "fr" | "en" = "fr",
+) {
   signal.throwIfAborted();
   const prefs = getPreferences();
-  const provider = elevenOnly
-    ? "elevenlabs"
-    : chooseProvider(parseFrdicPercentage(prefs.randomFrdicPercentage));
+  const provider =
+    elevenOnly || forceElevenForParts(texts)
+      ? "elevenlabs"
+      : chooseProvider(parseFrdicPercentage(prefs.randomFrdicPercentage));
+  const synthesis =
+    provider === "elevenlabs"
+      ? getElevenSynthesisConfig(language, prefs)
+      : undefined;
+  const separateVoices = prefs.elevenCacheByVoiceId !== false;
   const config =
-    provider === "elevenlabs" ? getElevenConfig("fr", prefs) : undefined;
-  const text = config
-    ? elevenSpeechText(texts, config.model)
+    synthesis && separateVoices ? getElevenConfig(language, prefs) : undefined;
+  const text = synthesis
+    ? elevenSpeechText(texts, synthesis.model)
     : frdicSpeechText(texts);
-  const identity = config
-    ? JSON.stringify({
-        provider,
-        voice: config.voiceId,
-        body: elevenRequestBody(text, config),
-        format: "mp3_44100_128",
-      })
-    : `anonymous-v4:${text}`;
+  const voice = prefs.frdicEnglishVoice || "en_uk_female";
+  const identity = speechCacheIdentity(
+    language,
+    text,
+    synthesis ? elevenRequestBody(text, synthesis) : undefined,
+    config?.voiceId,
+    voice,
+  );
   const key = createHash("sha256").update(identity).digest("hex");
   const dir = join(environment.supportPath, "speech-cache"),
     file = join(dir, `${key}.mp3`);
@@ -74,19 +88,29 @@ async function audio(texts: string[], signal: AbortSignal, elevenOnly = false) {
       .catch(() => false)
   )
     return file;
-  const data = config
-    ? await requestElevenAudio(text, config, signal)
-    : await fetchSpeech(text, fetch, signal);
+  const data = synthesis
+    ? await requestElevenAudio(
+        text,
+        config ?? getElevenConfig(language, prefs),
+        signal,
+      )
+    : await fetchSpeech(text, fetch, signal, language, voice);
   signal.throwIfAborted();
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   await writeFile(tmp, data, { mode: 0o600 });
   await rename(tmp, file);
   return file;
 }
-export async function speakTexts(texts: string[], { elevenOnly = false } = {}) {
+export async function speakTexts(
+  texts: string[],
+  {
+    elevenOnly = false,
+    language = "fr",
+  }: { elevenOnly?: boolean; language?: "fr" | "en" } = {},
+) {
   const parts = speechSegments(texts);
   const reuse =
-    !elevenOnly && prepared?.key === JSON.stringify(parts)
+    language === "fr" && !elevenOnly && prepared?.key === JSON.stringify(parts)
       ? prepared
       : undefined;
   if (reuse) {
@@ -101,7 +125,8 @@ export async function speakTexts(texts: string[], { elevenOnly = false } = {}) {
   download = controller;
   let file: string;
   try {
-    file = await (reuse?.file ?? audio(parts, controller.signal, elevenOnly));
+    file = await (reuse?.file ??
+      audio(parts, controller.signal, elevenOnly, language));
   } catch (error) {
     if (controller.signal.aborted) return;
     throw error;

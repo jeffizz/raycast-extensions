@@ -2,6 +2,18 @@
 
 English-language, local-first French vocabulary workbench for Raycast on macOS.
 
+## French Basics tools
+
+Search Raycast for **French Basics** (letters, numbers, dates, and times), **Noun Lookup** (offline forms, gender, and articles), or **Noun Pronounce (Selection)** (selection only). They run independently of the personal vocabulary library, analysis history, and WebDAV. Noun lookup reuses the bundled read-only LeXiK database; alphabet audio plays offline, and other pronunciation uses the shared speech routing. Configure the optional DeepL key and plan in the **French Vocabulary** extension settings. Reconfigure shortcuts and DeepL settings when moving from the standalone extension.
+
+Run the migrated regression suites from this directory with `for test in tests/basics/test-*.cjs; do node --max-old-space-size=100 "$test" || break; done`.
+
+## Pronunciation tools
+
+**Pronounce (French, Selection)** and **Pronounce (English, Selection)** only read the selection. **Pronounce (French, Clipboard)** is off by default; enable **Pronunciation Clipboard Input** to use it. Clipboard input always undergoes strict local screening, even when selection privacy checks are disabled. Checks are heuristic, not a guarantee. Pronounce accepts up to 250 characters. With a DeepL key configured, accepted text is also sent to DeepL for a Chinese translation, independently of audio playback and audio cache hits. Leave the key empty to skip translation. No translation toggle is required. Optionally set **Translation Toast Duration (Seconds)** to an integer from 3 to 30; leave it blank for Raycast’s default.
+
+Online speech uses the configured Frdic percentage through 175 characters and ElevenLabs above 175, without provider fallback. French and English have separate voice settings. All tools use the same disk audio cache when the effective provider, language, text, and synthesis parameters match. ElevenLabs caches separately by Voice ID by default; turning that off may reuse audio from a previous voice. Cached audio is not encrypted or backed up to WebDAV. Run **Clear Audio Cache** to clear it with confirmation. Re-enter DeepL settings at extension scope and reassign shortcuts when migrating; old standalone credentials and cache files are not imported.
+
 ## Run
 
 ```sh

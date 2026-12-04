@@ -11,6 +11,24 @@
   "license": "MIT",
   "commands": [
     {
+      "name": "french-basics",
+      "title": "French Basics",
+      "description": "Browse French letters, numbers, dates, times, and basic vocabulary",
+      "mode": "view"
+    },
+    {
+      "name": "noun-lookup",
+      "title": "Noun Lookup",
+      "description": "Look up French noun forms, genders, and articles offline",
+      "mode": "view"
+    },
+    {
+      "name": "speak-selected-noun",
+      "title": "Noun Pronounce (Selection)",
+      "description": "Speak a selected French noun with the matching article",
+      "mode": "no-view"
+    },
+    {
       "name": "add-with-ai",
       "title": "Add Vocabulary with AI",
       "description": "Review AI-generated French senses before saving",
@@ -59,22 +77,37 @@
       "mode": "view"
     },
     {
+      "name": "clear-audio-cache",
+      "title": "Clear Audio Cache",
+      "description": "Clear the shared Frdic and ElevenLabs audio cache for all commands",
+      "mode": "no-view"
+    },
+    {
       "name": "archive",
       "title": "Archived Vocabulary",
       "description": "Browse and restore archived vocabulary",
       "mode": "view"
+    },
+    {
+      "name": "pronounce",
+      "title": "Pronounce (French, Selection)",
+      "description": "Pronounce selected French text",
+      "mode": "no-view"
+    },
+    {
+      "name": "pronounce-clipboard",
+      "title": "Pronounce (French, Clipboard)",
+      "description": "Pronounce French clipboard text when explicitly enabled",
+      "mode": "no-view"
+    },
+    {
+      "name": "pronounce-english",
+      "title": "Pronounce (English, Selection)",
+      "description": "Pronounce selected English text",
+      "mode": "no-view"
     }
   ],
   "preferences": [
-    {
-      "name": "autoBackup",
-      "type": "checkbox",
-      "title": "Automatic WebDAV Backup",
-      "label": "Check backup intervals during browsing and practice",
-      "description": "Uses JSON increments and periodic SQLite snapshots while a command is running. Configure intervals and inspect status in Dashboard. Restore the remote library first on a new computer.",
-      "required": false,
-      "default": false
-    },
     {
       "name": "languageMode",
       "type": "dropdown",
@@ -124,6 +157,15 @@
       ]
     },
     {
+      "name": "autoBackup",
+      "type": "checkbox",
+      "title": "Automatic WebDAV Backup",
+      "label": "Check backup intervals during browsing and practice",
+      "description": "Uses JSON increments and periodic SQLite snapshots while a command is running. Configure intervals and inspect status in Dashboard. Restore the remote library first on a new computer.",
+      "required": false,
+      "default": false
+    },
+    {
       "name": "webdavUrl",
       "type": "textfield",
       "title": "WebDAV Backup Folder",
@@ -153,6 +195,32 @@
       "description": "0–100. ElevenLabs gets the remainder. Draw before cache lookup; no cross-provider fallback. Set 50 for an even mix. Defaults to Frdic only until ElevenLabs is configured."
     },
     {
+      "name": "frdicEnglishVoice",
+      "type": "dropdown",
+      "title": "Frdic English Voice",
+      "description": "Voice for English playback through Frdic.",
+      "required": false,
+      "default": "en_uk_female",
+      "data": [
+        {
+          "title": "UK Female",
+          "value": "en_uk_female"
+        },
+        {
+          "title": "UK Male",
+          "value": "en_uk_male"
+        },
+        {
+          "title": "US Female",
+          "value": "en_us_female"
+        },
+        {
+          "title": "US Male",
+          "value": "en_us_male"
+        }
+      ]
+    },
+    {
       "name": "elevenFrenchVoiceId",
       "type": "textfield",
       "title": "ElevenLabs French Voice IDs",
@@ -161,12 +229,27 @@
       "description": "Comma-separated voice IDs; randomly selected, with separate caches per voice."
     },
     {
+      "name": "elevenEnglishVoiceId",
+      "type": "textfield",
+      "title": "ElevenLabs English Voice IDs",
+      "description": "Optional comma-separated English Voice IDs.",
+      "required": false
+    },
+    {
       "name": "elevenModel",
       "type": "textfield",
       "title": "ElevenLabs Model",
       "required": false,
       "default": "eleven_v4",
       "description": "Model ID sent to ElevenLabs; unknown models receive only required fields."
+    },
+    {
+      "name": "elevenSpeed",
+      "type": "textfield",
+      "title": "ElevenLabs Speed",
+      "required": false,
+      "default": "1",
+      "description": "0.7–1.2 for legacy Flash/Turbo/Multilingual models only; omitted for v4/v3."
     },
     {
       "name": "elevenStability",
@@ -185,12 +268,63 @@
       "description": "0–1; omitted for v3."
     },
     {
-      "name": "elevenSpeed",
-      "type": "textfield",
-      "title": "ElevenLabs Speed",
+      "name": "elevenCacheByVoiceId",
+      "type": "checkbox",
+      "title": "ElevenLabs Audio Cache",
+      "label": "Cache separately by Voice ID",
+      "description": "When off, identical effective requests may reuse audio synthesized with another voice.",
       "required": false,
-      "default": "1",
-      "description": "0.7–1.2 for legacy Flash/Turbo/Multilingual models only; omitted for v4/v3."
+      "default": true
+    },
+    {
+      "name": "strictPrivacyChecks",
+      "type": "checkbox",
+      "title": "Pronunciation Privacy",
+      "label": "Apply strict privacy checks to selected text",
+      "description": "Clipboard pronunciation always applies strict checks.",
+      "required": false,
+      "default": true
+    },
+    {
+      "name": "clipboardInputEnabled",
+      "type": "checkbox",
+      "title": "Pronunciation Clipboard Input",
+      "label": "Enable Pronounce (French, Clipboard)",
+      "description": "When off, the command never reads the clipboard. When enabled, accepted text can be sent to the configured speech provider and DeepL if configured.",
+      "required": false,
+      "default": false
+    },
+    {
+      "name": "deepLApiKey",
+      "type": "password",
+      "title": "DeepL API Key",
+      "description": "Optional key for noun lookup and automatic Chinese translation of text read by Pronounce.",
+      "required": false
+    },
+    {
+      "name": "deepLApiPlan",
+      "type": "dropdown",
+      "title": "DeepL API Plan",
+      "description": "Select the plan associated with the key.",
+      "required": false,
+      "default": "free",
+      "data": [
+        {
+          "title": "API Free",
+          "value": "free"
+        },
+        {
+          "title": "API Pro",
+          "value": "pro"
+        }
+      ]
+    },
+    {
+      "name": "translationToastDurationSeconds",
+      "title": "Translation Toast Duration (Seconds)",
+      "description": "Optional. Leave empty for Raycast default behavior. Valid values are integers from 3 to 30.",
+      "type": "textfield",
+      "required": false
     }
   ],
   "scripts": {

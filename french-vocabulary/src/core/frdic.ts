@@ -1,6 +1,11 @@
-export function speechRequest(text: string) {
+export function speechRequest(
+  text: string,
+  language: "fr" | "en" = "fr",
+  voice = "en_uk_female",
+) {
   const url = new URL("https://api.frdic.com/api/v2/speech/speakweb");
-  url.searchParams.set("langid", "fr");
+  url.searchParams.set("langid", language);
+  if (language === "en") url.searchParams.set("voicename", voice);
   url.searchParams.set(
     "txt",
     `QYN${Buffer.from(text, "utf8").toString("base64")}`,
@@ -28,8 +33,10 @@ export async function fetchSpeech(
   text: string,
   fetcher: typeof fetch = fetch,
   cancellation?: AbortSignal,
+  language: "fr" | "en" = "fr",
+  voice?: string,
 ) {
-  let { url, headers } = speechRequest(text);
+  let { url, headers } = speechRequest(text, language, voice);
   const initialOrigin = url.origin;
   const signal = cancellation
     ? AbortSignal.any([cancellation, AbortSignal.timeout(25000)])

@@ -1,5 +1,12 @@
 import { getPreferenceValues } from "@raycast/api";
 export interface Preferences {
+  frdicEnglishVoice?: string;
+  elevenCacheByVoiceId?: boolean;
+  clipboardInputEnabled?: boolean;
+  strictPrivacyChecks?: boolean;
+  translationToastDurationSeconds?: string;
+  deepLApiKey?: string;
+  deepLApiPlan?: "free" | "pro";
   elevenFrenchVoiceId?: string;
   elevenEnglishVoiceId?: string;
   elevenModel?: string;
