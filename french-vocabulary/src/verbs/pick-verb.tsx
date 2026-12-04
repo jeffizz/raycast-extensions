@@ -31,7 +31,11 @@ export function PickVerb({
   initialQuery?: string;
   initialMatches?: VerbMatch[];
   resolveInflected?: boolean;
-  practiceActions?: (infinitive?: string) => ReactElement;
+  practiceActions?: (
+    hasMyVerbs: boolean,
+    infinitive?: string,
+    onPop?: () => void,
+  ) => ReactElement;
 }) {
   const [query, setQuery] = useState(initialQuery);
   const [mine, setMine] = useState<string[]>([]);
@@ -187,6 +191,11 @@ export function PickVerb({
     onPick(randomOf(mine));
   }
 
+  const refreshMine = () => {
+    void loadMine().then(setMine).catch(console.error);
+  };
+  const practice = (infinitive?: string) =>
+    practiceActions?.(mine.length > 0, infinitive, refreshMine);
   const extra = (
     <>
       <Action
@@ -222,9 +231,7 @@ export function PickVerb({
           : "Infinitive, e.g. aller, être, or souvenir"
       }
       isLoading={searching}
-      actions={
-        practiceActions && <ActionPanel>{practiceActions()}</ActionPanel>
-      }
+      actions={practiceActions && <ActionPanel>{practice()}</ActionPanel>}
       searchText={query}
       onSearchTextChange={onSearch}
       selectedItemId={selected}
@@ -245,13 +252,13 @@ export function PickVerb({
               accessories={[{ text: `${counts[name] ?? 0} uses` }]}
               actions={
                 <ActionPanel>
+                  {practice(name)}
                   <Action
-                    title="Open"
+                    title="Open Conjugation Table"
                     icon={Icon.Book}
                     onAction={() => onPick(name)}
                   />
                   {extra}
-                  {practiceActions?.(name)}
                 </ActionPanel>
               }
             />
@@ -271,13 +278,13 @@ export function PickVerb({
                 }
                 actions={
                   <ActionPanel>
+                    {practice(name)}
                     <Action
-                      title="Open"
+                      title="Open Conjugation Table"
                       icon={Icon.Book}
                       onAction={() => onPick(name)}
                     />
                     {extra}
-                    {practiceActions?.(name)}
                   </ActionPanel>
                 }
               />
@@ -289,6 +296,7 @@ export function PickVerb({
               accessories={[{ text: "Edit My Verbs" }]}
               actions={
                 <ActionPanel>
+                  {practice()}
                   <Action.Push
                     title="Edit My Verbs"
                     icon={Icon.Pencil}
@@ -296,7 +304,6 @@ export function PickVerb({
                       <EditMine onSaved={() => void loadMine().then(setMine)} />
                     }
                   />
-                  {practiceActions?.()}
                 </ActionPanel>
               }
             />
@@ -313,6 +320,7 @@ export function PickVerb({
               subtitle={`Form: ${query.trim()}`}
               actions={
                 <ActionPanel>
+                  {practice(match.infinitive)}
                   <Action
                     title="Open Conjugation Table"
                     icon={Icon.Book}
@@ -321,7 +329,6 @@ export function PickVerb({
                     }
                   />
                   {extra}
-                  {practiceActions?.(match.infinitive)}
                 </ActionPanel>
               }
             />
@@ -339,13 +346,13 @@ export function PickVerb({
             accessories={counts[name] ? [{ text: `${counts[name]} uses` }] : []}
             actions={
               <ActionPanel>
+                {practice(name)}
                 <Action
-                  title="Open"
+                  title="Open Conjugation Table"
                   icon={Icon.Book}
                   onAction={() => onPick(name)}
                 />
                 {extra}
-                {practiceActions?.(name)}
               </ActionPanel>
             }
           />
