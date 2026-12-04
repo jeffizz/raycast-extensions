@@ -93,6 +93,18 @@ function ReadingSave({
   const word = data?.words[0];
   const v = item.value;
   const isVocabulary = item.kind === "vocabulary";
+  const addingWord = isVocabulary && !wordId;
+  const collectionRequest = useRef<AbortController>(null);
+  const {
+    data: collections,
+    error: collectionError,
+    isLoading: loadingCollections,
+  } = usePromise(
+    (id: string) =>
+      store.vocabularyCollectionOptions(id, collectionRequest.current?.signal),
+    [expectedLibraryId],
+    { abortable: collectionRequest, execute: addingWord },
+  );
   const equivalentSense = isVocabulary
     ? word?.senses.find((sense) => sameReadingSense(item.value, sense))
     : undefined;
@@ -167,13 +179,20 @@ function ReadingSave({
     setGenerating(false);
     setGenerated(undefined);
   };
-  const submit = async ({ saveExample }: { saveExample?: boolean }) => {
+  const submit = async ({
+    saveExample,
+    vocabularyCollections = [],
+  }: {
+    saveExample?: boolean;
+    vocabularyCollections?: string[];
+  }) => {
     if (
       busy.current ||
       generation.current ||
       isLoading ||
       invalid ||
-      (wordId && !word)
+      (wordId && !word) ||
+      (addingWord && loadingCollections)
     )
       return;
     busy.current = true;
@@ -215,6 +234,13 @@ function ReadingSave({
           title: action + "?",
           message: [
             destination,
+            addingWord && vocabularyCollections.length > 0
+              ? "Vocabulary Collections: " +
+                (collections ?? [])
+                  .filter(({ id }) => vocabularyCollections.includes(id))
+                  .map(({ name }) => name)
+                  .join(", ")
+              : undefined,
             targetSense && [targetSense.pos, targetSense.zh].join(" · "),
             preview?.french,
             preview?.translation,
@@ -247,6 +273,7 @@ function ReadingSave({
           saveExample ? example : undefined,
           expectedLibraryId,
           replacingSense,
+          addingWord ? vocabularyCollections : [],
         );
       } else if (word && data && collocationExample) {
         await saveReadingCollocation(
@@ -280,7 +307,7 @@ function ReadingSave({
       navigationTitle={
         isVocabulary ? "Review Vocabulary" : "Review Collocation"
       }
-      isLoading={isLoading || saving || generating}
+      isLoading={isLoading || loadingCollections || saving || generating}
       actions={
         !invalid ? (
           <ActionPanel>
@@ -321,6 +348,20 @@ function ReadingSave({
       />
       {invalid && (
         <Form.Description text="The destination could not be loaded or has changed. Go back and refresh the local matches." />
+      )}
+      {addingWord && !!collections?.length && (
+        <Form.TagPicker
+          id="vocabularyCollections"
+          title="Vocabulary Collections"
+          placeholder="Optional · Select One or More"
+        >
+          {collections.map(({ id, name }) => (
+            <Form.TagPicker.Item key={id} value={id} title={name} />
+          ))}
+        </Form.TagPicker>
+      )}
+      {addingWord && collectionError && (
+        <Form.Description text="Vocabulary collections could not be loaded. You can still save without a collection." />
       )}
       {!isVocabulary && word && (
         <Form.Description title="Destination Word" text={word.word} />

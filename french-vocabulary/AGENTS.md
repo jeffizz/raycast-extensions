@@ -105,6 +105,8 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
   Rename custom collections atomically while preserving IDs and backing up the updated membership name.
   Keep one history page and one analysis in Node;
   resolve only the bounded candidate headwords and save through targeted, guarded word transactions.
+  New words from reading analyses may join multiple vocabulary collections in the same guarded insert.
+  Load only collection IDs and names for the picker, not the member lists.
   Reading follow-up chat keeps at most 20 turns per saved reading in local SQLite, pruned with its parent.
   Unsaved readings keep their chat only in view state. Keep a 12 KB request budget.
   Show which turns the next explicit send includes. WebDAV reading backups are separate from vocabulary,

@@ -720,11 +720,51 @@ export class Store {
     };
   }
 
-  async insertWordContent(word: Word, libraryId: string, revision: number) {
+  async vocabularyCollectionOptions(libraryId: string, signal?: AbortSignal) {
+    await this.init();
+    const raw = await sqlite(
+      this.path,
+      `
+      SELECT c.value ->> '$.id' AS id, c.value ->> '$.name' AS name
+      FROM meta m, json_each(m.value, '$.settings.collections') c
+      WHERE m.key='header' AND (m.value ->> '$.libraryId')=${sql(libraryId)}
+      ORDER BY c.key;`,
+      true,
+      "json",
+      { signal, maxBytes: 512_000 },
+    );
+    return JSON.parse(raw || "[]") as { id: string; name: string }[];
+  }
+
+  async insertWordContent(
+    word: Word,
+    libraryId: string,
+    revision: number,
+    collectionIds: readonly string[] = [],
+  ) {
     await this.init();
     const candidate = emptyLibrary();
     candidate.words = [word];
     validateLibrary(candidate);
+    const ids = [...new Set(collectionIds)];
+    const memberships = ids.length
+      ? `
+      CREATE TEMP TABLE collection_guard(ok INTEGER CONSTRAINT collection_exists CHECK(ok=1));
+      INSERT INTO collection_guard SELECT count(*)=${ids.length}
+      FROM meta m, json_each(m.value,'$.settings.collections') c
+      WHERE m.key='header' AND (c.value ->> '$.id') IN (${ids.map(sql).join(",")});
+      ${ids
+        .map(
+          (id) => `
+        UPDATE meta SET value=json_insert(value, (
+          SELECT c.fullkey || '.wordIds[#]' FROM json_each(meta.value,'$.settings.collections') c
+          WHERE (c.value ->> '$.id')=${sql(id)}
+        ), ${sql(word.id)}) WHERE key='header';
+      `,
+        )
+        .join("")}
+    `
+      : "";
     try {
       await sqlite(
         this.path,
@@ -736,10 +776,15 @@ export class Store {
           AND json_extract(value,'$.revision')=${sql(String(revision))}+0
         ));
         INSERT INTO words VALUES(${sql(word.id)},${sql(word.word)},${+word.archived},${+word.practice},${sql(word.familiarity)},${sql(word.updatedAt)},${sql(JSON.stringify(word))});
+        ${memberships}
         UPDATE meta SET value=json_set(value,'$.revision',json_extract(value,'$.revision')+1) WHERE key='header';
         COMMIT;`,
       );
     } catch (error) {
+      if (String(error).includes("collection_exists"))
+        throw Error(
+          "A selected vocabulary collection no longer exists. Reopen the review.",
+        );
       if (String(error).includes("CHECK constraint"))
         throw Error(
           "Library changed. Refresh the reading results and try again.",

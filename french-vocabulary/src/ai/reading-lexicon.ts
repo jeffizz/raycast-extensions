@@ -147,6 +147,7 @@ export async function saveReadingVocabulary(
   example?: ReadingExample,
   expectedLibraryId?: string,
   replaceSense = false,
+  collectionIds: readonly string[] = [],
 ) {
   const spelling = canonical(item.headword);
   const options = {
@@ -169,7 +170,12 @@ export async function saveReadingVocabulary(
     saveAI(draft, options);
     const word = draft.words[0];
     if (example) addExample(word, word.senses[0].id, example);
-    await store.insertWordContent(word, lookup.libraryId, lookup.revision);
+    await store.insertWordContent(
+      word,
+      lookup.libraryId,
+      lookup.revision,
+      collectionIds,
+    );
     return;
   }
   const { snapshot, libraryId, senseId } = target;

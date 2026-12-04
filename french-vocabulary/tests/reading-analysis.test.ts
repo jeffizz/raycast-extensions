@@ -715,6 +715,14 @@ test("reading saves match the contextual sense, guard archives, and preserve col
     const annotated = newWord("occuper (s')", candidateSense(candidate));
     await store.mutate((lib) => {
       lib.words.push(archived, annotated);
+      lib.settings = {
+        ...lib.settings,
+        collections: [
+          { id: "a", name: "First", wordIds: [annotated.id] },
+          { id: "b", name: "Second", wordIds: [] },
+          { id: "c", name: "Unselected", wordIds: [] },
+        ],
+      };
     });
     const initial = await lookupReadingWords(store, [
       "parler",
@@ -739,13 +747,47 @@ test("reading saves match the contextual sense, guard archives, and preserve col
       ),
       /matching word may already exist/,
     );
-    await saveReadingVocabulary(store, candidate, source, undefined, example);
+    assert.deepEqual(
+      await store.vocabularyCollectionOptions(initial.libraryId),
+      [
+        { id: "a", name: "First" },
+        { id: "b", name: "Second" },
+        { id: "c", name: "Unselected" },
+      ],
+    );
+    await assert.rejects(
+      saveReadingVocabulary(
+        store,
+        candidate,
+        source,
+        undefined,
+        example,
+        initial.libraryId,
+        false,
+        ["a", "missing"],
+      ),
+      /collection no longer exists/,
+    );
+    await saveReadingVocabulary(
+      store,
+      candidate,
+      source,
+      undefined,
+      example,
+      initial.libraryId,
+      false,
+      ["a", "b", "b"],
+    );
     const found = await lookupReadingWords(store, ["parler"]);
     const matching = found.byHeadword.get("parler")!;
     assert.equal(readingWordStatus(candidate, matching, false), "Saved Sense");
     const lookup = await store.loadWordContent(matching[0].id);
     const word = lookup.words[0];
     const senseId = word.senses[0].id;
+    assert.deepEqual(
+      lookup.settings?.collections?.map(({ wordIds }) => wordIds),
+      [[annotated.id, word.id], [word.id], []],
+    );
     assert.equal(word.examples[0].senseId, senseId);
     assert.deepEqual(
       {
