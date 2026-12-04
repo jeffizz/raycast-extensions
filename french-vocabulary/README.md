@@ -12,7 +12,7 @@ Run the migrated regression suites from this directory with `for test in tests/b
 
 **Pronounce (French, Selection)** and **Pronounce (English, Selection)** only read the selection. **Pronounce (French, Clipboard)** is off by default; enable **Pronunciation Clipboard Input** to use it. Clipboard input always undergoes strict local screening, even when selection privacy checks are disabled. Checks are heuristic, not a guarantee. Pronounce accepts up to 250 characters. With a DeepL key configured, accepted text is also sent to DeepL for a Chinese translation, independently of audio playback and audio cache hits. Leave the key empty to skip translation. No translation toggle is required. Optionally set **Translation Toast Duration (Seconds)** to an integer from 3 to 30; leave it blank for Raycast’s default.
 
-Online speech uses the configured Frdic percentage through 175 characters and ElevenLabs above 175, without provider fallback. French and English have separate voice settings. All tools use the same disk audio cache when the effective provider, language, text, and synthesis parameters match. ElevenLabs caches separately by Voice ID by default; turning that off may reuse audio from a previous voice. Cached audio is not encrypted or backed up to WebDAV. Run **Clear Audio Cache** to clear it with confirmation. Re-enter DeepL settings at extension scope and reassign shortcuts when migrating; old standalone credentials and cache files are not imported.
+Online speech uses the configured Frdic percentage through 175 characters and ElevenLabs above 175, without provider fallback. French and English have separate voice settings. All tools use the same disk audio cache when the effective provider, language, text, and synthesis parameters match. ElevenLabs caches separately by Voice ID by default; turning that off may reuse audio from a previous voice. Cached audio is not encrypted or backed up to WebDAV. Open **Vocabulary Dashboard → Pronunciation → Clear Audio Cache** to clear it with confirmation. Re-enter DeepL settings at extension scope and reassign shortcuts when migrating; old standalone credentials and cache files are not imported.
 
 ## Verb tools
 
@@ -209,7 +209,7 @@ ElevenLabs pause references: [official pause/SSML compatibility](https://elevenl
 * Frdic requires no account token, speech authorization mode, voice, or speed setting. ElevenLabs has its own keys and synthesis preferences.
 * HTTPS audio redirects are handled with an upper bound; insecure redirects are rejected. The Frdic referer is not forwarded across origins.
 * Downloads have a 20 MB limit and audio validation. HTTP/network/non-audio errors never include response bodies.
-* The local cache is keyed by anonymous endpoint version and text. Dashboard → Clear Audio Cache removes it.
+* The local cache is keyed by anonymous endpoint version and text. Dashboard → Pronunciation → Clear Audio Cache removes it.
 
 All pronunciation uses weighted random Frdic / ElevenLabs selection, before cache lookup. **Frdic Probability (%)** is 0–100 (default 100 for backward compatibility); ElevenLabs gets the remainder. The ratio is probabilistic per pronunciation sequence, not an exact quota. A word and its article phrases use one provider/voice and one combined synthesis payload (key retries may still issue further attempts). Random mode never falls back across providers.
 

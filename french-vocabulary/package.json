@@ -100,12 +100,6 @@
       "mode": "view"
     },
     {
-      "name": "clear-audio-cache",
-      "title": "Clear Audio Cache",
-      "description": "Clear the shared Frdic and ElevenLabs audio cache for all commands",
-      "mode": "no-view"
-    },
-    {
       "name": "pronounce",
       "title": "Pronounce (French, Selection)",
       "description": "Pronounce selected French text",

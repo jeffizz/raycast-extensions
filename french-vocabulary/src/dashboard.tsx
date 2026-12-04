@@ -380,11 +380,6 @@ export default function Dashboard() {
                 style={Action.Style.Destructive}
                 onAction={() => push(<ResetLibrary onReset={reload} />)}
               />
-
-              <Action
-                title="Clear Audio Cache"
-                onAction={() => run(clearPronunciationCache)}
-              />
             </ActionPanel>
           }
         />
@@ -480,6 +475,23 @@ export default function Dashboard() {
                 title="Open Pronunciation Preferences"
                 icon={Icon.Gear}
                 onAction={openExtensionPreferences}
+              />
+            </ActionPanel>
+          }
+        />
+        <List.Item
+          title="Clear Audio Cache"
+          icon={Icon.Trash}
+          detail={
+            <List.Item.Detail markdown="Clear the shared Frdic and ElevenLabs audio cache. Vocabulary, settings, and backups are unchanged." />
+          }
+          actions={
+            <ActionPanel>
+              <Action
+                title="Clear Audio Cache"
+                icon={Icon.Trash}
+                style={Action.Style.Destructive}
+                onAction={() => run(clearPronunciationCache)}
               />
             </ActionPanel>
           }
