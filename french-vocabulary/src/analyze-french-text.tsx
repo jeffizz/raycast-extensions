@@ -153,11 +153,15 @@ function CollectionOverviewPage({
     { abortable },
   );
   const current = data?.page === page ? data : undefined;
+  const range = current?.rows.length
+    ? `Showing ${current.offset + 1}–${current.offset + current.rows.length} of ${current.total}`
+    : undefined;
   const pages = (
     <>
       {page > 0 && (
         <Action
           title="Previous Page"
+          shortcut={{ modifiers: ["cmd", "shift"], key: "arrowLeft" }}
           onAction={() => {
             setSelected(undefined);
             setPage(page - 1);
@@ -167,6 +171,7 @@ function CollectionOverviewPage({
       {current?.hasNext && (
         <Action
           title="Next Page"
+          shortcut={{ modifiers: ["cmd", "shift"], key: "arrowRight" }}
           onAction={() => {
             setSelected(undefined);
             setPage(page + 1);
@@ -215,7 +220,8 @@ function CollectionOverviewPage({
         isLoading={isLoading}
         markdown={
           current
-            ? collectionReviewMarkdown(kind, current.rows)
+            ? (range ? `${range}\n\n` : "") +
+              collectionReviewMarkdown(kind, current.rows)
             : error
               ? "Could not load this collection."
               : ""
@@ -231,7 +237,7 @@ function CollectionOverviewPage({
     );
   return (
     <List
-      navigationTitle={title}
+      navigationTitle={range ? `${title} · ${range}` : title}
       isLoading={isLoading}
       isShowingDetail
       filtering={false}

@@ -241,20 +241,32 @@ export class ReadingHistory {
       : kind === "collocations"
         ? "item.value ->> '$.meaning'"
         : "item.value ->> '$.zh'";
+    const count = texts
+      ? "count(*)"
+      : `coalesce(sum(json_array_length(r.data, '$.analysis.${kind}')), 0)`;
     const raw = await sqlite(
       this.path,
       `
+      WITH page_rows AS (
       SELECT r.id, ${texts ? "0" : "item.key"} AS position, ${title} AS title,
         ${gloss} AS gloss, r.excerpt AS source
       FROM readings r ${texts ? "" : `JOIN json_each(r.data, '$.analysis.${kind}') item`}
       WHERE (${collectionKey})=${sql(id)}
-      ORDER BY r.at, r.id, position LIMIT ${READING_HISTORY_PAGE + 1} OFFSET ${offset};
+      ORDER BY r.at, r.id, position LIMIT ${READING_HISTORY_PAGE} OFFSET ${offset}
+      )
+      SELECT (SELECT ${count} FROM readings r WHERE (${collectionKey})=${sql(id)}) AS total,
+        (SELECT json_group_array(json_object('id', id, 'position', position, 'title', title,
+          'gloss', gloss, 'source', source)) FROM page_rows) AS rows;
     `,
       true,
       "json",
       { signal, maxBytes: 512_000 },
     );
-    const rows = JSON.parse(raw || "[]") as {
+    const [{ total, rows }] = JSON.parse(raw) as {
+      total: number;
+      rows: string;
+    }[];
+    const items = JSON.parse(rows) as {
       id: string;
       position: number;
       title: string;
@@ -263,8 +275,10 @@ export class ReadingHistory {
     }[];
     return {
       page,
-      rows: rows.slice(0, READING_HISTORY_PAGE),
-      hasNext: rows.length > READING_HISTORY_PAGE,
+      offset,
+      total,
+      rows: items,
+      hasNext: offset + items.length < total,
     };
   }
 

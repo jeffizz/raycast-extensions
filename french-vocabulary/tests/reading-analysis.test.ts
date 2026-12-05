@@ -628,6 +628,20 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
       ),
       analysis.collocations.map(({ pattern }) => pattern),
     );
+    const firstPage = await local.collectionContent(
+      collectionId,
+      "collocations",
+      0,
+    );
+    assert.equal(firstPage.total, analysis.collocations.length);
+    const emptyPage = await local.collectionContent(
+      collectionId,
+      "collocations",
+      1,
+    );
+    assert.equal(emptyPage.total, firstPage.total);
+    assert.deepEqual(emptyPage.rows, []);
+    assert.equal(emptyPage.hasNext, false);
     assert.equal((await backupReadings(local, config)).uploaded, 1);
     const name = readingBackupName(record.id);
     assert.ok(files.has(`/dav/analysis-history/v1/${name}`));
