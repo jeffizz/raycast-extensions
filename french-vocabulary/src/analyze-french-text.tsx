@@ -13,7 +13,7 @@ import {
 import { useLocalStorage, usePromise } from "@raycast/utils";
 import { useEffect, useRef, useState } from "react";
 import {
-  readingExample,
+  readingSourcePair,
   inspectReadingInput,
   READING_MAX_BYTES,
 } from "./ai/reading-analysis";
@@ -259,11 +259,9 @@ function CollectionOverviewPage({
         throw Error(
           "This analysis changed. Refresh the collection and try again.",
         );
-      const example = readingExample(record.text, record.analysis, item);
       return {
         key: rowId({ id, position }),
-        french: example?.french ?? record.text,
-        translation: example?.translation ?? record.analysis.translation,
+        ...readingSourcePair(record.text, record.analysis, item),
       };
     },
     [

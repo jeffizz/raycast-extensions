@@ -25,6 +25,7 @@ import {
 import {
   isBasicReadingWord,
   readingExample,
+  readingSourcePair,
   formatReadingIPA,
   readingQuoteMatch,
   readingQuoteOccurs,
@@ -843,6 +844,7 @@ function ReadingResultView({
                   data.limited,
                 )
               : "Local Status Unavailable";
+            const source = readingSourcePair(record.text, analysis, item);
             return (
               <List.Item
                 key={index}
@@ -860,7 +862,14 @@ function ReadingResultView({
                   },
                 ]}
                 detail={
-                  <List.Item.Detail markdown={readingVocabularyDetail(item)} />
+                  <List.Item.Detail
+                    markdown={[
+                      readingVocabularyDetail(item),
+                      "---",
+                      md(source.french),
+                      md(source.translation),
+                    ].join("\n\n")}
+                  />
                 }
                 actions={
                   <ActionPanel>
@@ -879,8 +888,8 @@ function ReadingResultView({
             const active = data?.byHeadword
               .get(item.headword)
               ?.some((word) => !word.archived);
-            const example = readingExample(record.text, analysis, item);
-            const original = example?.french ?? record.text;
+            const source = readingSourcePair(record.text, analysis, item);
+            const original = source.french;
             const highlighted = readingQuoteMatch(original, item.quote);
             const excerpt = highlighted
               ? md(original.slice(0, highlighted.index)) +
@@ -893,7 +902,7 @@ function ReadingResultView({
               ? "Local Status Unavailable"
               : !active
                 ? "No Active Destination"
-                : !example
+                : !source.verifiedSentence
                   ? "AI Example Available · No Verified Original"
                   : "Review Destination Sense";
             return (
@@ -913,6 +922,7 @@ function ReadingResultView({
                       `(${md(item.usage)})`,
                       "---",
                       excerpt,
+                      md(source.translation),
                     ].join("\n\n")}
                   />
                 }

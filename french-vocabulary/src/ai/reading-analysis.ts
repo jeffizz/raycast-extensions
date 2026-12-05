@@ -247,3 +247,16 @@ export function readingExample(
     return;
   return { french, translation };
 }
+
+export function readingSourcePair(
+  text: string,
+  analysis: ReadingAnalysis,
+  item: { quote: string; sentence: number },
+) {
+  const example = readingExample(text, analysis, item);
+  return {
+    french: example?.french ?? text,
+    translation: example?.translation ?? analysis.translation,
+    verifiedSentence: !!example,
+  };
+}
