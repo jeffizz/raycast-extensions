@@ -115,8 +115,8 @@ function NewCollection({
 
 const overviewTitles: Record<CollectionContent, string> = {
   texts: "All Originals and Translations",
-  collocations: "All Collocations in This Collection",
-  vocabulary: "All Recommended Vocabulary in This Collection",
+  collocations: "All Collocations",
+  vocabulary: "All Recommended Vocabulary",
 };
 
 function CollectionOverview({
@@ -239,14 +239,22 @@ function CollectionOverviewPage({
     JSON.stringify([row.id, row.position]);
   const selectedId = selected ?? (current?.rows[0] && rowId(current.rows[0]));
   const sourceRow =
-    kind === "vocabulary" && !markdownLayout
+    kind !== "texts" && !markdownLayout
       ? current?.rows.find((row) => rowId(row) === selectedId)
       : undefined;
   const sourceAbort = useRef<AbortController>(null);
   const source = usePromise(
-    async (id: string, position: number, candidate: string) => {
+    async (
+      id: string,
+      position: number,
+      candidate: string,
+      view: CollectionContent,
+    ) => {
       const record = await history.read(id, sourceAbort.current?.signal);
-      const item = record.analysis.vocabulary[position];
+      const item =
+        view === "collocations"
+          ? record.analysis.collocations[position]
+          : record.analysis.vocabulary[position];
       if (!item || JSON.stringify(item) !== candidate)
         throw Error(
           "This analysis changed. Refresh the collection and try again.",
@@ -262,6 +270,7 @@ function CollectionOverviewPage({
       sourceRow?.id ?? "",
       sourceRow?.position ?? 0,
       JSON.stringify(sourceRow?.candidate ?? null),
+      kind,
     ],
     { abortable: sourceAbort, execute: !!sourceRow },
   );
@@ -418,9 +427,14 @@ function CollectionOverviewPage({
         const detail =
           id !== selectedId
             ? ""
-            : item?.kind === "vocabulary"
+            : item
               ? [
-                  readingVocabularyDetail(item.value),
+                  item.kind === "vocabulary"
+                    ? readingVocabularyDetail(item.value)
+                    : [row.title, row.gloss]
+                        .filter(Boolean)
+                        .map(md)
+                        .join("\n\n"),
                   "---",
                   ...(source.data?.key === id
                     ? [md(source.data.french), md(source.data.translation)]
@@ -443,6 +457,7 @@ function CollectionOverviewPage({
             key={id}
             id={id}
             title={summary(row.title).slice(0, 240)}
+            subtitle={item?.kind === "vocabulary" ? item.value.pos : undefined}
             accessories={
               status
                 ? [
