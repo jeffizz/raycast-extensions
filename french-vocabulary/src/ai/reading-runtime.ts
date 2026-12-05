@@ -1,5 +1,5 @@
 import { confirmAlert, environment } from "@raycast/api";
-import { generate, getConfig } from "./client";
+import { generate, getConfig, type AIConfig } from "./client";
 import { providers } from "./core";
 import { inspectReadingInput } from "./reading-analysis";
 import { preferences, webdavConfig } from "../runtime";
@@ -11,10 +11,11 @@ export const readingHistory = new ReadingHistory(environment.supportPath);
 export async function requestReadingAnalysis(
   text: string,
   signal: AbortSignal,
+  override?: AIConfig,
 ) {
   const input = inspectReadingInput(text);
   if (!input.sentences) throw Error(input.error);
-  const config = await getConfig();
+  const config = override ?? (await getConfig());
   const provider =
     config.connection === "codex" ? "Codex CLI" : providers[config.provider];
   if (

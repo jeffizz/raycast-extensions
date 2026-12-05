@@ -33,25 +33,26 @@ export type GenerationBackend = (
   force?: boolean,
 ) => Promise<AIResult>;
 export async function getConfig(): Promise<AIConfig> {
-  if (
-    (await LocalStorage.getItem<string>("vocabulary-ai-connection-v1")) ===
+  return (await LocalStorage.getItem<string>("vocabulary-ai-connection-v1")) ===
     "codex"
-  ) {
-    const cliPath = await LocalStorage.getItem<string>(
-      "vocabulary-codex-path-v1",
-    );
-    const model = (
-      await LocalStorage.getItem<string>("vocabulary-codex-model-v1")
-    )?.trim();
-    return {
-      connection: "codex",
-      provider: "openai",
-      model: model || "CLI default",
-      key: "",
-      cliPath,
-    };
-  }
-  return getAPIConfig();
+    ? getCodexConfig()
+    : getAPIConfig();
+}
+
+export async function getCodexConfig(): Promise<AIConfig> {
+  const cliPath = await LocalStorage.getItem<string>(
+    "vocabulary-codex-path-v1",
+  );
+  const model = (
+    await LocalStorage.getItem<string>("vocabulary-codex-model-v1")
+  )?.trim();
+  return {
+    connection: "codex",
+    provider: "openai",
+    model: model || "CLI default",
+    key: "",
+    cliPath,
+  };
 }
 export async function getAPIConfig(): Promise<AIConfig> {
   const raw = await LocalStorage.getItem<string>("vocabulary-ai-config-v1");

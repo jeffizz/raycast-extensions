@@ -1,4 +1,5 @@
 import { Action, ActionPanel, List, useNavigation } from "@raycast/api";
+import { useState, type ReactNode } from "react";
 import { Provider } from "./core";
 import { ModelOption, modelAssessment } from "./model-catalog";
 
@@ -12,12 +13,25 @@ export function ModelPicker({
   models,
   provider,
   onChoose,
+  initialModel,
+  navigationTitle = "Choose Learning Model",
+  actionTitle = "Use Model",
+  isLoading,
+  searchBarAccessory,
+  extraActions,
 }: {
   models: ModelOption[];
   provider: Provider;
   onChoose: (id: string) => void;
+  initialModel?: string;
+  navigationTitle?: string;
+  actionTitle?: string;
+  isLoading?: boolean;
+  searchBarAccessory?: List.Props["searchBarAccessory"];
+  extraActions?: ReactNode;
 }) {
   const { pop } = useNavigation();
+  const [selected, setSelected] = useState(initialModel);
   const pricing = (
     <Action.OpenInBrowser
       title="Open Official Pricing"
@@ -26,9 +40,24 @@ export function ModelPicker({
   );
   return (
     <List
-      navigationTitle="Choose Learning Model"
+      navigationTitle={navigationTitle}
+      isLoading={isLoading}
+      selectedItemId={selected}
+      onSelectionChange={
+        initialModel
+          ? (id) => {
+              if (id) setSelected(id);
+            }
+          : undefined
+      }
+      searchBarAccessory={searchBarAccessory}
       searchBarPlaceholder="Search catalog models…"
-      actions={<ActionPanel>{pricing}</ActionPanel>}
+      actions={
+        <ActionPanel>
+          {extraActions}
+          {pricing}
+        </ActionPanel>
+      }
     >
       <List.EmptyView
         title="No Models Available"
@@ -38,6 +67,7 @@ export function ModelPicker({
         {[...models]
           .sort(
             (a, b) =>
+              Number(b.id === initialModel) - Number(a.id === initialModel) ||
               modelAssessment(a).rank - modelAssessment(b).rank ||
               a.id.localeCompare(b.id),
           )
@@ -46,9 +76,13 @@ export function ModelPicker({
             return (
               <List.Item
                 key={model.id}
+                id={model.id}
                 title={model.id}
                 subtitle={assessment.reason}
                 accessories={[
+                  ...(model.id === initialModel
+                    ? [{ text: "Configured Model" }]
+                    : []),
                   {
                     text: assessment.blocked
                       ? "Incompatible"
@@ -61,13 +95,14 @@ export function ModelPicker({
                   <ActionPanel>
                     {!assessment.blocked && (
                       <Action
-                        title="Use Model"
+                        title={actionTitle}
                         onAction={() => {
                           onChoose(model.id);
                           pop();
                         }}
                       />
                     )}
+                    {extraActions}
                     {pricing}
                   </ActionPanel>
                 }

@@ -12,7 +12,8 @@ import {
 } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
 import { useEffect, useRef, useState } from "react";
-import { generate, getConfig } from "./client";
+import { generate, getConfig, type AIConfig } from "./client";
+import { ReanalysisModelPicker } from "./reanalysis-model-picker";
 import { VocabularyList } from "../browse";
 import { md } from "../core/presentation";
 import { autoBackup, report, store } from "../runtime";
@@ -563,13 +564,14 @@ export function ReadingResults({
   record: ReadingRecord;
   onChanged?: () => void;
 }) {
-  const { pop } = useNavigation();
+  const { pop, push } = useNavigation();
+  const choosingModel = useRef(false);
   const deleting = useRef(false);
   const [record, setRecord] = useState(initialRecord);
   const [reanalysing, setReanalysing] = useState(false);
   const request = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => request.current?.abort(), []);
-  const reanalyse = async () => {
+  const reanalyse = async (config: AIConfig) => {
     if (request.current || deleting.current) return;
     const controller = new AbortController();
     request.current = controller;
@@ -578,6 +580,7 @@ export function ReadingResults({
       const generated = await requestReadingAnalysis(
         record.text,
         controller.signal,
+        config,
       );
       if (!generated) return;
       let next: ReadingRecord = generated;
@@ -593,6 +596,23 @@ export function ReadingResults({
     } finally {
       request.current = undefined;
       setReanalysing(false);
+    }
+  };
+  const chooseReanalysisModel = async () => {
+    if (choosingModel.current || request.current || deleting.current) return;
+    choosingModel.current = true;
+    try {
+      const config = await getConfig();
+      push(
+        <ReanalysisModelPicker
+          active={config}
+          onChoose={(choice) => void reanalyse(choice)}
+        />,
+      );
+    } catch (error) {
+      await report(error);
+    } finally {
+      choosingModel.current = false;
     }
   };
   const deleteAnalysis = async () => {
@@ -626,7 +646,7 @@ export function ReadingResults({
       key={record.revision ?? (record.id || record.at)}
       record={record}
       reanalysing={reanalysing}
-      onReanalyse={reanalyse}
+      onReanalyse={chooseReanalysisModel}
       onDelete={deleteAnalysis}
       onCancel={() => request.current?.abort()}
     />
