@@ -78,7 +78,6 @@ export function ModelPicker({
                 key={model.id}
                 id={model.id}
                 title={model.id}
-                subtitle={assessment.reason}
                 accessories={[
                   ...(model.id === initialModel
                     ? [{ text: "Configured Model" }]

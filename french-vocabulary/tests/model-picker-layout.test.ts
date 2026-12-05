@@ -9,7 +9,9 @@ test("model selection is a compact full-width list with official pricing access"
   assert.ok(!source.includes("isShowingDetail"));
   assert.ok(!source.includes("List.Item.Detail"));
   assert.ok(source.includes('title="Open Official Pricing"'));
-  assert.ok(source.includes("assessment.reason"));
+  assert.ok(!source.includes("subtitle="));
+  assert.ok(source.includes("accessories="));
+  assert.ok(source.includes('"Suggested"'));
   assert.ok(source.includes("modelAssessment"));
   assert.ok(!source.includes("generate("));
   assert.ok(!source.includes("autoAnalyze"));

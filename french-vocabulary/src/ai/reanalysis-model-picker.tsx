@@ -26,6 +26,7 @@ export function ReanalysisModelPicker({
   const [provider, setProvider] = useState<Connection>(
     active.connection === "codex" ? "codex" : active.provider,
   );
+  const [switchedConnection, setSwitchedConnection] = useState(false);
   const { data, isLoading } = usePromise(async () => {
     const [raw, savedAPI, savedCLI] = await Promise.all([
       LocalStorage.getItem<string>("vocabulary-ai-providers-v1"),
@@ -54,7 +55,9 @@ export function ReanalysisModelPicker({
         tooltip="AI Connection"
         value={provider}
         onChange={(id) => {
-          if (options.includes(id as Connection)) setProvider(id as Connection);
+          if (id === provider || !options.includes(id as Connection)) return;
+          setSwitchedConnection(true);
+          setProvider(id as Connection);
         }}
       >
         {options.map((id) => (
@@ -73,6 +76,7 @@ export function ReanalysisModelPicker({
     return config ? (
       <ReanalysisCLI
         config={config}
+        initialModel={switchedConnection ? "CLI default" : config.model}
         onChoose={onChoose}
         providerDropdown={dropdown}
       />
@@ -108,16 +112,17 @@ export function ReanalysisModelPicker({
 
 function ReanalysisCLI({
   config,
+  initialModel,
   onChoose,
   providerDropdown,
 }: {
   config: AIConfig;
+  initialModel: string;
   onChoose: (config: AIConfig) => void;
   providerDropdown?: List.Props["searchBarAccessory"];
 }) {
   const { pop } = useNavigation();
   const [custom, setCustom] = useState(false);
-  const [selected, setSelected] = useState(config.model);
   const submit = (model: string) => {
     pop();
     onChoose({ ...config, model });
@@ -162,46 +167,42 @@ function ReanalysisCLI({
     );
   }
 
-  const models = [...new Set([config.model, "CLI default"])];
+  const alternate =
+    initialModel === "CLI default" ? config.model : "CLI default";
   return (
     <List
       navigationTitle="Reanalyze Original Text · Codex CLI"
       searchBarAccessory={providerDropdown}
-      selectedItemId={selected}
-      onSelectionChange={(id) => {
-        if (id) setSelected(id);
-      }}
+      filtering={false}
+      selectedItemId="cli-model"
     >
-      {models.map((model) => (
-        <List.Item
-          key={model}
-          id={model}
-          title={model === "CLI default" ? "CLI Default" : model}
-          accessories={
-            model === config.model ? [{ text: "Configured Model" }] : []
-          }
-          actions={
-            <ActionPanel>
-              <Action
-                title="Reanalyze with This Model"
-                onAction={() => submit(model)}
-              />
-              <Action
-                title="Enter Model ID"
-                icon={Icon.Pencil}
-                onAction={() => setCustom(true)}
-              />
-            </ActionPanel>
-          }
-        />
-      ))}
       <List.Item
-        id="custom"
-        title="Enter Model ID"
-        icon={Icon.Pencil}
+        id="cli-model"
+        title={initialModel === "CLI default" ? "CLI Default" : initialModel}
+        accessories={
+          initialModel === config.model ? [{ text: "Configured Model" }] : []
+        }
         actions={
           <ActionPanel>
-            <Action title="Enter Model ID" onAction={() => setCustom(true)} />
+            <Action
+              title="Reanalyze with This Model"
+              onAction={() => submit(initialModel)}
+            />
+            {alternate !== initialModel && (
+              <Action
+                title={
+                  alternate === "CLI default"
+                    ? "Use CLI Default"
+                    : "Use Configured Model"
+                }
+                onAction={() => submit(alternate)}
+              />
+            )}
+            <Action
+              title="Enter Model ID"
+              icon={Icon.Pencil}
+              onAction={() => setCustom(true)}
+            />
           </ActionPanel>
         }
       />
