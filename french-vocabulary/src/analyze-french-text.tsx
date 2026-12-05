@@ -856,7 +856,7 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
     <>
       {!current.rows.length && page === 0 && (
         <Action
-          title="Find or Analyze Text"
+          title="Analyze Text"
           icon={Icon.Stars}
           onAction={() => analyze()}
         />
@@ -869,10 +869,12 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
           onAction={() => analyze(TEMPORARY_ANALYSES)}
         />
       )}
-      <Action
-        title="Analyze as New"
-        onAction={() => analyze(activeId, false)}
-      />
+      {current.rows.length > 0 && (
+        <Action
+          title="Analyze as New"
+          onAction={() => analyze(activeId, false)}
+        />
+      )}
     </>
   ) : null;
   const refreshCollectionName = (renamed: AnalysisCollection) => {
