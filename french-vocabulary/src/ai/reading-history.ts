@@ -249,14 +249,14 @@ export class ReadingHistory {
       `
       WITH page_rows AS (
       SELECT r.id, ${texts ? "0" : "item.key"} AS position, ${title} AS title,
-        ${gloss} AS gloss, r.excerpt AS source
+        ${gloss} AS gloss, r.excerpt AS source, ${texts ? "NULL" : "item.value"} AS candidate
       FROM readings r ${texts ? "" : `JOIN json_each(r.data, '$.analysis.${kind}') item`}
       WHERE (${collectionKey})=${sql(id)}
       ORDER BY r.at, r.id, position LIMIT ${READING_HISTORY_PAGE} OFFSET ${offset}
       )
       SELECT (SELECT ${count} FROM readings r WHERE (${collectionKey})=${sql(id)}) AS total,
         (SELECT json_group_array(json_object('id', id, 'position', position, 'title', title,
-          'gloss', gloss, 'source', source)) FROM page_rows) AS rows;
+          'gloss', gloss, 'source', source, 'candidate', json(candidate))) FROM page_rows) AS rows;
     `,
       true,
       "json",
@@ -272,6 +272,10 @@ export class ReadingHistory {
       title: string;
       gloss: string;
       source: string;
+      candidate:
+        | ReadingAnalysis["vocabulary"][number]
+        | ReadingAnalysis["collocations"][number]
+        | null;
     }[];
     return {
       page,

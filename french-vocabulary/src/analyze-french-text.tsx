@@ -26,8 +26,14 @@ import {
   readingHistory as history,
   requestReadingAnalysis,
 } from "./ai/reading-runtime";
-import { ReadingResults } from "./ai/reading-review";
-import { report } from "./runtime";
+import {
+  canReviewReadingItem,
+  openReadingSave,
+  ReadingResults,
+  type Item,
+} from "./ai/reading-review";
+import { lookupReadingWords, readingWordStatus } from "./ai/reading-lexicon";
+import { report, store } from "./runtime";
 import { md } from "./core/presentation";
 import { collectionReviewMarkdown } from "./ai/collection-review-markdown";
 
@@ -153,6 +159,49 @@ function CollectionOverviewPage({
     { abortable },
   );
   const current = data?.page === page ? data : undefined;
+  const { push } = useNavigation();
+  const itemFor = (
+    row: NonNullable<typeof current>["rows"][number],
+  ): Item | undefined => {
+    const candidate = row.candidate;
+    if (!candidate) return;
+    return "pattern" in candidate
+      ? { kind: "collocation", value: candidate }
+      : { kind: "vocabulary", value: candidate };
+  };
+  const heads = [
+    ...new Set(
+      current?.rows.flatMap(({ candidate }) =>
+        candidate ? [candidate.headword] : [],
+      ),
+    ),
+  ];
+  const matchAbort = useRef<AbortController>(null);
+  const matches = usePromise(
+    async (keys: string[]) => {
+      const groups: Awaited<ReturnType<typeof lookupReadingWords>>[] = [];
+      for (let i = 0; i < keys.length; i += 14) {
+        matchAbort.current?.signal.throwIfAborted();
+        groups.push(
+          await lookupReadingWords(
+            store,
+            keys.slice(i, i + 14),
+            matchAbort.current?.signal,
+          ),
+        );
+      }
+      return { keys, groups };
+    },
+    [heads],
+    {
+      abortable: matchAbort,
+      execute: !markdownLayout && !loadingLayout && heads.length > 0,
+    },
+  );
+  const refreshMatches = async () => {
+    await matches.revalidate();
+  };
+  const openingReview = useRef(false);
   const range = current?.rows.length
     ? `Showing ${current.offset + 1}–${current.offset + current.rows.length} of ${current.total}`
     : undefined;
@@ -220,8 +269,15 @@ function CollectionOverviewPage({
         isLoading={isLoading}
         markdown={
           current
-            ? (range ? `${range}\n\n` : "") +
-              collectionReviewMarkdown(kind, current.rows)
+            ? [
+                range,
+                kind !== "texts" && current.rows.length
+                  ? "Use List View from Actions (⌘K) to check local matches and save items."
+                  : undefined,
+                collectionReviewMarkdown(kind, current.rows),
+              ]
+                .filter(Boolean)
+                .join("\n\n")
             : error
               ? "Could not load this collection."
               : ""
@@ -266,6 +322,64 @@ function CollectionOverviewPage({
       )}
       {current?.rows.map((row) => {
         const id = rowId(row);
+        const item = itemFor(row);
+        const head = item?.value.headword;
+        const local =
+          head && matches.data?.keys.join("\\n") === heads.join("\\n")
+            ? matches.data.groups.find((group) => group.byHeadword.has(head))
+            : undefined;
+        const words = head ? (local?.byHeadword.get(head) ?? []) : [];
+        const status = !item
+          ? undefined
+          : !local
+            ? matches.isLoading
+              ? "Checking Local Matches"
+              : "Local Status Unavailable"
+            : item.kind === "vocabulary"
+              ? readingWordStatus(item.value, words, local.limited)
+              : words.some((word) => !word.archived)
+                ? "Review Destination Sense"
+                : "No Active Destination";
+        const reviewAction = item &&
+          local &&
+          status !== "Saved Sense" &&
+          canReviewReadingItem(item, local) && (
+            <Action
+              title={
+                item.kind === "vocabulary"
+                  ? "Review Vocabulary"
+                  : "Review Collocation"
+              }
+              icon={Icon.PlusCircle}
+              onAction={async () => {
+                if (openingReview.current) return;
+                openingReview.current = true;
+                try {
+                  const record = await history.read(row.id);
+                  const candidate =
+                    item.kind === "vocabulary"
+                      ? record.analysis.vocabulary[row.position]
+                      : record.analysis.collocations[row.position];
+                  if (
+                    JSON.stringify(candidate) !== JSON.stringify(item.value)
+                  ) {
+                    await revalidate();
+                    throw Error(
+                      "This analysis changed. Select the item again.",
+                    );
+                  }
+                  const fresh = await lookupReadingWords(store, [
+                    item.value.headword,
+                  ]);
+                  openReadingSave(item, record, fresh, push, refreshMatches);
+                } catch (error) {
+                  await report(error);
+                } finally {
+                  openingReview.current = false;
+                }
+              }}
+            />
+          );
         const detail =
           id === selectedId
             ? [row.title, row.gloss, ...(kind === "texts" ? [] : [row.source])]
@@ -278,6 +392,23 @@ function CollectionOverviewPage({
             key={id}
             id={id}
             title={summary(row.title).slice(0, 240)}
+            accessories={
+              status
+                ? [
+                    {
+                      icon:
+                        status === "Existing Word · Review Sense"
+                          ? Icon.ExclamationMark
+                          : reviewAction
+                            ? Icon.PlusCircle
+                            : status === "Saved Sense"
+                              ? Icon.Checkmark
+                              : Icon.Info,
+                      tooltip: status,
+                    },
+                  ]
+                : undefined
+            }
             detail={
               id === selectedId ? (
                 <List.Item.Detail markdown={detail} />
@@ -285,6 +416,7 @@ function CollectionOverviewPage({
             }
             actions={
               <ActionPanel>
+                {reviewAction}
                 <Action.Push
                   title="Open Source Analysis"
                   target={

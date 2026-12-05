@@ -634,6 +634,10 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
       0,
     );
     assert.equal(firstPage.total, analysis.collocations.length);
+    assert.deepEqual(
+      firstPage.rows.map(({ candidate }) => candidate),
+      analysis.collocations,
+    );
     const emptyPage = await local.collectionContent(
       collectionId,
       "collocations",

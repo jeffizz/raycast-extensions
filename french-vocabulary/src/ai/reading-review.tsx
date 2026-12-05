@@ -54,9 +54,70 @@ import {
   type ReadingExample,
 } from "./reading-lexicon";
 
-type Item =
+export function canReviewReadingItem(
+  item: Item,
+  data: Awaited<ReturnType<typeof lookupReadingWords>>,
+) {
+  const matches = data.byHeadword.get(item.value.headword) ?? [];
+  return (
+    matches.some((match) => !match.archived) ||
+    (item.kind === "vocabulary" && !matches.length && !data.limited)
+  );
+}
+
+export type Item =
   | { kind: "vocabulary"; value: ReadingWord }
   | { kind: "collocation"; value: ReadingCollocation };
+
+export function openReadingSave(
+  item: Item,
+  record: ReadingRecord,
+  data: Awaited<ReturnType<typeof lookupReadingWords>>,
+  push: ReturnType<typeof useNavigation>["push"],
+  onSaved: () => Promise<unknown>,
+) {
+  const matches = data.byHeadword.get(item.value.headword) ?? [];
+  const active = matches.filter((match) => !match.archived);
+  const example = readingExample(record.text, record.analysis, item.value);
+  if (
+    !active.length &&
+    (item.kind === "collocation" || matches.length || data.limited)
+  )
+    throw Error(
+      "No eligible vocabulary destination. Refresh local matches and try again.",
+    );
+  const open = (wordId?: string) =>
+    push(
+      <ReadingSave
+        item={item}
+        example={example}
+        record={record}
+        wordId={wordId}
+        expectedLibraryId={data.libraryId}
+        onSaved={onSaved}
+      />,
+    );
+  if (active.length <= 1) return open(active[0]?.id);
+  push(
+    <List navigationTitle="Choose Destination Word">
+      {active.map((word) => (
+        <List.Item
+          key={word.id}
+          title={word.word}
+          subtitle={word.senses[0]?.zh ?? word.senses[0]?.en}
+          actions={
+            <ActionPanel>
+              <Action
+                title="Review Destination"
+                onAction={() => open(word.id)}
+              />
+            </ActionPanel>
+          }
+        />
+      ))}
+    </List>,
+  );
+}
 
 function ReadingSave({
   item,
@@ -628,26 +689,7 @@ function ReadingResultView({
   );
 
   const saveAction = (item: Item) => {
-    if (!data) return undefined;
-    const matches = data.byHeadword.get(item.value.headword) ?? [];
-    const active = matches.filter((match) => !match.archived);
-    const example = readingExample(record.text, analysis, item.value);
-    if (
-      !active.length &&
-      (item.kind === "collocation" || matches.length || data.limited)
-    )
-      return undefined;
-    const open = (wordId?: string) =>
-      push(
-        <ReadingSave
-          item={item}
-          example={example}
-          record={record}
-          wordId={wordId}
-          expectedLibraryId={data.libraryId}
-          onSaved={revalidate}
-        />,
-      );
+    if (!data || !canReviewReadingItem(item, data)) return undefined;
     return (
       <Action
         title={
@@ -656,28 +698,7 @@ function ReadingResultView({
             : "Review Collocation"
         }
         icon={Icon.PlusCircle}
-        onAction={() => {
-          if (active.length <= 1) return open(active[0]?.id);
-          push(
-            <List navigationTitle="Choose Destination Word">
-              {active.map((word) => (
-                <List.Item
-                  key={word.id}
-                  title={word.word}
-                  subtitle={word.senses[0]?.zh ?? word.senses[0]?.en}
-                  actions={
-                    <ActionPanel>
-                      <Action
-                        title="Review Destination"
-                        onAction={() => open(word.id)}
-                      />
-                    </ActionPanel>
-                  }
-                />
-              ))}
-            </List>,
-          );
-        }}
+        onAction={() => openReadingSave(item, record, data, push, revalidate)}
       />
     );
   };
