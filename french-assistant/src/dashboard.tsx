@@ -935,7 +935,7 @@ function ExportForm() {
                 if (!v.folder?.[0]) throw Error("Choose a destination folder.");
                 const dest = join(
                   v.folder[0],
-                  `french-vocabulary-${Date.now()}.sqlite`,
+                  `french-assistant-vocabulary-${Date.now()}.sqlite`,
                 );
                 await store.exportSQLite(dest);
                 await showToast({

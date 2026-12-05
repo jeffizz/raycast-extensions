@@ -1,10 +1,12 @@
-# French Vocabulary
+# French Assistant
 
-English-language, local-first French vocabulary workbench for Raycast on macOS.
+A local-first French learning extension for Raycast on macOS. Read and analyse text, manage a personal vocabulary library, look up inflections, and practise pronunciation and conjugation.
+
+French Assistant (`french-assistant`) was formerly French Vocabulary (`french-vocabulary`). The new ID is a separate Raycast extension identity. A side-by-side installation leaves the old extension and its local data intact; it does not automatically import data, credentials, or shortcuts. To carry over a library, analysis history, or Word Chats, use the existing backup and restore workflows. Review the backup destination and restore before enabling automatic backup in the new installation. Reconfigure credentials and shortcuts separately.
 
 ## French Basics tools
 
-Open **Browse Vocabulary → Actions → Browse Views → French Basics** for letters, numbers, dates, and times. **Noun Lookup** (offline forms, gender, and articles) and **Noun Pronounce (Selection)** (selection only) remain available from root search. They run independently of the personal vocabulary library, analysis history, and WebDAV. Noun lookup reuses the bundled read-only LeXiK database; alphabet audio plays offline, and other pronunciation uses the shared speech routing. Configure the optional DeepL key and plan in the **French Vocabulary** extension settings. Reconfigure shortcuts and DeepL settings when moving from the standalone extension.
+Open **Browse Vocabulary → Actions → Browse Views → French Basics** for letters, numbers, dates, and times. **Noun Lookup** (offline forms, gender, and articles) and **Noun Pronounce (Selection)** (selection only) remain available from root search. They run independently of the personal vocabulary library, analysis history, and WebDAV. Noun lookup reuses the bundled read-only LeXiK database; alphabet audio plays offline, and other pronunciation uses the shared speech routing. Configure the optional DeepL key and plan in the **French Assistant** extension settings. Reconfigure shortcuts and DeepL settings when moving from the standalone extension.
 
 Run the migrated regression suites from this directory with `for test in tests/basics/test-*.cjs; do node --max-old-space-size=100 "$test" || break; done`.
 
@@ -23,7 +25,7 @@ Verb audio uses the extension's pronunciation configuration and disk cache, prep
 ## Run
 
 ```sh
-cd /Users/codiy/Repos/raycast-extensions/french-vocabulary
+cd french-assistant
 npm install
 npm run dev
 ```

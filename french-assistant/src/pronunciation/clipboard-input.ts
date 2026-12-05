@@ -1,7 +1,7 @@
 import { validateText } from "./text-safety";
 
 export const CLIPBOARD_DISABLED_MESSAGE =
-  "Clipboard input is off; enable Clipboard Input in French Vocabulary preferences";
+  "Clipboard input is off; enable Clipboard Input in French Assistant preferences";
 
 /**
  * Clipboard text is untrusted by default: other apps may place passwords or

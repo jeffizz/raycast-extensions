@@ -69,7 +69,7 @@ const previewFiles = new Set<string>();
 function previewFile(key: string) {
   if (!previewDirectory) {
     const directory = mkdtempSync(
-      join(tmpdir(), "french-vocabulary-verb-previews-"),
+      join(tmpdir(), "french-assistant-verb-previews-"),
     );
     previewDirectory = directory;
     process.once("exit", () => {

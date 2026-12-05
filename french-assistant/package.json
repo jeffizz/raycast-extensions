@@ -1,8 +1,8 @@
 {
   "$schema": "https://www.raycast.com/schemas/extension.json",
-  "name": "french-vocabulary",
-  "title": "French Vocabulary",
-  "description": "A local-first French vocabulary notebook, confusion workbench, and practice library with WebDAV backups.",
+  "name": "french-assistant",
+  "title": "French Assistant",
+  "description": "Read, look up, and practise French with text analysis, vocabulary, conjugation, and pronunciation tools.",
   "icon": "icon.png",
   "author": "jianfeng",
   "categories": [

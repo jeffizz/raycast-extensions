@@ -1,4 +1,4 @@
-# French Vocabulary: Agent Guide
+# French Assistant: Agent Guide
 
 Applies to this extension directory and its descendants, not sibling extensions.
 This is a development guide, not a replacement for the current user request or a complete specification.

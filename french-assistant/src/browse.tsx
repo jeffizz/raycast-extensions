@@ -626,7 +626,7 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
           ? `Processing Session · ${words.length} Remaining`
           : archived
             ? "Archived Vocabulary"
-            : "French Vocabulary"
+            : "Browse Vocabulary"
       }
       searchBarPlaceholder={
         processing

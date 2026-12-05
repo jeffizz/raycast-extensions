@@ -259,7 +259,7 @@ export async function generateCodex(
   model?: string,
 ) {
   const executable = await resolveCodex(path);
-  const directory = await mkdtemp(join(tmpdir(), "french-vocabulary-codex-"));
+  const directory = await mkdtemp(join(tmpdir(), "french-assistant-codex-"));
   try {
     await checkCodex(executable, directory, signal);
     const output = await runCLI(
