@@ -849,15 +849,18 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
     }
   };
 
+  const searchSettled = ready && !!current && !isLoading && !error;
   const queryActions = busy ? (
     <Action title="Cancel Analysis" onAction={() => request.current?.abort()} />
-  ) : query.trim() ? (
+  ) : query.trim() && searchSettled ? (
     <>
-      <Action
-        title="Find or Analyze Text"
-        icon={Icon.Stars}
-        onAction={() => analyze()}
-      />
+      {!current.rows.length && page === 0 && (
+        <Action
+          title="Find or Analyze Text"
+          icon={Icon.Stars}
+          onAction={() => analyze()}
+        />
+      )}
       {!temporary && (
         <Action
           title="Analyze Temporarily"
@@ -1018,7 +1021,7 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
           accessories={[{ date: new Date(row.at) }]}
           actions={
             <ActionPanel>
-              {query.trim() && queryActions}
+              {busy && queryActions}
               {!busy && (
                 <>
                   <Action
@@ -1034,6 +1037,7 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
                       )
                     }
                   />
+                  {queryActions}
                   <Action.Push
                     title={
                       temporary ? "Keep in Collection" : "Move to Collection"
@@ -1053,7 +1057,6 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
                   />
                 </>
               )}
-              {!query.trim() && queryActions}
               {settings}
               {pages}
             </ActionPanel>
