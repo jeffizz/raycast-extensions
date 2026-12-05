@@ -12,7 +12,11 @@ import {
 } from "@raycast/api";
 import { useLocalStorage, usePromise } from "@raycast/utils";
 import { useEffect, useRef, useState } from "react";
-import { inspectReadingInput, READING_MAX_BYTES } from "./ai/reading-analysis";
+import {
+  readingExample,
+  inspectReadingInput,
+  READING_MAX_BYTES,
+} from "./ai/reading-analysis";
 import {
   ALL_ANALYSES,
   ANALYSIS_INBOX,
@@ -29,6 +33,7 @@ import {
 import {
   canReviewReadingItem,
   openReadingSave,
+  readingVocabularyDetail,
   ReadingResults,
   type Item,
 } from "./ai/reading-review";
@@ -233,6 +238,33 @@ function CollectionOverviewPage({
   const rowId = (row: { id: string; position: number }) =>
     JSON.stringify([row.id, row.position]);
   const selectedId = selected ?? (current?.rows[0] && rowId(current.rows[0]));
+  const sourceRow =
+    kind === "vocabulary" && !markdownLayout
+      ? current?.rows.find((row) => rowId(row) === selectedId)
+      : undefined;
+  const sourceAbort = useRef<AbortController>(null);
+  const source = usePromise(
+    async (id: string, position: number, candidate: string) => {
+      const record = await history.read(id, sourceAbort.current?.signal);
+      const item = record.analysis.vocabulary[position];
+      if (!item || JSON.stringify(item) !== candidate)
+        throw Error(
+          "This analysis changed. Refresh the collection and try again.",
+        );
+      const example = readingExample(record.text, record.analysis, item);
+      return {
+        key: rowId({ id, position }),
+        french: example?.french ?? record.text,
+        translation: example?.translation ?? record.analysis.translation,
+      };
+    },
+    [
+      sourceRow?.id ?? "",
+      sourceRow?.position ?? 0,
+      JSON.stringify(sourceRow?.candidate ?? null),
+    ],
+    { abortable: sourceAbort, execute: !!sourceRow },
+  );
   const switchViewAction = (
     <ActionPanel.Submenu title="Switch Review View">
       {(Object.keys(overviewTitles) as CollectionContent[])
@@ -293,7 +325,10 @@ function CollectionOverviewPage({
     );
   return (
     <List
-      navigationTitle={range ? `${title} · ${range}` : title}
+      navigationTitle={title}
+      searchBarPlaceholder={
+        range ?? (isLoading ? "Loading Collection…" : "Collection Review")
+      }
       isLoading={isLoading}
       isShowingDetail
       filtering={false}
@@ -381,12 +416,28 @@ function CollectionOverviewPage({
             />
           );
         const detail =
-          id === selectedId
-            ? [row.title, row.gloss, ...(kind === "texts" ? [] : [row.source])]
-                .filter(Boolean)
-                .map(md)
-                .join("\n\n")
-            : "";
+          id !== selectedId
+            ? ""
+            : item?.kind === "vocabulary"
+              ? [
+                  readingVocabularyDetail(item.value),
+                  "---",
+                  ...(source.data?.key === id
+                    ? [md(source.data.french), md(source.data.translation)]
+                    : [
+                        source.error
+                          ? "Could Not Load Source"
+                          : "Loading Source…",
+                      ]),
+                ].join("\n\n")
+              : [
+                  row.title,
+                  row.gloss,
+                  ...(kind === "texts" ? [] : [row.source]),
+                ]
+                  .filter(Boolean)
+                  .map(md)
+                  .join("\n\n");
         return (
           <List.Item
             key={id}

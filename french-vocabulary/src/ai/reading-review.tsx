@@ -546,6 +546,16 @@ function readingDescription(title: string, value: string) {
   return `### ${md(title)}\n\n${md(value)}`;
 }
 
+export function readingVocabularyDetail(item: ReadingWord) {
+  return [
+    readingDescription(
+      item.headword,
+      [item.pos, formatReadingIPA(item.ipa), item.zh, item.en].join(" · "),
+    ),
+    md(item.reason),
+  ].join("\n\n");
+}
+
 export function ReadingResults({
   record: initialRecord,
   onChanged,
@@ -849,20 +859,7 @@ function ReadingResultView({
                   },
                 ]}
                 detail={
-                  <List.Item.Detail
-                    markdown={[
-                      readingDescription(
-                        item.headword,
-                        [
-                          item.pos,
-                          formatReadingIPA(item.ipa),
-                          item.zh,
-                          item.en,
-                        ].join(" · "),
-                      ),
-                      md(item.reason),
-                    ].join("\n\n")}
-                  />
+                  <List.Item.Detail markdown={readingVocabularyDetail(item)} />
                 }
                 actions={
                   <ActionPanel>

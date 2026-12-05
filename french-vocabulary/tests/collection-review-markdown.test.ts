@@ -24,11 +24,40 @@ test("collection review leaves originals and translations unhighlighted", () => 
   );
 });
 
+test("collection vocabulary table includes the full recommended sense", () => {
+  const table = collectionReviewMarkdown("vocabulary", [
+    {
+      title: "trouver",
+      gloss: "找到",
+      candidate: {
+        headword: "trouver",
+        quote: "trouvé",
+        pos: "v.t.",
+        ipa: "tʁu.ve",
+        zh: "找到",
+        en: "to find",
+        reason: "Common verb",
+        sentence: 1,
+      },
+    },
+  ]);
+  assert.ok(
+    table.includes(
+      "| trouver | v.t. | /tʁu.ve/ | 找到 | to find | Common verb |",
+    ),
+  );
+});
+
 test("collection review escapes pipes and keeps each table entry on one line", () => {
   const rows = [{ title: "mot | expression", gloss: "释义\n说明" }];
   for (const kind of ["vocabulary", "collocations"] as const) {
     const lines = collectionReviewMarkdown(kind, rows).split("\n");
     assert.equal(lines.length, 3);
-    assert.equal(lines[2], "| mot \\| expression | 释义 说明 |");
+    assert.equal(
+      lines[2],
+      kind === "vocabulary"
+        ? "| mot \\| expression |  |  | 释义 说明 |  |  |"
+        : "| mot \\| expression | 释义 说明 |",
+    );
   }
 });
