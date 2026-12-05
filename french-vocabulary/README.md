@@ -4,7 +4,7 @@ English-language, local-first French vocabulary workbench for Raycast on macOS.
 
 ## French Basics tools
 
-Search Raycast for **French Basics** (letters, numbers, dates, and times), **Noun Lookup** (offline forms, gender, and articles), or **Noun Pronounce (Selection)** (selection only). They run independently of the personal vocabulary library, analysis history, and WebDAV. Noun lookup reuses the bundled read-only LeXiK database; alphabet audio plays offline, and other pronunciation uses the shared speech routing. Configure the optional DeepL key and plan in the **French Vocabulary** extension settings. Reconfigure shortcuts and DeepL settings when moving from the standalone extension.
+Open **Browse Vocabulary → Actions → Browse Views → French Basics** for letters, numbers, dates, and times. **Noun Lookup** (offline forms, gender, and articles) and **Noun Pronounce (Selection)** (selection only) remain available from root search. They run independently of the personal vocabulary library, analysis history, and WebDAV. Noun lookup reuses the bundled read-only LeXiK database; alphabet audio plays offline, and other pronunciation uses the shared speech routing. Configure the optional DeepL key and plan in the **French Vocabulary** extension settings. Reconfigure shortcuts and DeepL settings when moving from the standalone extension.
 
 Run the migrated regression suites from this directory with `for test in tests/basics/test-*.cjs; do node --max-old-space-size=100 "$test" || break; done`.
 
@@ -32,7 +32,8 @@ npm run dev
 
 * **Browse Vocabulary** — compact two-pane vocabulary, editing, filters, batch selection, pronunciation, and practice inclusion.
   * **Actions → Browse Views → Browse Collocations** — search saved structured collocations from active words, grouped by headword. In Inline Examples mode, press Return to expand, then Return again to speak. Moving to another row closes the preview. In Detail Pane mode, the selected collocation appears on the right and Return speaks the example. Switch modes from the action panel; the choice persists. The top-right dropdown sorts by recent views (default), most views, or headword. Use **Actions → Filter by Part of Speech** to show only collocations linked to a noun, verb, adjective, or adverb sense. The filter combines with search and sorting. Expanding an example or speaking it from the Detail Pane records one local view for its word; moving the selection does not count. Use Open AI Collocation Candidates to review or generate candidates with the existing AI tool.
-  * **Actions → Browse Views → Browse Confusion Groups** — manually link words and compare spelling, part of speech, and translations side by side. Both subviews have independent searches and return to the same vocabulary list.
+  * **Actions → Browse Views → Browse Confusion Groups** — manually link words and compare spelling, part of speech, and translations side by side. Browse Views have independent searches and return to the same vocabulary list.
+  * **Actions → Browse Views → French Basics** — look up letters, numbers, dates, and times.
 * **Practice Vocabulary** — Copy Spelling, Recall Meaning, Recall Spelling, and Noun Gender, with independent FSRS schedules.
 * **Vocabulary Dashboard** — statistics, SQLite WebDAV backup/restore, and library health. Under **Vocabulary Maintenance**, use **Import Vocabulary** to paste Excel TSV or CSV and review column mapping and duplicates before saving, or **Archived Vocabulary** to browse and restore archived words without losing notes or review history. The existing **Browse Vocabulary → Actions → Import Vocabulary** shortcut to the import view is also available.
 

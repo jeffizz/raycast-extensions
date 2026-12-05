@@ -41,6 +41,7 @@ import { AIWordActions, AIWorkflow } from "./ai/workflow";
 import { safeVocabulary } from "./ai/core";
 import { familyMatchKey } from "./ai/family";
 import { AddToGroup, WordActions } from "./components/word";
+import FrenchBasics from "./basics";
 import BrowseCollocations from "./browse-collocations";
 import Groups from "./groups";
 import ImportVocabulary from "./import-vocabulary";
@@ -571,6 +572,11 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
         onPop={() => {
           void safeRefresh().catch(report);
         }}
+      />
+      <Action.Push
+        title="French Basics"
+        icon={Icon.Book}
+        target={<FrenchBasics />}
       />
     </ActionPanel.Section>
   );

@@ -7,7 +7,7 @@ do not reconstruct missing requirements from assumptions about previous conversa
 
 ## French Basics tools
 
-Keep the three Basics commands independent of the personal library, reading history, and WebDAV. Share the bundled read-only LeXiK asset and the pronunciation service, preserving offline alphabet playback and the selected noun article/number rules. DeepL credentials are extension-wide. Keep Pronounce independent of vocabulary storage; select a provider before cache lookup and enforce ElevenLabs above 175 characters. Clipboard input is opt-in and always strictly screened. Pronounce translates with DeepL only when configured.
+Keep the French Basics view and the two noun commands independent of the personal library, reading history, and WebDAV. Share the bundled read-only LeXiK asset and the pronunciation service, preserving offline alphabet playback and the selected noun article/number rules. DeepL credentials are extension-wide. Keep Pronounce independent of vocabulary storage; select a provider before cache lookup and enforce ElevenLabs above 175 characters. Clipboard input is opt-in and always strictly screened. Pronounce translates with DeepL only when configured.
 
 ## Verb tools
 
@@ -94,7 +94,7 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
 - Practice grading updates one word, one review and (except Copy) one card atomically.
   Compute daily eligibility without loading all review history into Node.
 - Reuse existing vocabulary references. Keep rendered rows and caches bounded; avoid global growing maps.
-- Open Browse Collocations and Browse Confusion Groups from Browse Vocabulary → Actions → Browse Views, not root search. Keep the parent list mounted and leave the subviews' search state independent.
+- Open Browse Collocations, Browse Confusion Groups, and French Basics from Browse Vocabulary → Actions → Browse Views, not root search. Keep the parent list mounted and leave the subviews' search state independent.
 - Browse Collocations counts, filters and sorts active structured entries in SQLite. A part-of-speech filter
   matches the linked sense, never another sense of the same word. Keep only one bounded
   page and one inline preview or detail row; cancel superseded queries and never append pages to the heap.

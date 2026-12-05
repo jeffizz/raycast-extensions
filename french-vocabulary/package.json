@@ -11,12 +11,6 @@
   "license": "MIT",
   "commands": [
     {
-      "name": "french-basics",
-      "title": "French Basics",
-      "description": "Browse French letters, numbers, dates, times, and basic vocabulary",
-      "mode": "view"
-    },
-    {
       "name": "noun-lookup",
       "title": "Noun Lookup",
       "description": "Look up French noun forms, genders, and articles offline",

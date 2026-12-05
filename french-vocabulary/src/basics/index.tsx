@@ -216,6 +216,7 @@ export default function Command() {
 
   return (
     <Grid
+      navigationTitle="French Basics"
       itemSize={Grid.ItemSize.Medium}
       inset={Grid.Inset.Zero}
       searchText={searchText}
