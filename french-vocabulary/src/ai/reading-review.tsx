@@ -847,6 +847,7 @@ function ReadingResultView({
               <List.Item
                 key={index}
                 title={item.headword}
+                subtitle={item.pos}
                 accessories={[
                   {
                     icon:

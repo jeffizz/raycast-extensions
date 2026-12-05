@@ -215,7 +215,7 @@ function CollectionOverviewPage({
       {page > 0 && (
         <Action
           title="Previous Page"
-          shortcut={{ modifiers: ["cmd", "shift"], key: "arrowLeft" }}
+          shortcut={{ modifiers: ["cmd"], key: "arrowLeft" }}
           onAction={() => {
             setSelected(undefined);
             setPage(page - 1);
@@ -225,7 +225,7 @@ function CollectionOverviewPage({
       {current?.hasNext && (
         <Action
           title="Next Page"
-          shortcut={{ modifiers: ["cmd", "shift"], key: "arrowRight" }}
+          shortcut={{ modifiers: ["cmd"], key: "arrowRight" }}
           onAction={() => {
             setSelected(undefined);
             setPage(page + 1);
