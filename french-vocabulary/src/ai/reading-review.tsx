@@ -14,7 +14,6 @@ import { usePromise } from "@raycast/utils";
 import { useEffect, useRef, useState } from "react";
 import { generate, getConfig } from "./client";
 import { VocabularyList } from "../browse";
-import { AIWorkflow } from "./workflow";
 import { md } from "../core/presentation";
 import { autoBackup, report, store } from "../runtime";
 import { speakTexts, stopSpeech } from "../speech";
@@ -713,6 +712,23 @@ function ReadingResultView({
       />
     );
   };
+  const analysisActions = (
+    <>
+      <Action
+        title={reanalysing ? "Cancel Reanalysis" : "Reanalyze Original Text"}
+        icon={Icon.ArrowClockwise}
+        onAction={reanalysing ? onCancel : onReanalyse}
+      />
+      <Action.Push
+        title="Browse Vocabulary"
+        icon={Icon.Book}
+        target={<VocabularyList />}
+        onPop={() => {
+          void revalidate();
+        }}
+      />
+    </>
+  );
   const refreshAction = (
     <Action
       title="Refresh Local Matches"
@@ -790,29 +806,7 @@ function ReadingResultView({
                 icon={Icon.Message}
                 onAction={openChat}
               />
-              <Action
-                title={
-                  reanalysing ? "Cancel Reanalysis" : "Reanalyze Original Text"
-                }
-                icon={Icon.ArrowClockwise}
-                onAction={reanalysing ? onCancel : onReanalyse}
-              />
-              <Action.Push
-                title="Browse Vocabulary"
-                icon={Icon.Book}
-                target={<VocabularyList />}
-                onPop={() => {
-                  void revalidate();
-                }}
-              />
-              <Action.Push
-                title="Add Vocabulary with AI"
-                icon={Icon.Stars}
-                target={<AIWorkflow prefillFromClipboard={false} />}
-                onPop={() => {
-                  void revalidate();
-                }}
-              />
+              {analysisActions}
               <Action.CopyToClipboard
                 title="Copy Translation"
                 content={analysis.translation}
@@ -875,6 +869,7 @@ function ReadingResultView({
                   <ActionPanel>
                     {saveAction({ kind: "vocabulary", value: item })}
                     {refreshAction}
+                    {analysisActions}
                   </ActionPanel>
                 }
               />
@@ -930,6 +925,7 @@ function ReadingResultView({
                   <ActionPanel>
                     {saveAction({ kind: "collocation", value: item })}
                     {refreshAction}
+                    {analysisActions}
                   </ActionPanel>
                 }
               />
