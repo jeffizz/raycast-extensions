@@ -56,8 +56,8 @@ import {
   GrammarStore,
   PAGE,
   type Category,
-  type Entry,
-  type Section,
+  type GrammarNote,
+  type Hit,
   type SourceMatch,
 } from "./grammar/store";
 
@@ -244,7 +244,7 @@ function GrammarLibrary({
   initialSearch = "",
 }: {
   selection?: boolean;
-  onPick?: (id: string, section: string | null) => void;
+  onPick?: (id: string) => void;
   initialSearch?: string;
 } = {}) {
   const [query, setQuery] = useState(initialSearch);
@@ -381,41 +381,37 @@ function GrammarLibrary({
         ))}
       {data?.hits.slice(0, PAGE).map((h) => (
         <List.Item
-          key={h.id + ":" + (h.section ?? "")}
-          id={"hit:" + h.id + ":" + (h.section ?? "")}
+          key={h.id}
+          id={"hit:" + h.id}
           title={h.title}
-          subtitle={subtitle([h.label, h.snippet].filter(Boolean).join(" — "))}
-          icon={h.section ? Icon.Pencil : Icon.Document}
+          subtitle={subtitle(h.snippet)}
+          icon={Icon.Document}
+          accessories={h.tags.map((tag) => ({ tag }))}
           actions={
             <ActionPanel>
               {selection ? (
                 <Action
-                  title="Choose Entry"
-                  onAction={() => onPick?.(h.id, h.section)}
-                />
-              ) : h.section ? (
-                <Action.Push
-                  title="Open Matching Section"
-                  target={<SectionView id={h.section} changed={refresh} />}
+                  title="Choose Grammar Note"
+                  onAction={() => onPick?.(h.id)}
                 />
               ) : (
-                <Action.Push
-                  title="Open Grammar Entry"
-                  target={<EntryView id={h.id} changed={refresh} />}
-                />
-              )}
-              {!selection && !query.trim() && !h.section && (
-                <GrammarOrderActions
-                  move={(step) =>
-                    ordering.move("entry", h.id, "hit:" + h.id + ":", step)
-                  }
-                />
-              )}
-              {h.section && !selection && (
-                <Action.Push
-                  title="Open Grammar Entry"
-                  target={<EntryView id={h.id} changed={refresh} />}
-                />
+                <>
+                  <Action.Push
+                    title="Open Grammar Note"
+                    target={<EntryView id={h.id} changed={refresh} />}
+                  />
+                  <Action.Push
+                    title="Move to Category"
+                    target={<MoveEntryForm id={h.id} changed={refresh} />}
+                  />
+                  {!query.trim() && (
+                    <GrammarOrderActions
+                      move={(step) =>
+                        ordering.move("entry", h.id, "hit:" + h.id, step)
+                      }
+                    />
+                  )}
+                </>
               )}
               {actions}
             </ActionPanel>
@@ -579,94 +575,172 @@ function draftDocument(draft?: Draft) {
   );
 }
 
+function MoveEntryForm({ id, changed }: { id: string; changed: Refresh }) {
+  const { pop } = useNavigation();
+  const [scope, setScope] = useState<Category[]>([]);
+  const [page, setPage] = useState(0);
+  const busy = useRef(false);
+  const parent = scope.at(-1)?.id ?? null;
+  const { data, isLoading } = usePromise(
+    (category: string | null, p: number) => store.categories(category, p),
+    [parent, page],
+    { onError: report },
+  );
+  const navigate = (next: Category[]) => {
+    setPage(0);
+    setScope(next);
+  };
+  const move = async (category: string | null) => {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      await store.moveEntry(id, category);
+      changed();
+      pop();
+    } catch (error) {
+      await report(error);
+    } finally {
+      busy.current = false;
+    }
+  };
+  const paging = (
+    <PageActions page={page} more={(data?.length ?? 0) > PAGE} set={setPage} />
+  );
+  return (
+    <List
+      navigationTitle={
+        "Move to Category · " +
+        (scope.map((x) => x.name).join(" › ") || "Top Level")
+      }
+      isLoading={isLoading}
+    >
+      <List.Item
+        title={parent ? "Move to This Category" : "Move to Top Level"}
+        actions={
+          <ActionPanel>
+            <Action
+              title="Move Grammar Note Here"
+              onAction={() => move(parent)}
+            />
+            {paging}
+          </ActionPanel>
+        }
+      />
+      {parent && (
+        <List.Item
+          title="Parent Category"
+          icon={Icon.ArrowUp}
+          actions={
+            <ActionPanel>
+              <Action
+                title="Go to Parent Category"
+                onAction={() => navigate(scope.slice(0, -1))}
+              />
+            </ActionPanel>
+          }
+        />
+      )}
+      {data?.slice(0, PAGE).map((category) => (
+        <List.Item
+          key={category.id}
+          title={category.name}
+          icon={Icon.Folder}
+          actions={
+            <ActionPanel>
+              <Action
+                title="Open Category"
+                onAction={() => navigate([...scope, category])}
+              />
+              <Action
+                title="Move Grammar Note Here"
+                onAction={() => move(category.id)}
+              />
+              {paging}
+            </ActionPanel>
+          }
+        />
+      ))}
+    </List>
+  );
+}
+
+const tagIds = ["tag1", "tag2", "tag3"] as const;
+type NoteFormValues = {
+  title: string;
+  aliases: string;
+  category: string;
+  keep?: boolean;
+} & Partial<Record<(typeof tagIds)[number], string>>;
+
 function EntryForm({
   entry,
   category,
   draft,
   changed,
-  done,
 }: {
-  entry?: Entry;
+  entry?: GrammarNote;
   category?: string;
   draft?: Draft;
   changed: Refresh;
-  done?: Refresh;
 }) {
   const { pop } = useNavigation();
   const [busy, setBusy] = useState(false);
-  const [document, setDocument] = useState(() => draftDocument(draft));
+  const [document, setDocument] = useState(
+    () => entry?.document ?? draftDocument(draft),
+  );
   return (
     <Form
-      navigationTitle={entry ? "Edit Grammar Entry" : "New Grammar Entry"}
+      navigationTitle={entry ? "Edit Grammar Note" : "New Grammar Note"}
       isLoading={busy}
       actions={
         <ActionPanel>
           <Action.SubmitForm
-            title="Save Grammar Entry"
-            onSubmit={async (v: {
-              title: string;
-              aliases: string;
-              category: string;
-              heading?: string;
-              keep?: boolean;
-              sourceNote?: string;
-            }) => {
+            title="Save Grammar Note"
+            onSubmit={async (v: NoteFormValues) => {
               if (busy) return;
-              if (!v.title.trim() || (!entry && !v.heading?.trim())) {
-                await report(
-                  Error(
-                    entry
-                      ? "Enter an entry title."
-                      : "Enter an entry title and a first section title.",
-                  ),
-                );
+              if (!v.title.trim()) {
+                await report(Error("Enter a grammar note title."));
                 return;
               }
-              setBusy(true);
               let image = "";
+              setBusy(true);
               try {
                 image = await saveImage(v.keep ? draft?.source : undefined);
                 await store.saveEntry(
-                  { ...v, category: v.category || null },
+                  {
+                    title: v.title,
+                    aliases: v.aliases ?? "",
+                    category: v.category || null,
+                    document,
+                    image: image || entry?.image || "",
+                    source: draft?.source?.name ?? entry?.source ?? "",
+                    sourceHash: imageFingerprint(draft?.source),
+                    sourceImageFile: image,
+                    tags: tagIds.map((id) => v[id] ?? ""),
+                  },
                   entry?.id,
-                  entry
-                    ? undefined
-                    : {
-                        title: v.heading ?? "Overview",
-                        document,
-                        image,
-                        source: draft?.source?.name ?? "",
-                        sourceHash: imageFingerprint(draft?.source),
-                        sourceImageFile: image,
-                        sourceNote: v.sourceNote,
-                      },
                 );
-              } catch (e) {
+              } catch (error) {
                 if (image)
                   await rm(join(images, image), { force: true }).catch(
                     () => {},
                   );
-                await report(e);
+                await report(error);
                 setBusy(false);
                 return;
               }
               changed();
-              done?.();
               pop();
             }}
           />
-          {!entry && (
-            <>
-              <Action.Push
-                title="Edit Content"
-                target={<ContentEditor doc={document} apply={setDocument} />}
-              />
-              <Action.Push
-                title="Edit JSON"
-                target={<JSONEditor doc={document} apply={setDocument} />}
-              />
-            </>
-          )}
+          <Action.Push
+            title="Edit Content"
+            target={<ContentEditor doc={document} apply={setDocument} />}
+          />
+          <Action.Push
+            title="Edit JSON"
+            target={<JSONEditor doc={document} apply={setDocument} />}
+          />
         </ActionPanel>
       }
     >
@@ -686,135 +760,15 @@ function EntryForm({
         title="Category"
         initial={entry?.category ?? category}
       />
-      {!entry && (
-        <>
-          <Form.TextField
-            id="heading"
-            title="First Section"
-            defaultValue={draft?.heading ?? "Overview"}
-          />
-          <Form.Description
-            text={`${document.blocks.length} content blocks. Use Edit Content or Edit JSON in Actions.`}
-          />
-          {draft?.source && <SourceImageNoteField />}
-          {draft?.source && (
-            <Form.Checkbox
-              id="keep"
-              title="Source Image"
-              label="Keep a local copy of this image"
-              defaultValue={false}
-            />
-          )}
-        </>
-      )}
-    </Form>
-  );
-}
-
-function SourceImageNoteField({ note }: { note?: string }) {
-  return (
-    <Form.TextField
-      id="sourceNote"
-      title="Source Image Note"
-      placeholder="e.g. A1-01"
-      defaultValue={note}
-    />
-  );
-}
-
-function SectionForm({
-  entry,
-  section,
-  draft,
-  changed,
-  done,
-}: {
-  entry: string;
-  section?: Section;
-  draft?: Draft;
-  changed: Refresh;
-  done?: Refresh;
-}) {
-  const { pop } = useNavigation();
-  const [busy, setBusy] = useState(false);
-  const [document, setDocument] = useState(
-    () => section?.document ?? draftDocument(draft),
-  );
-  return (
-    <Form
-      navigationTitle={section ? "Edit Grammar Section" : "Add Grammar Section"}
-      isLoading={busy}
-      actions={
-        <ActionPanel>
-          <Action.SubmitForm
-            title="Save Grammar Section"
-            onSubmit={async (v: {
-              title: string;
-              keep?: boolean;
-              sourceNote?: string;
-            }) => {
-              if (busy) return;
-              if (!v.title.trim()) {
-                await report(Error("Enter a section title."));
-                return;
-              }
-              setBusy(true);
-              let image = "";
-              try {
-                image = await saveImage(v.keep ? draft?.source : undefined);
-                await store.saveSection(
-                  entry,
-                  {
-                    ...v,
-                    document,
-                    image: image || section?.image || "",
-                    source: draft?.source?.name ?? section?.source ?? "",
-                    sourceHash: imageFingerprint(draft?.source),
-                    sourceImageFile: image,
-                    sourceNote: v.sourceNote,
-                  },
-                  section?.id,
-                );
-              } catch (e) {
-                if (image)
-                  await rm(join(images, image), { force: true }).catch(
-                    () => {},
-                  );
-                await report(e);
-                setBusy(false);
-                return;
-              }
-              changed();
-              done?.();
-              pop();
-            }}
-          />
-
-          <Action.Push
-            title="Edit Content"
-            target={<ContentEditor doc={document} apply={setDocument} />}
-          />
-          <Action.Push
-            title="Edit JSON"
-            target={<JSONEditor doc={document} apply={setDocument} />}
-          />
-        </ActionPanel>
-      }
-    >
-      <Form.TextField
-        id="title"
-        title="Section Title"
-        defaultValue={section?.title ?? draft?.heading}
-      />
-      <Form.Description
-        text={`${document.blocks.length} content blocks. Use Edit Content or Edit JSON in Actions.`}
-      />
-      {(draft?.source ||
-        section?.source ||
-        section?.image ||
-        section?.sourceNote) && (
-        <SourceImageNoteField note={section?.sourceNote} />
-      )}
+      {tagIds.map((id, index) => (
+        <Form.TextField
+          key={id}
+          id={id}
+          title={`Tag ${index + 1}`}
+          placeholder="Optional, up to 10 characters"
+          defaultValue={entry?.tags[index]}
+        />
+      ))}
       {draft?.source && (
         <Form.Checkbox
           id="keep"
@@ -827,127 +781,72 @@ function SectionForm({
   );
 }
 
-function EntryView({ id, changed }: { id: string; changed: Refresh }) {
+function RelatedNotes({ id, changed }: { id: string; changed: Refresh }) {
   const { push, pop } = useNavigation();
   const [page, setPage] = useState(0);
   const { data, isLoading, revalidate } = usePromise(
-    async (id: string, p: number) => {
-      const [entry, sections, related] = await Promise.all([
-        store.entry(id),
-        store.sections(id, p),
-        store.related(id, p),
-      ]);
-      return { entry, sections, related };
-    },
-    [id, page],
+    (p: number) => store.related(id, p),
+    [page],
     { onError: report },
   );
-  const refresh = () => {
-    void revalidate();
-    changed();
-  };
-  const ordering = useGrammarOrdering(page, setPage, refresh);
   const actions = (
     <>
-      {data && (
-        <Action.Push
-          title="Edit Grammar Entry"
-          target={<EntryForm entry={data.entry} changed={refresh} />}
-        />
-      )}
-      <Action.Push
-        title="Add Section"
-        icon={Icon.Plus}
-        target={<SectionForm entry={id} changed={refresh} />}
-      />
       <Action
-        title="Link Related Entry"
-        icon={Icon.Link}
+        title="Link Related Note"
         onAction={() =>
           push(
             <GrammarLibrary
               selection
-              onPick={(other) =>
+              onPick={(other) => {
                 void store
                   .link(id, other)
                   .then(() => {
-                    refresh();
+                    void revalidate();
                     pop();
                   })
-                  .catch(report)
-              }
+                  .catch(report);
+              }}
             />,
           )
         }
       />
       <PageActions
         page={page}
-        more={
-          !!data && (data.sections.length > PAGE || data.related.length > PAGE)
-        }
+        more={(data?.length ?? 0) > PAGE}
         set={setPage}
       />
     </>
   );
   return (
     <List
-      selectedItemId={ordering.selected}
-      onSelectionChange={ordering.setSelected}
-      navigationTitle={data?.entry.title ?? "Grammar Entry"}
+      navigationTitle="Related Grammar Notes"
       isLoading={isLoading}
       actions={<ActionPanel>{actions}</ActionPanel>}
     >
-      <List.Section title="Sections">
-        {data?.sections.slice(0, PAGE).map((s) => (
-          <List.Item
-            key={s.id}
-            id={"section:" + s.id}
-            title={s.title}
-            icon={Icon.Pencil}
-            actions={
-              <ActionPanel>
-                <Action.Push
-                  title="Open Section"
-                  target={<SectionView id={s.id} changed={refresh} />}
-                />
-                <GrammarOrderActions
-                  move={(step) =>
-                    ordering.move("section", s.id, "section:" + s.id, step)
-                  }
-                />
-                {actions}
-              </ActionPanel>
-            }
-          />
-        ))}
-      </List.Section>
-      <List.Section title="Related Grammar">
-        {data?.related.slice(0, PAGE).map((e) => (
-          <List.Item
-            title={e.title}
-            icon={Icon.Link}
-            actions={
-              <ActionPanel>
-                <Action.Push
-                  title="Open Related Entry"
-                  target={<EntryView id={e.id} changed={refresh} />}
-                />
-                <Action
-                  title="Remove Related Link"
-                  onAction={() =>
-                    void store.link(id, e.id, true).then(refresh).catch(report)
-                  }
-                />
-                {actions}
-              </ActionPanel>
-            }
-          />
-        ))}
-      </List.Section>
-      <List.EmptyView
-        title="No Sections on This Page"
-        actions={<ActionPanel>{actions}</ActionPanel>}
-      />
+      {data?.slice(0, PAGE).map((note) => (
+        <List.Item
+          key={note.id}
+          title={note.title}
+          actions={
+            <ActionPanel>
+              <Action.Push
+                title="Open Grammar Note"
+                target={<EntryView id={note.id} changed={changed} />}
+              />
+              <Action
+                title="Remove Related Link"
+                onAction={() =>
+                  void store
+                    .link(id, note.id, true)
+                    .then(() => revalidate())
+                    .catch(report)
+                }
+              />
+              {actions}
+            </ActionPanel>
+          }
+        />
+      ))}
     </List>
   );
 }
@@ -957,11 +856,11 @@ function imageURL(file: string) {
   return pathToFileURL(join(images, file)).href;
 }
 
-function ReviseSection({
+function ReviseNote({
   section,
   changed,
 }: {
-  section: Section;
+  section: GrammarNote;
   changed: Refresh;
 }) {
   const { push } = useNavigation();
@@ -970,7 +869,7 @@ function ReviseSection({
   useEffect(() => () => job.current?.abort(), []);
   return (
     <Form
-      navigationTitle="Revise Grammar Section"
+      navigationTitle="Revise Grammar Note"
       isLoading={busy}
       actions={
         <ActionPanel>
@@ -991,8 +890,8 @@ function ReviseSection({
                 const config = await getConfig();
                 if (
                   !(await confirmAlert({
-                    title: "Send Section for Revision?",
-                    message: `Send this section and your instructions to ${config.connection === "codex" ? "Codex CLI" : config.provider} (${config.model}). No image will be sent and nothing will be saved automatically.`,
+                    title: "Send Note for Revision?",
+                    message: `Send this note and your instructions to ${config.connection === "codex" ? "Codex CLI" : config.provider} (${config.model}). No image will be sent and nothing will be saved automatically.`,
                     primaryAction: { title: "Generate Revision" },
                   }))
                 )
@@ -1073,14 +972,14 @@ function useExampleVisibility() {
   };
 }
 
-function SectionView({ id, changed }: { id: string; changed: Refresh }) {
+function EntryView({ id, changed }: { id: string; changed: Refresh }) {
   const { value: inline, setValue: setInline } = useLocalStorage(
     "grammar-inline-examples-v2",
     true,
   );
   const visibility = useExampleVisibility();
   const { data, isLoading, revalidate } = usePromise(
-    (key: string) => store.section(key),
+    (key: string) => store.entry(key),
     [id],
     { onError: report },
   );
@@ -1093,21 +992,14 @@ function SectionView({ id, changed }: { id: string; changed: Refresh }) {
           renderDocument(data.document, inline ?? true, visibility.display),
           visibility.display.translations,
         ),
-        (sourceURL || data.sourceNote) &&
-          [
-            "## Source Image",
-            data.sourceNote && safe(data.sourceNote),
-            sourceURL && `![Source image](<${sourceURL}>)`,
-          ]
-            .filter(Boolean)
-            .join("\n\n"),
+        sourceURL && `## Source Image\n\n![Source image](<${sourceURL}>)`,
       ]
         .filter(Boolean)
         .join("\n\n")
     : "";
   return (
     <Detail
-      navigationTitle={data?.title ?? "Grammar Section"}
+      navigationTitle={data?.title ?? "Grammar Note"}
       markdown={markdown}
       isLoading={isLoading}
       actions={
@@ -1135,10 +1027,21 @@ function SectionView({ id, changed }: { id: string; changed: Refresh }) {
               />
             )}
             <Action.Push
-              title="Edit Section"
+              title="Edit Grammar Note"
               target={
-                <SectionForm
-                  entry={data.entry}
+                <EntryForm
+                  entry={data}
+                  changed={() => {
+                    void revalidate();
+                    changed();
+                  }}
+                />
+              }
+            />
+            <Action.Push
+              title="Revise Grammar Note with AI"
+              target={
+                <ReviseNote
                   section={data}
                   changed={() => {
                     void revalidate();
@@ -1148,20 +1051,8 @@ function SectionView({ id, changed }: { id: string; changed: Refresh }) {
               }
             />
             <Action.Push
-              title="Revise Section with AI"
-              target={
-                <ReviseSection
-                  section={data}
-                  changed={() => {
-                    void revalidate();
-                    changed();
-                  }}
-                />
-              }
-            />
-            <Action.Push
-              title="Open Grammar Entry"
-              target={<EntryView id={data.entry} changed={changed} />}
+              title="Related Grammar Notes"
+              target={<RelatedNotes id={data.id} changed={changed} />}
             />
             <Action
               title={
@@ -1187,10 +1078,10 @@ function ExistingImageImports({
   return (
     <List
       navigationTitle="Image Already Imported"
-      searchBarPlaceholder="Find a saved section"
+      searchBarPlaceholder="Find a saved note"
     >
       <List.Section
-        title="This Image Already Has Saved Sections"
+        title="This Image Already Has Saved Notes"
         subtitle={
           matches.length > PAGE ? `Showing first ${PAGE} matches` : undefined
         }
@@ -1199,14 +1090,12 @@ function ExistingImageImports({
           <List.Item
             key={match.id}
             title={match.title}
-            subtitle={[match.entryTitle, match.sourceNote]
-              .filter(Boolean)
-              .join(" — ")}
+            accessories={match.tags.map((tag) => ({ tag }))}
             actions={
               <ActionPanel>
                 <Action.Push
-                  title="Open Saved Section"
-                  target={<SectionView id={match.id} changed={changed} />}
+                  title="Open Saved Note"
+                  target={<EntryView id={match.id} changed={changed} />}
                 />
               </ActionPanel>
             }
@@ -1224,7 +1113,7 @@ function ImageForm({
 }: {
   changed: Refresh;
   sourcePath?: string;
-  original?: Section;
+  original?: GrammarNote;
 }) {
   const { push } = useNavigation();
   const [busy, setBusy] = useState(false);
@@ -1518,7 +1407,7 @@ function DraftReview({
 }: {
   draft: Draft;
   changed: Refresh;
-  original?: Section;
+  original?: GrammarNote;
   sourcePath?: string;
   imageExchange?: ImageExchange;
 }) {
@@ -1542,7 +1431,7 @@ function DraftReview({
             navigationTitle="Suggested Grammar Placement"
             markdown={[
               result.entry
-                ? "Add a section to **" + safe(result.entry.title) + "**"
+                ? "Review a merge into **" + safe(result.entry.title) + "**"
                 : result.kind === "entry"
                   ? "Create an entry in **" +
                     safe(result.category?.name ?? "Top Level") +
@@ -1557,10 +1446,10 @@ function DraftReview({
               <ActionPanel>
                 {result.entry && (
                   <Action.Push
-                    title="Review as New Section"
+                    title="Review Merge into Existing Note"
                     target={
-                      <SectionForm
-                        entry={result.entry.id}
+                      <DraftMerge
+                        id={result.entry.id}
                         draft={draft}
                         changed={done}
                       />
@@ -1569,7 +1458,7 @@ function DraftReview({
                 )}
                 {result.kind === "entry" && (
                   <Action.Push
-                    title="Review as New Entry"
+                    title="Review as New Note"
                     target={
                       <EntryForm
                         category={result.category?.id}
@@ -1601,19 +1490,10 @@ function DraftReview({
             .filter(Boolean),
         ]),
       ].slice(0, 5);
-      const results = new Map<
-        string,
-        {
-          id: string;
-          title: string;
-          section: string | null;
-          label: string | null;
-        }
-      >();
+      const results = new Map<string, Hit>();
       for (const term of terms.filter(Boolean))
         for (const h of (await store.search(term, undefined)).slice(0, 5))
-          if (!results.has(h.id + ":" + h.section))
-            results.set(h.id + ":" + h.section, h);
+          if (!results.has(h.id)) results.set(h.id, h);
       return [...results.values()].slice(0, 12);
     },
     [draft.title, draft.aliases],
@@ -1627,7 +1507,7 @@ function DraftReview({
   const preview = [
     `# ${safe(draft.title || "Untitled Grammar Draft")}`,
     !draft.title &&
-      "The model returned content without a title. Enter titles before saving as a new entry, or review a replacement for the existing section.",
+      "The model returned content without a title. Enter a title before saving as a new note, or review a replacement for the existing note.",
     displayExampleTranslations(
       renderDocument(draftDocument(draft), true, visibility.display),
       visibility.display.translations,
@@ -1650,7 +1530,7 @@ function DraftReview({
     );
   const create = (
     <Action.Push
-      title="Review as New Entry"
+      title="Review as New Note"
       target={<EntryForm draft={draft} changed={done} />}
     />
   );
@@ -1670,11 +1550,10 @@ function DraftReview({
           <ActionPanel>
             {original && (
               <Action.Push
-                title="Review Replacement for This Section"
+                title="Review Replacement for This Note"
                 target={
-                  <SectionForm
-                    entry={original.entry}
-                    section={{
+                  <EntryForm
+                    entry={{
                       ...original,
                       document: draftDocument(draft),
                     }}
@@ -1685,20 +1564,8 @@ function DraftReview({
             )}
             {original && (
               <Action.Push
-                title="Compare Saved Section"
-                target={<SectionView id={original.id} changed={changed} />}
-              />
-            )}
-            {original && (
-              <Action.Push
-                title="Add as a Separate Section"
-                target={
-                  <SectionForm
-                    entry={original.entry}
-                    draft={draft}
-                    changed={done}
-                  />
-                }
+                title="Compare Saved Note"
+                target={<EntryView id={original.id} changed={changed} />}
               />
             )}
             {sourcePath && (
@@ -1732,36 +1599,20 @@ function DraftReview({
       <List.Section title="Possible Local Matches">
         {data?.map((h) => (
           <List.Item
-            key={h.id + ":" + h.section}
+            key={h.id}
             title={h.title}
-            subtitle={h.label ?? undefined}
+            subtitle={subtitle(h.snippet)}
             detail={<List.Item.Detail markdown={preview} />}
             actions={
               <ActionPanel>
-                {h.section && (
-                  <Action.Push
-                    title="Compare Saved Section"
-                    target={<SectionView id={h.section} changed={changed} />}
-                  />
-                )}
                 <Action.Push
-                  title="Open Existing Entry"
+                  title="Open Existing Note"
                   target={<EntryView id={h.id} changed={changed} />}
                 />
                 <Action.Push
-                  title="Add Draft as a New Section"
-                  target={
-                    <SectionForm entry={h.id} draft={draft} changed={done} />
-                  }
+                  title="Review Merge into Existing Note"
+                  target={<DraftMerge id={h.id} draft={draft} changed={done} />}
                 />
-                {h.section && (
-                  <Action.Push
-                    title="Review Update to Existing Section"
-                    target={
-                      <DraftMerge id={h.section} draft={draft} changed={done} />
-                    }
-                  />
-                )}
                 {create}
               </ActionPanel>
             }
@@ -1782,14 +1633,13 @@ function DraftMerge({
   changed: Refresh;
 }) {
   const { data, isLoading } = usePromise(
-    (key: string) => store.section(key),
+    (key: string) => store.entry(key),
     [id],
     { onError: report },
   );
   return data ? (
-    <SectionForm
-      entry={data.entry}
-      section={{
+    <EntryForm
+      entry={{
         ...data,
         document: {
           version: 1,
@@ -1843,7 +1693,7 @@ export function ReadingGrammar({
         const key = keys[index];
         const link = data?.links.find((value) => value.key === key);
         const status = link
-          ? "Linked: " + link.title + (link.heading ? " › " + link.heading : "")
+          ? "Linked: " + link.title
           : data
             ? data.matches[item.label]
               ? "Possible local match"
@@ -1864,13 +1714,7 @@ export function ReadingGrammar({
                 {link && (
                   <Action.Push
                     title="Open Linked Grammar"
-                    target={
-                      link.section ? (
-                        <SectionView id={link.section} changed={revalidate} />
-                      ) : (
-                        <EntryView id={link.entry} changed={revalidate} />
-                      )
-                    }
+                    target={<EntryView id={link.entry} changed={revalidate} />}
                   />
                 )}
                 <Action.Push
@@ -1888,9 +1732,9 @@ export function ReadingGrammar({
                         <GrammarLibrary
                           selection
                           initialSearch={item.label}
-                          onPick={(entry, section) => {
+                          onPick={(entry) => {
                             void store
-                              .bindReading(key, entry, section)
+                              .bindReading(key, entry)
                               .then(() => {
                                 void revalidate();
                                 pop();

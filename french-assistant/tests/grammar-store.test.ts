@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
-import { sqlite } from "../src/core/sqlite";
+import test, { type TestContext } from "node:test";
+import { sql, sqlite } from "../src/core/sqlite";
 import { GrammarStore, PAGE } from "../src/grammar/store";
 
 const rule = (text: string, examples: { fr: string }[] = []) => ({
@@ -11,363 +11,224 @@ const rule = (text: string, examples: { fr: string }[] = []) => ({
   blocks: [{ kind: "rule" as const, text, examples }],
 });
 
-test("image imports can be found without retaining a copy and notes remain editable", async (t) => {
-  const path = await mkdtemp(join(tmpdir(), "grammar-image-import-"));
+const content = {
+  document: rule("Quantité", [{ fr: "J’en ai déjà trois." }]),
+  image: "",
+  source: "",
+  tags: [],
+};
+const note = (title: string, category: string | null = null) => ({
+  ...content,
+  title,
+  aliases: "",
+  category,
+});
+async function fixture(t: TestContext) {
+  const path = await mkdtemp(join(tmpdir(), "grammar-note-"));
   t.after(() => rm(path, { recursive: true, force: true }));
-  const db = new GrammarStore(path);
-  const hash = "a".repeat(64);
-  const nextHash = "b".repeat(64);
-  const image = "00000000-0000-4000-8000-000000000001.png";
-  const draft = {
-    title: "Pronoun position",
-    document: rule("Rule"),
-    image: "",
-    source: "source.png",
-    sourceHash: hash,
-    sourceNote: " A1-01 ",
-  };
-  const entry = await db.saveEntry(
-    { title: "Pronouns", category: null, aliases: "" },
-    undefined,
-    draft,
+  return new GrammarStore(path);
+}
+const legacy = `CREATE TABLE IF NOT EXISTS category(
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, parent TEXT REFERENCES category(id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS category_name ON category(ifnull(parent,''),name COLLATE NOCASE);
+CREATE TABLE IF NOT EXISTS entry(
+ id TEXT PRIMARY KEY, title TEXT NOT NULL, aliases TEXT NOT NULL,
+ category TEXT REFERENCES category(id), key TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS section(
+ id TEXT PRIMARY KEY, entry TEXT NOT NULL REFERENCES entry(id), title TEXT NOT NULL,
+ document TEXT NOT NULL CHECK(json_valid(document)),
+ image TEXT NOT NULL, source TEXT NOT NULL, search_text TEXT NOT NULL, search_key TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS section_entry ON section(entry);
+CREATE TABLE IF NOT EXISTS grammar_order(
+ kind TEXT NOT NULL, id TEXT NOT NULL, position INTEGER NOT NULL,
+ PRIMARY KEY(kind,id)
+);
+CREATE TRIGGER IF NOT EXISTS category_order_on_move AFTER UPDATE OF parent ON category
+ WHEN OLD.parent IS NOT NEW.parent BEGIN
+  DELETE FROM grammar_order WHERE kind='category' AND id=NEW.id;
+ END;
+CREATE TRIGGER IF NOT EXISTS entry_order_on_move AFTER UPDATE OF category ON entry
+ WHEN OLD.category IS NOT NEW.category BEGIN
+  DELETE FROM grammar_order WHERE kind='entry' AND id=NEW.id;
+ END;
+CREATE TABLE IF NOT EXISTS grammar_image_import(
+ section TEXT NOT NULL REFERENCES section(id) ON DELETE CASCADE,
+ hash TEXT NOT NULL, image TEXT NOT NULL,
+ PRIMARY KEY(section,hash)
+);
+CREATE INDEX IF NOT EXISTS grammar_image_hash ON grammar_image_import(hash);
+CREATE TABLE IF NOT EXISTS grammar_image_note(
+ section TEXT PRIMARY KEY REFERENCES section(id) ON DELETE CASCADE,
+ note TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS related(
+ a TEXT NOT NULL REFERENCES entry(id), b TEXT NOT NULL REFERENCES entry(id),
+ PRIMARY KEY(a,b), CHECK(a<b)
+);
+CREATE TABLE IF NOT EXISTS reading_link(
+ key TEXT PRIMARY KEY, entry TEXT NOT NULL REFERENCES entry(id), section TEXT REFERENCES section(id)
+);`;
+const doc = sql(JSON.stringify(content.document));
+const oldData = `
+ INSERT INTO category VALUES('c','Pronouns',NULL);
+ INSERT INTO entry VALUES('e','Pronoun en','en','c','en');
+ INSERT INTO section VALUES('s','e','Quantity',${doc},'00000000-0000-4000-8000-000000000001.png','source.png','Quantité','quantite');
+ INSERT INTO grammar_order VALUES('entry','e',1);
+ INSERT INTO reading_link VALUES('old','e','s'),('direct','e',NULL);
+ INSERT INTO grammar_image_import VALUES('s','${"a".repeat(64)}','');
+`;
+
+test("legacy single-section notes migrate in place with tags, images and reading links", async (t) => {
+  const db = await fixture(t);
+  await sqlite(
+    db.path,
+    legacy +
+      oldData +
+      `
+   CREATE TABLE grammar_section_tags(section TEXT PRIMARY KEY REFERENCES section(id),tags TEXT);
+   INSERT INTO grammar_section_tags VALUES('s','["A1"]');
+ `,
   );
-  const [section] = await db.sections(entry, 0);
-  assert.deepEqual(await db.imageMatches(hash), [
-    {
-      id: section.id,
-      title: section.title,
-      entryTitle: "Pronouns",
-      sourceNote: "A1-01",
-    },
-  ]);
-  const legacy = await db.saveSection(entry, {
-    title: "Older note",
-    document: draft.document,
-    image,
-    source: "older.png",
-  });
-  assert.deepEqual(await db.unindexedImages(), [{ id: legacy, image }]);
-  await db.rememberRetainedImage(legacy, hash, image);
-  assert.equal((await db.imageMatches(hash)).length, 2);
-  assert.deepEqual(await db.unindexedImages(), []);
-  const reopened = new GrammarStore(path);
-  await reopened.saveSection(
-    entry,
-    {
-      ...(await reopened.section(section.id)),
-      sourceNote: "A1-02",
-      sourceHash: nextHash,
-    },
-    section.id,
+  const saved = await db.entry("e");
+  assert.deepEqual(saved.document, content.document);
+  assert.deepEqual(saved.tags, ["A1"]);
+  assert.equal(saved.title, "Pronoun en");
+  assert.equal(saved.source, "source.png");
+  assert.ok(saved.image.endsWith(".png"));
+  assert.equal((await db.imageMatches("a".repeat(64)))[0].id, "e");
+  assert.deepEqual(
+    (await db.readingLinks(["old", "direct"])).map((link) => link.entry),
+    ["e", "e"],
   );
-  assert.equal((await reopened.section(section.id)).sourceNote, "A1-02");
-  assert.equal((await reopened.imageMatches(nextHash))[0].id, section.id);
-  assert.ok(
-    (await reopened.imageMatches(hash)).some(
-      (match) => match.id === section.id,
+  assert.equal(
+    await sqlite(
+      db.path,
+      "SELECT name FROM sqlite_master WHERE name IN ('section','grammar_section_tags','grammar_image_note');",
     ),
+    "",
   );
-  await reopened.saveSection(
-    entry,
-    { ...(await reopened.section(section.id)), sourceNote: "" },
-    section.id,
-  );
-  assert.equal((await reopened.section(section.id)).sourceNote, "");
+  assert.deepEqual(await new GrammarStore(db.directory).entry("e"), saved);
 });
 
-test("manual sibling order persists, stays scoped, and matches the hierarchy", async (t) => {
-  const path = await mkdtemp(join(tmpdir(), "grammar-order-"));
-  t.after(() => rm(path, { recursive: true, force: true }));
-  const db = new GrammarStore(path);
-  const a = await db.saveCategory("A", null);
-  const b = await db.saveCategory("B", null);
-  const nested = await db.saveCategory("Nested", a);
-  assert.equal(await db.moveSibling("category", nested, -1), undefined);
+test("migration rolls back if an entry has zero or multiple sections", async (t) => {
+  for (const data of [
+    "INSERT INTO entry VALUES('e','Empty','',NULL,'empty');",
+    oldData +
+      `INSERT INTO section VALUES('extra','e','Extra',${doc},'','','','');`,
+  ]) {
+    const db = await fixture(t);
+    await sqlite(db.path, legacy + data);
+    await assert.rejects(db.categories(null), /exactly one section/);
+    assert.equal(
+      JSON.parse(
+        await sqlite(
+          db.path,
+          "SELECT count(*) AS n FROM pragma_table_info('entry') WHERE name='document';",
+        ),
+      )[0].n,
+      0,
+    );
+    assert.ok(
+      await sqlite(
+        db.path,
+        "SELECT name FROM sqlite_master WHERE name='section';",
+      ),
+    );
+  }
+});
+
+test("notes index titles aliases and body content and keep links when moved", async (t) => {
+  const db = await fixture(t);
+  const category = await db.saveCategory("Pronouns", null);
+  const id = await db.saveEntry({
+    ...note("副代词 en"),
+    aliases: "alias",
+    tags: [" A1-01 ", "语法"],
+  });
+  await db.bindReading("reading", id);
+  await db.moveEntry(id, category);
+  assert.equal((await db.entry(id)).category, category);
+  for (const term of ["副代词", "alias", "j'en ai deja trois", "quantite"])
+    assert.equal((await db.search(term, undefined))[0].id, id);
+  assert.deepEqual((await db.search("", category))[0].tags, ["A1-01", "语法"]);
+  assert.deepEqual((await db.readingLinks(["reading"]))[0], {
+    key: "reading",
+    entry: id,
+    title: "副代词 en",
+  });
+  const saved = await db.entry(id);
+  await assert.rejects(
+    db.saveEntry({ ...saved, tags: ["a", "b", "c", "d"] }, id),
+    /up to three/,
+  );
+  await assert.rejects(
+    db.saveEntry({ ...saved, tags: ["12345678901"] }, id),
+    /up to 10/,
+  );
+  await assert.rejects(
+    db.saveEntry({ ...saved, document: { version: 1, blocks: [] } }, id),
+    /Invalid grammar document/,
+  );
+  assert.deepEqual(await db.entry(id), saved);
+  await db.saveEntry({ ...saved, tags: [] }, id);
+  assert.deepEqual((await db.entry(id)).tags, []);
+  await db.bindReading("reading", "");
+  assert.deepEqual(await db.readingLinks(["reading"]), []);
+});
+
+test("image deduplication survives without a retained copy and can index existing images", async (t) => {
+  const db = await fixture(t);
+  const hash = "a".repeat(64);
+  const id = await db.saveEntry({ ...note("First"), sourceHash: hash });
+  const image = "00000000-0000-4000-8000-000000000001.png";
+  const other = await db.saveEntry({ ...note("Second"), image });
+  assert.deepEqual(await db.unindexedImages(), [{ id: other, image }]);
+  await db.rememberRetainedImage(other, hash, image);
+  assert.deepEqual(await db.unindexedImages(), []);
+  assert.deepEqual(
+    (await db.imageMatches(hash)).map((row) => row.id),
+    [id, other],
+  );
+});
+
+test("manual ordering persists across pages and does not override search rank", async (t) => {
+  const db = await fixture(t);
+  const a = await db.saveCategory("A", null),
+    b = await db.saveCategory("B", null);
+  await db.saveCategory("Nested", a);
   assert.equal(await db.moveSibling("category", b, -1), 0);
   assert.deepEqual(
-    (await db.categories(null)).map((x) => x.id),
+    (await db.categories(null)).map((row) => row.id),
     [b, a],
   );
-  const alpha = await db.saveEntry({
-    title: "Alpha",
-    category: b,
-    aliases: "",
-  });
-  const beta = await db.saveEntry({ title: "Beta", category: b, aliases: "" });
-  assert.equal(await db.moveSibling("entry", alpha, 1), 0);
-  const s = (title: string) => ({
-    title,
-    image: "",
-    source: "",
-    document: rule("Example rule"),
-  });
-  const first = await db.saveSection(beta, s("First"));
-  const second = await db.saveSection(beta, s("Second"));
-  assert.equal(await db.moveSibling("section", second, -1), 0);
-  const reopened = new GrammarStore(path);
-  assert.deepEqual(
-    (await reopened.search("", b)).map((x) => x.id),
-    [beta, alpha],
-  );
-  assert.deepEqual(
-    (await reopened.sections(beta, 0)).map((x) => x.id),
-    [second, first],
-  );
-  assert.deepEqual(
-    (await reopened.hierarchy(b)).map((x) => x.title),
-    ["Beta", "Second", "First", "Alpha"],
-  );
-  assert.deepEqual(
-    (await reopened.search("a", b)).filter((x) => !x.section).map((x) => x.id),
-    [alpha, beta],
-  );
-  await reopened.saveCategory("B", a, b);
-  assert.deepEqual(
-    (await reopened.categories(a)).map((x) => x.id),
-    [b, nested],
-  );
-});
-
-test("manual section ordering crosses the page boundary", async (t) => {
-  const path = await mkdtemp(join(tmpdir(), "grammar-order-page-"));
-  t.after(() => rm(path, { recursive: true, force: true }));
-  const db = new GrammarStore(path);
-  const entry = await db.saveEntry({
-    title: "Entry",
-    category: null,
-    aliases: "",
-  });
   const ids = [];
-  for (let i = 0; i <= PAGE; i++) {
-    ids.push(
-      await db.saveSection(entry, {
-        title: String(i),
-        image: "",
-        source: "",
-        document: rule("Rule"),
-      }),
-    );
-  }
-  assert.equal(await db.moveSibling("section", ids[PAGE - 1], 1), 1);
-  assert.equal((await db.sections(entry, 1))[0].id, ids[PAGE - 1]);
-  assert.equal(await db.moveSibling("section", ids[PAGE - 1], 1), undefined);
-  assert.equal(await db.moveSibling("section", ids[PAGE - 1], -1), 0);
-  assert.equal((await db.sections(entry, 0))[PAGE - 1].id, ids[PAGE - 1]);
-});
-
-test("structured sections round-trip, index translations, and reject invalid edits atomically", async (t) => {
-  const path = await mkdtemp(join(tmpdir(), "grammar-document-"));
-  t.after(() => rm(path, { recursive: true, force: true }));
-  const db = new GrammarStore(path);
-  const document = {
-    version: 1,
-    blocks: [
-      {
-        kind: "rule",
-        title: "Same title",
-        text: "First rule",
-        examples: [{ fr: "J’y vais.", zh: "我去那里。" }],
-      },
-      {
-        kind: "comparison",
-        title: "Same title",
-        table: {
-          headers: ["Negative", "Affirmative"],
-          rows: [
-            [
-              { fr: "Je ne viens pas.", zh: "我不来。" },
-              { fr: "Je viens.", zh: "我来。" },
-            ],
-          ],
-        },
-      },
-    ],
-  } as const;
-  const content = JSON.parse(JSON.stringify(document));
-  const entry = await db.saveEntry(
-    { title: "Grammar fixture", aliases: "", category: null },
-    undefined,
-    {
-      title: "Section",
-      image: "",
-      source: "",
-      document: content,
-    },
-  );
-  const columns = JSON.parse(
-    await sqlite(db.path, "PRAGMA table_info(section);", false, "json"),
-  ) as { name: string }[];
-  assert.deepEqual(
-    columns.map((c) => c.name),
-    [
-      "id",
-      "entry",
-      "title",
-      "document",
-      "image",
-      "source",
-      "search_text",
-      "search_key",
-    ],
-  );
-  const id = (await db.sections(entry, 0))[0].id;
-  const saved = await new GrammarStore(path).section(id);
-  assert.deepEqual(saved.document, document);
-  assert.equal((await db.search("我去那里", undefined))[0].section, id);
-  assert.equal((await db.search("je ne viens pas", undefined))[0].section, id);
-  await assert.rejects(
-    db.saveSection(
-      entry,
-      { ...saved, document: { version: 1, blocks: [] } },
-      id,
-    ),
-    /Invalid grammar document/,
-  );
-  assert.deepEqual((await db.section(id)).document, document);
-});
-
-test("grammar hierarchy starts at the selected category and bounds its recursive output", async (t) => {
-  const path = await mkdtemp(join(tmpdir(), "grammar-hierarchy-"));
-  t.after(() => rm(path, { recursive: true, force: true }));
-  const db = new GrammarStore(path);
-  const category = await db.saveCategory("Pronouns", null);
-  const nested = await db.saveCategory("Objects", category);
-  await db.saveCategory("Unrelated", null);
-  await db.saveEntry(
-    { title: "en", aliases: "", category: nested },
-    undefined,
-    {
-      title: "Quantity",
-      document: rule("Keep the number."),
-      image: "",
-      source: "",
-    },
-  );
-  assert.deepEqual(await db.hierarchy(category), [
-    { title: "Objects", kind: "category", depth: 0 },
-    { title: "en", kind: "entry", depth: 1 },
-    { title: "Quantity", kind: "section", depth: 2 },
-  ]);
-  assert.deepEqual(
-    (await db.hierarchy(null)).map(({ title }) => title),
-    ["Pronouns", "Objects", "en", "Quantity", "Unrelated"],
-  );
-  for (let index = 0; index < 121; index++) {
-    await db.saveEntry({ title: "Fixture " + index, aliases: "", category });
-  }
-  assert.equal((await db.hierarchy(category)).length, 121);
-});
-
-test("grammar search finds accents, apostrophes, Chinese titles and example sections", async (t) => {
-  const path = await mkdtemp(join(tmpdir(), "grammar-test-"));
-  t.after(() => rm(path, { recursive: true, force: true }));
-  const db = new GrammarStore(path);
-  const pronouns = await db.saveCategory("代词", null);
-  const objects = await db.saveCategory("宾语代词", pronouns);
-  const entry = await db.saveEntry({
-    title: "副代词 en",
-    aliases: "en, pronom adverbial",
-    category: pronouns,
-  });
-  const section = await db.saveSection(entry, {
-    title: "数量保留",
-    document: rule("代替名词，数量保留。", [{ fr: "J’en ai déjà trois." }]),
-    image: "",
-    source: "A2/24.png",
-  });
-  assert.equal((await db.search("代词", undefined))[0]?.id, entry);
-  assert.equal((await db.search("en", undefined))[0]?.section, null);
+  for (let i = 0; i <= PAGE; i++)
+    ids.push(await db.saveEntry(note("Note " + String(i).padStart(2, "0"), b)));
+  assert.equal(await db.moveSibling("entry", ids[PAGE - 1], 1), 1);
   assert.equal(
-    (await db.search("j'en ai deja trois", undefined))[0]?.section,
-    section,
+    (await new GrammarStore(db.directory).search("", b, 1))[0].id,
+    ids[PAGE - 1],
   );
-  assert.equal((await db.search("数量", undefined))[0]?.section, section);
-  await assert.rejects(
-    db.saveCategory("代词", objects, pronouns),
-    /descendants/,
-  );
-  await db.saveEntry({ ...(await db.entry(entry)), category: objects }, entry);
-  assert.equal((await db.search("", pronouns)).length, 0);
-  assert.equal((await db.search("", objects))[0]?.id, entry);
-  assert.equal((await new GrammarStore(path).section(section)).entry, entry);
-  assert.equal((await db.section(section)).source, "A2/24.png");
-  await db.bindReading("fixture-reading-key", entry, section);
-  const saved = await db.section(section);
-  const image = "00000000-0000-4000-8000-000000000001.png";
-  await db.saveSection(entry, { ...saved, image }, section);
-  const retained = await db.section(section);
-  await db.saveSection(
-    entry,
-    { ...retained, document: rule("Revised rule.") },
-    section,
-  );
-  const reopened = new GrammarStore(path);
-  assert.deepEqual(await reopened.section(section), {
-    ...retained,
-    document: rule("Revised rule."),
-  });
-  assert.equal(
-    (await reopened.readingLinks(["fixture-reading-key"]))[0]?.section,
-    section,
-  );
-  const other = await db.saveEntry({
-    title: "y",
-    aliases: "",
-    category: objects,
-  });
-  await assert.rejects(
-    db.bindReading("fixture-reading-key", other, section),
-    /does not belong/,
-  );
-  await db.bindReading("fixture-reading-key", "");
-  assert.equal(
-    (await reopened.readingLinks(["fixture-reading-key"])).length,
-    0,
-  );
-});
-
-test("grammar pages are bounded and cross-links are symmetric and removable", async (t) => {
-  const path = await mkdtemp(join(tmpdir(), "grammar-test-"));
-  t.after(() => rm(path, { recursive: true, force: true }));
-  const db = new GrammarStore(path);
-  const ids: string[] = [];
-  for (let n = 0; n < PAGE + 2; n++)
-    ids.push(
-      await db.saveEntry({
-        title: `Rule ${String(n).padStart(2, "0")}`,
-        aliases: "",
-        category: null,
-      }),
-    );
-  assert.equal((await db.search("Rule", undefined)).length, PAGE + 1);
-  assert.equal((await db.search("Rule", undefined, 1)).length, 2);
+  assert.equal(await db.moveSibling("entry", ids[PAGE - 1], 1), undefined);
+  assert.equal((await db.search("Note", b))[PAGE - 1].id, ids[PAGE - 1]);
+  assert.equal((await db.hierarchy(b)).at(-1)?.title, "Note " + (PAGE - 1));
   await db.link(ids[0], ids[1]);
-  await db.link(ids[1], ids[0]);
-  assert.equal((await db.related(ids[0], 0)).length, 1);
-  assert.equal((await db.related(ids[1], 0))[0]?.id, ids[0]);
+  assert.equal((await db.related(ids[1], 0))[0].id, ids[0]);
   await db.link(ids[1], ids[0], true);
-  assert.equal((await db.related(ids[0], 0)).length, 0);
+  assert.deepEqual(await db.related(ids[0], 0), []);
 });
 
-test("new entry and first section save together or not at all", async (t) => {
-  const path = await mkdtemp(join(tmpdir(), "grammar-test-"));
-  t.after(() => rm(path, { recursive: true, force: true }));
-  const db = new GrammarStore(path);
-  const values = { title: "Negation", aliases: "ne pas", category: null };
-  const section = {
-    title: "Examples",
-    document: rule(""),
-    image: "",
-    source: "",
-  };
-  await assert.rejects(
-    db.saveEntry(values, undefined, section),
-    /Invalid grammar document/,
+test("hierarchy is bounded and starts in the selected category", async (t) => {
+  const db = await fixture(t);
+  const a = await db.saveCategory("A", null);
+  for (let i = 0; i < 125; i++) await db.saveEntry(note("Note " + i, a));
+  assert.equal((await db.hierarchy(a)).length, 121);
+  assert.ok(
+    (await db.hierarchy(a)).every(
+      (row) => row.kind === "entry" && row.depth === 0,
+    ),
   );
-  assert.equal((await db.search("", undefined)).length, 0);
-  const id = await db.saveEntry(values, undefined, {
-    ...section,
-    document: rule("", [{ fr: "Je ne parle pas." }]),
-  });
-  assert.equal((await db.sections(id, 0)).length, 1);
 });

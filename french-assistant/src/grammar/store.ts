@@ -6,39 +6,30 @@ import { sql, sqlite } from "../core/sqlite";
 import { outline, parseDocument, type GrammarDocument } from "./document";
 
 export type Category = { id: string; name: string; parent: string | null };
-export type Section = {
-  id: string;
-  entry: string;
-  title: string;
-  image: string;
-  source: string;
-  sourceNote?: string;
-  document: GrammarDocument;
-};
-type SectionWrite = Omit<Section, "id" | "entry"> & {
-  sourceHash?: string;
-  sourceImageFile?: string;
-};
-export type SourceMatch = {
-  id: string;
-  title: string;
-  entryTitle: string;
-  sourceNote: string;
-};
-
 export type Entry = {
   id: string;
   title: string;
   aliases: string;
   category: string | null;
 };
+export type NoteContent = {
+  document: GrammarDocument;
+  image: string;
+  source: string;
+  tags: string[];
+};
+export type GrammarNote = Entry & NoteContent;
+type NoteWrite = NoteContent & {
+  sourceHash?: string;
+  sourceImageFile?: string;
+};
 export type Hit = {
   id: string;
   title: string;
-  section: string | null;
-  label: string | null;
+  tags: string[];
   snippet: string | null;
 };
+export type SourceMatch = Pick<Hit, "id" | "title" | "tags">;
 export const PAGE = 24;
 
 export function searchKey(text: string) {
@@ -61,7 +52,6 @@ function field(value: string, max: number, required = false) {
 const siblings = {
   category: { parent: "parent", fallback: "n.name,n.id" },
   entry: { parent: "category", fallback: "n.title,n.id" },
-  section: { parent: "entry", fallback: "n.rowid" },
 } as const;
 export type GrammarOrderKind = keyof typeof siblings;
 
@@ -73,6 +63,28 @@ function siblingOrder(kind: GrammarOrderKind) {
   return `o.position IS NULL,o.position,${siblings[kind].fallback}`;
 }
 
+const tagSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function serializeTags(values: string[]) {
+  const tags = values.map((value) => value.trim()).filter(Boolean);
+  if (tags.length > 3) throw Error("Use up to three note tags.");
+  for (const tag of tags) {
+    if (
+      tag.length > 250 ||
+      /[\r\n\0]/.test(tag) ||
+      [...tagSegmenter.segment(tag)].length > 10
+    )
+      throw Error(
+        "Each note tag must be a single line of up to 10 characters.",
+      );
+  }
+  return JSON.stringify([...new Set(tags)]);
+}
+
+function readTags<T extends { tags: string | null }>(row: T) {
+  return { ...row, tags: JSON.parse(row.tags ?? "[]") as string[] };
+}
+
 const schema = `
 CREATE TABLE IF NOT EXISTS category(
  id TEXT PRIMARY KEY, name TEXT NOT NULL, parent TEXT REFERENCES category(id)
@@ -80,14 +92,11 @@ CREATE TABLE IF NOT EXISTS category(
 CREATE UNIQUE INDEX IF NOT EXISTS category_name ON category(ifnull(parent,''),name COLLATE NOCASE);
 CREATE TABLE IF NOT EXISTS entry(
  id TEXT PRIMARY KEY, title TEXT NOT NULL, aliases TEXT NOT NULL,
- category TEXT REFERENCES category(id), key TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS section(
- id TEXT PRIMARY KEY, entry TEXT NOT NULL REFERENCES entry(id), title TEXT NOT NULL,
+ category TEXT REFERENCES category(id), key TEXT NOT NULL,
  document TEXT NOT NULL CHECK(json_valid(document)),
- image TEXT NOT NULL, source TEXT NOT NULL, search_text TEXT NOT NULL, search_key TEXT NOT NULL
+ image TEXT NOT NULL, source TEXT NOT NULL, search_text TEXT NOT NULL, search_key TEXT NOT NULL,
+ tags TEXT NOT NULL CHECK(json_valid(tags) AND json_type(tags)='array' AND json_array_length(tags)<=3)
 );
-CREATE INDEX IF NOT EXISTS section_entry ON section(entry);
 CREATE TABLE IF NOT EXISTS grammar_order(
  kind TEXT NOT NULL, id TEXT NOT NULL, position INTEGER NOT NULL,
  PRIMARY KEY(kind,id)
@@ -101,22 +110,49 @@ CREATE TRIGGER IF NOT EXISTS entry_order_on_move AFTER UPDATE OF category ON ent
   DELETE FROM grammar_order WHERE kind='entry' AND id=NEW.id;
  END;
 CREATE TABLE IF NOT EXISTS grammar_image_import(
- section TEXT NOT NULL REFERENCES section(id) ON DELETE CASCADE,
+ entry TEXT NOT NULL REFERENCES entry(id) ON DELETE CASCADE,
  hash TEXT NOT NULL, image TEXT NOT NULL,
- PRIMARY KEY(section,hash)
+ PRIMARY KEY(entry,hash)
 );
 CREATE INDEX IF NOT EXISTS grammar_image_hash ON grammar_image_import(hash);
-CREATE TABLE IF NOT EXISTS grammar_image_note(
- section TEXT PRIMARY KEY REFERENCES section(id) ON DELETE CASCADE,
- note TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS related(
  a TEXT NOT NULL REFERENCES entry(id), b TEXT NOT NULL REFERENCES entry(id),
  PRIMARY KEY(a,b), CHECK(a<b)
 );
 CREATE TABLE IF NOT EXISTS reading_link(
- key TEXT PRIMARY KEY, entry TEXT NOT NULL REFERENCES entry(id), section TEXT REFERENCES section(id)
+ key TEXT PRIMARY KEY, entry TEXT NOT NULL REFERENCES entry(id)
 );
+`;
+
+const migrate = `
+CREATE TEMP TABLE migration_guard(ok INTEGER CHECK(ok=1));
+INSERT INTO migration_guard SELECT NOT EXISTS (
+ SELECT 1 FROM entry e WHERE (SELECT count(*) FROM section s WHERE s.entry=e.id)<>1
+);
+CREATE TABLE IF NOT EXISTS grammar_section_tags(section TEXT PRIMARY KEY, tags TEXT);
+CREATE TABLE IF NOT EXISTS grammar_image_import(section TEXT, hash TEXT, image TEXT);
+ALTER TABLE entry ADD COLUMN document TEXT NOT NULL DEFAULT '{"version":1,"blocks":[]}' CHECK(json_valid(document));
+ALTER TABLE entry ADD COLUMN image TEXT NOT NULL DEFAULT '';
+ALTER TABLE entry ADD COLUMN source TEXT NOT NULL DEFAULT '';
+ALTER TABLE entry ADD COLUMN search_text TEXT NOT NULL DEFAULT '';
+ALTER TABLE entry ADD COLUMN search_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE entry ADD COLUMN tags TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tags) AND json_type(tags)='array' AND json_array_length(tags)<=3);
+UPDATE entry AS e SET document=s.document,image=s.image,source=s.source,
+ search_text=s.search_text,search_key=s.search_key,tags=coalesce(t.tags,'[]')
+ FROM section s LEFT JOIN grammar_section_tags t ON t.section=s.id WHERE s.entry=e.id;
+ALTER TABLE grammar_image_import RENAME TO legacy_image_import;
+CREATE TABLE grammar_image_import(entry TEXT NOT NULL REFERENCES entry(id) ON DELETE CASCADE,
+ hash TEXT NOT NULL,image TEXT NOT NULL,PRIMARY KEY(entry,hash));
+INSERT INTO grammar_image_import SELECT s.entry,i.hash,i.image FROM legacy_image_import i JOIN section s ON s.id=i.section;
+DROP TABLE legacy_image_import;
+ALTER TABLE reading_link RENAME TO legacy_reading_link;
+CREATE TABLE reading_link(key TEXT PRIMARY KEY,entry TEXT NOT NULL REFERENCES entry(id));
+INSERT INTO reading_link SELECT key,entry FROM legacy_reading_link;
+DROP TABLE legacy_reading_link;
+DROP TABLE IF EXISTS grammar_image_note;
+DROP TABLE grammar_section_tags;
+DROP TABLE section;
+DELETE FROM grammar_order WHERE kind='section';
 `;
 
 export class GrammarStore {
@@ -128,10 +164,25 @@ export class GrammarStore {
   private async run(query: string, signal?: AbortSignal) {
     this.ready ??= (async () => {
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
-      await sqlite(
+      const legacy = await sqlite(
         this.path,
-        `PRAGMA busy_timeout=5000; BEGIN IMMEDIATE; ${schema} COMMIT;`,
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='section';",
       );
+      try {
+        await sqlite(
+          this.path,
+          `PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; BEGIN IMMEDIATE; ${legacy.trim() ? migrate : ""} ${schema} COMMIT;`,
+        );
+      } catch (error) {
+        if (
+          legacy.trim() &&
+          (error as Error).message.includes("CHECK constraint failed: ok=1")
+        )
+          throw Error(
+            "Grammar migration requires exactly one section per entry. The library was not changed.",
+          );
+        throw error;
+      }
     })().catch((error) => {
       this.ready = undefined;
       throw error;
@@ -182,7 +233,7 @@ export class GrammarStore {
   hierarchy(parent: string | null, signal?: AbortSignal) {
     return this.rows<{
       title: string;
-      kind: "category" | "entry" | "section";
+      kind: "category" | "entry";
       depth: number;
     }>(
       `WITH RECURSIVE
@@ -194,10 +245,6 @@ export class GrammarStore {
         SELECT 'e'||n.id, 'c'||n.category, n.title, 'entry',
           '1'||printf('%020d',row_number() OVER (PARTITION BY n.category ORDER BY ${siblingOrder("entry")}))
           FROM entry n ${joinOrder("entry")}
-        UNION ALL
-        SELECT 's'||n.id, 'e'||n.entry, n.title, 'section',
-          '2'||printf('%020d',row_number() OVER (PARTITION BY n.entry ORDER BY ${siblingOrder("section")}))
-          FROM section n ${joinOrder("section")}
       ),
       tree(id,title,kind,depth,path) AS (
         SELECT id,title,kind,0,sort_key FROM nodes WHERE parent IS ${parent === null ? "NULL" : sql("c" + parent)}
@@ -258,66 +305,43 @@ export class GrammarStore {
         : `e.category IS ${scope ? sql(scope) : "NULL"}`;
     const q = sql(key);
     const limit = `LIMIT ${PAGE + 1} OFFSET ${page * PAGE}`;
-    return this.rows<Hit>(
+    return this.rows<Omit<Hit, "tags"> & { tags: string }>(
       key
         ? `
-      WITH hits AS (
-        SELECT e.id,e.title,NULL AS section,NULL AS label,e.aliases AS snippet,
-          CASE WHEN instr(char(10)||e.key||char(10),char(10)||${q}||char(10))>0 THEN 0 ELSE 1 END AS rank
-        FROM entry e WHERE ${where} AND instr(e.key,${q})>0
-        UNION ALL
-        SELECT e.id,e.title,s.id,s.title,
-          substr(s.search_text,max(1,instr(s.search_key,${q})-25),240),2
-        FROM section s JOIN entry e ON e.id=s.entry WHERE ${where}
-          AND instr(s.search_key,${q})>0
-      ) SELECT id,title,section,label,substr(snippet,1,320) AS snippet FROM hits
-      ORDER BY rank,title,id,section ${limit};`
+      SELECT e.id,e.title,e.tags,
+        CASE WHEN instr(e.key,${q})>0 THEN substr(e.aliases,1,320)
+        ELSE substr(e.search_text,max(1,instr(e.search_key,${q})-25),240) END AS snippet
+      FROM entry e WHERE ${where} AND (instr(e.key,${q})>0 OR instr(e.search_key,${q})>0)
+      ORDER BY CASE WHEN instr(char(10)||e.key||char(10),char(10)||${q}||char(10))>0 THEN 0
+        WHEN instr(e.key,${q})>0 THEN 1 ELSE 2 END,e.title,e.id ${limit};`
         : `
-      SELECT n.id,n.title,NULL AS section,NULL AS label,NULL AS snippet FROM entry n ${joinOrder("entry")}
+      SELECT n.id,n.title,n.tags,NULL AS snippet FROM entry n ${joinOrder("entry")}
       WHERE ${scope === undefined ? "1" : `n.category IS ${scope ? sql(scope) : "NULL"}`}
       ORDER BY ${scope === undefined ? siblings.entry.fallback : siblingOrder("entry")} ${limit};`,
       signal,
-    );
+    ).then((rows) => rows.map(readTags));
   }
   async entry(id: string) {
-    const row = (
-      await this.rows<Entry>(
-        `SELECT id,title,aliases,category FROM entry WHERE id=${sql(id)};`,
-      )
-    )[0];
-    if (!row) throw Error("Grammar entry not found.");
-    return row;
+    const [row] = await this.rows<
+      Omit<GrammarNote, "document" | "tags"> & {
+        document: string;
+        tags: string;
+      }
+    >(
+      `SELECT id,title,aliases,category,image,source,document,tags FROM entry WHERE id=${sql(id)};`,
+    );
+    if (!row) throw Error("Grammar note not found.");
+    return {
+      ...readTags(row),
+      document: parseDocument(JSON.parse(row.document)),
+    };
   }
-  async saveEntry(
-    values: Omit<Entry, "id">,
-    id: string = randomUUID(),
-    draft?: SectionWrite,
-  ) {
-    const title = field(values.title, 160, true),
-      aliases = field(values.aliases, 600);
-    await this.run(`BEGIN IMMEDIATE;
-      INSERT INTO entry VALUES(${sql(id)},${sql(title)},${sql(aliases)},${values.category ? sql(values.category) : "NULL"},${sql(searchKey(title) + "\n" + aliases.split(/[\n,]/).map(searchKey).join("\n"))})
-      ON CONFLICT(id) DO UPDATE SET title=excluded.title,aliases=excluded.aliases,category=excluded.category,key=excluded.key;
-      ${draft ? this.sectionSQL(id, draft, randomUUID()) : ""} COMMIT;`);
-    return id;
+  moveEntry(id: string, category: string | null) {
+    return this.run(
+      `UPDATE entry SET category=${category ? sql(category) : "NULL"} WHERE id=${sql(id)};`,
+    );
   }
-  sections(id: string, page: number) {
-    return this.rows<
-      Pick<Section, "id" | "title">
-    >(`SELECT n.id,n.title FROM section n ${joinOrder("section")} WHERE n.entry=${sql(id)}
-      ORDER BY ${siblingOrder("section")} LIMIT ${PAGE + 1} OFFSET ${page * PAGE};`);
-  }
-  async section(id: string) {
-    const row = (
-      await this.rows<Omit<Section, "document"> & { document: string }>(
-        `SELECT s.id,s.entry,s.title,s.image,s.source,s.document,coalesce(n.note,'') AS sourceNote
-         FROM section s LEFT JOIN grammar_image_note n ON n.section=s.id WHERE s.id=${sql(id)};`,
-      )
-    )[0];
-    if (!row) throw Error("Grammar section not found.");
-    return { ...row, document: parseDocument(JSON.parse(row.document)) };
-  }
-  private sectionSQL(entry: string, v: SectionWrite, id: string) {
+  async saveEntry(v: Omit<Entry, "id"> & NoteWrite, id: string = randomUUID()) {
     const document = parseDocument(v.document);
     const title = field(v.title, 160, true);
     const searchable = [
@@ -341,62 +365,52 @@ export class GrammarStore {
       .join("\n");
     if (v.image && !/^[a-f0-9-]{36}\.(png|jpg|webp)$/.test(v.image))
       throw Error("Invalid image reference.");
-    return `INSERT INTO section(id,entry,title,document,image,source,search_text,search_key)
-      VALUES(${sql(id)},${sql(entry)},${sql(title)},${sql(JSON.stringify(document))},${sql(v.image)},${sql(field(v.source, 250))},${sql(searchable)},${sql(searchKey(searchable))})
-      ON CONFLICT(id) DO UPDATE SET title=excluded.title,document=excluded.document,image=excluded.image,source=excluded.source,search_text=excluded.search_text,search_key=excluded.search_key;
-      ${v.sourceNote === undefined ? "" : `INSERT INTO grammar_image_note VALUES(${sql(id)},${sql(field(v.sourceNote, 250))}) ON CONFLICT(section) DO UPDATE SET note=excluded.note;`}
-      ${v.sourceHash ? this.imageImportSQL(id, v.sourceHash, v.sourceImageFile ?? "") : ""}`;
-  }
-  async saveSection(entry: string, v: SectionWrite, id: string = randomUUID()) {
-    await this.run(`BEGIN IMMEDIATE; ${this.sectionSQL(entry, v, id)} COMMIT;`);
+    const aliases = field(v.aliases, 600);
+    await this.run(`BEGIN IMMEDIATE;
+      INSERT INTO entry(id,title,aliases,category,key,document,image,source,search_text,search_key,tags)
+      VALUES(${sql(id)},${sql(title)},${sql(aliases)},${v.category ? sql(v.category) : "NULL"},
+        ${sql([title, ...aliases.split(/[\n,]/)].map(searchKey).join("\n"))},${sql(JSON.stringify(document))},
+        ${sql(v.image)},${sql(field(v.source, 250))},${sql(searchable)},${sql(searchKey(searchable))},${sql(serializeTags(v.tags))})
+      ON CONFLICT(id) DO UPDATE SET title=excluded.title, aliases=excluded.aliases, category=excluded.category,
+        key=excluded.key,document=excluded.document,image=excluded.image,source=excluded.source,
+        search_text=excluded.search_text,search_key=excluded.search_key,tags=excluded.tags;
+      ${v.sourceHash ? this.imageImportSQL(id, v.sourceHash, v.sourceImageFile ?? "") : ""} COMMIT;`);
     return id;
   }
   private imageImportSQL(id: string, hash: string, image: string) {
     if (!/^[a-f0-9]{64}$/.test(hash)) throw Error("Invalid image fingerprint.");
     return `INSERT INTO grammar_image_import VALUES(${sql(id)},${sql(hash)},${sql(image)})
-      ON CONFLICT(section,hash) DO UPDATE SET image=excluded.image WHERE excluded.image<>'';`;
+      ON CONFLICT(entry,hash) DO UPDATE SET image=excluded.image WHERE excluded.image<>'';`;
   }
   rememberRetainedImage(id: string, hash: string, image: string) {
     return this.run(this.imageImportSQL(id, hash, image));
   }
   unindexedImages(after = "") {
     return this.rows<{ id: string; image: string }>(`
-      SELECT s.id,s.image FROM section s WHERE s.id>${sql(after)} AND s.image<>''
-      AND NOT EXISTS (SELECT 1 FROM grammar_image_import i WHERE i.section=s.id AND i.image=s.image)
+      SELECT s.id,s.image FROM entry s WHERE s.id>${sql(after)} AND s.image<>''
+      AND NOT EXISTS (SELECT 1 FROM grammar_image_import i WHERE i.entry=s.id AND i.image=s.image)
       ORDER BY s.id LIMIT ${PAGE};`);
   }
-  imageMatches(hash: string) {
-    return this.rows<SourceMatch>(`
-      SELECT s.id,s.title,e.title AS entryTitle,coalesce(n.note,'') AS sourceNote
-      FROM grammar_image_import i JOIN section s ON s.id=i.section JOIN entry e ON e.id=s.entry
-      LEFT JOIN grammar_image_note n ON n.section=s.id WHERE i.hash=${sql(hash)}
-      ORDER BY e.title,s.title,s.id LIMIT ${PAGE + 1};`);
+  async imageMatches(hash: string): Promise<SourceMatch[]> {
+    const rows = await this.rows<
+      Omit<SourceMatch, "tags"> & { tags: string | null }
+    >(`
+      SELECT e.id,e.title,e.tags FROM grammar_image_import i JOIN entry e ON e.id=i.entry
+      WHERE i.hash=${sql(hash)} ORDER BY e.title,e.id LIMIT ${PAGE + 1};`);
+    return rows.map(readTags);
   }
   readingLinks(keys: string[]) {
     if (!keys.length) return Promise.resolve([]);
-    return this.rows<{
-      key: string;
-      entry: string;
-      section: string | null;
-      title: string;
-      heading: string | null;
-    }>(`
-      SELECT r.key,r.entry,r.section,e.title,s.title AS heading
-      FROM reading_link r JOIN entry e ON e.id=r.entry LEFT JOIN section s ON s.id=r.section
+    return this.rows<{ key: string; entry: string; title: string }>(`
+      SELECT r.key,r.entry,e.title FROM reading_link r JOIN entry e ON e.id=r.entry
       WHERE r.key IN (${keys.slice(0, 12).map(sql).join(",")});`);
   }
-  async bindReading(key: string, entry: string, section?: string | null) {
-    const selected = section ? sql(section) : "NULL";
-    if (!entry) {
-      await this.run(`DELETE FROM reading_link WHERE key=${sql(key)};`);
-      return;
-    }
-    const changed = await this.rows<{ key: string }>(`
-      INSERT INTO reading_link SELECT ${sql(key)},${sql(entry)},${selected}
-      WHERE ${selected} IS NULL OR EXISTS(SELECT 1 FROM section WHERE id=${selected} AND entry=${sql(entry)})
-      ON CONFLICT(key) DO UPDATE SET entry=excluded.entry,section=excluded.section RETURNING key;`);
-    if (!changed.length)
-      throw Error("The selected section does not belong to that entry.");
+  async bindReading(key: string, entry: string) {
+    await this.run(
+      entry
+        ? `INSERT INTO reading_link VALUES(${sql(key)},${sql(entry)}) ON CONFLICT(key) DO UPDATE SET entry=excluded.entry;`
+        : `DELETE FROM reading_link WHERE key=${sql(key)};`,
+    );
   }
   related(id: string, page: number) {
     return this.rows<

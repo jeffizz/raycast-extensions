@@ -37,12 +37,6 @@ export async function suggestPlacement(
     ))
       matched.add(hit.id);
   }
-  const sections = [];
-  for (const id of [...matched].slice(0, 12))
-    sections.push([
-      id,
-      (await store.sections(id, 0)).slice(0, 8).map(({ title }) => title),
-    ]);
   const entries: Entry[] = [];
   let truncated = categories.length > sentCategories.length;
   for (let at = 0; at < 4096; at += 32) {
@@ -71,10 +65,6 @@ export async function suggestPlacement(
     categoryColumns: ["id", "parent", "name"],
     entryColumns: ["id", "category", "title", "aliases"],
     categories: sentCategories,
-    candidateSectionTitles: sections.map(([id, titles]) => [
-      typeof id === "string" ? entryIDs.get(id) : null,
-      titles,
-    ]),
   };
   const packet = (rows: unknown[], partial: boolean) =>
     JSON.stringify({ ...header, partial, entries: rows });
@@ -113,7 +103,7 @@ export async function suggestPlacement(
   if (
     !(await confirmAlert({
       title: "Suggest Grammar Placement?",
-      message: `Send draft headings, ${sentCategories.length} categories, ${included.length} entry titles and available aliases, and ${sections.length} candidate section lists to ${provider} (${config.model}). No images, rules, or examples are sent.${truncated ? " The directory was reduced to fit the request budget." : ""}`,
+      message: `Send draft headings, ${sentCategories.length} categories, ${included.length} note titles and available aliases to ${provider} (${config.model}). No images, rules, or examples are sent.${truncated ? " The directory was reduced to fit the request budget." : ""}`,
       primaryAction: { title: "Suggest Placement" },
     }))
   )
@@ -129,7 +119,7 @@ export async function suggestPlacement(
   ).items[0]?.placement;
   if (!result) throw Error("No placement suggestion returned.");
   const entry =
-    result.kind === "section"
+    result.kind === "merge"
       ? entries.find(
           (e) =>
             entryIDs.get(e.id) === result.id &&
@@ -145,7 +135,7 @@ export async function suggestPlacement(
         )
       : undefined;
   if (
-    (result.kind === "section" && !entry) ||
+    (result.kind === "merge" && !entry) ||
     (result.kind === "entry" && result.id && !category)
   )
     throw Error("The model suggested an unknown destination.");
