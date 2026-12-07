@@ -221,6 +221,40 @@ test("manual ordering persists across pages and does not override search rank", 
   assert.deepEqual(await db.related(ids[0], 0), []);
 });
 
+test("grammar backup restores notes, images, tags and links only into an empty library", async (t) => {
+  const original = await fixture(t);
+  const restored = await fixture(t);
+  const category = await original.saveCategory("Pronouns", null);
+  const image = "00000000-0000-4000-8000-000000000001.png";
+  const hash = "a".repeat(64);
+  const id = await original.saveEntry({
+    ...note("Example", category),
+    image,
+    tags: ["A1"],
+    sourceHash: hash,
+    sourceImageFile: image,
+  });
+  await original.bindReading("reading", id);
+  const snapshot = join(original.directory, "snapshot.sqlite");
+  await original.exportBackup(snapshot);
+  await restored.requireEmptyForRestore();
+  await restored.restoreBackup(snapshot);
+  assert.deepEqual(await restored.entry(id), await original.entry(id));
+  assert.deepEqual(
+    await restored.imageMatches(hash),
+    await original.imageMatches(hash),
+  );
+  assert.deepEqual(
+    await restored.readingLinks(["reading"]),
+    await original.readingLinks(["reading"]),
+  );
+  await assert.rejects(
+    restored.restoreBackup(snapshot),
+    /empty local grammar library/,
+  );
+  assert.equal((await restored.entry(id)).image, image);
+});
+
 test("hierarchy is bounded and starts in the selected category", async (t) => {
   const db = await fixture(t);
   const a = await db.saveCategory("A", null);

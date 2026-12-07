@@ -196,6 +196,38 @@ export class GrammarStore {
       { signal, maxBytes: 192 * 1024 },
     );
   }
+  async exportBackup(path: string) {
+    await this.run(`VACUUM INTO ${sql(path)};`);
+  }
+  async requireEmptyForRestore() {
+    const [row] = await this.rows<{ occupied: number }>(
+      "SELECT EXISTS(SELECT 1 FROM entry) OR EXISTS(SELECT 1 FROM category) AS occupied;",
+    );
+    if (row.occupied)
+      throw Error("Restore requires an empty local grammar library.");
+  }
+  async restoreBackup(path: string) {
+    try {
+      await this.run(`
+      PRAGMA trusted_schema=OFF;
+      ATTACH DATABASE ${sql(path)} AS backup;
+      BEGIN IMMEDIATE;
+      CREATE TEMP TABLE restore_guard(empty_library INTEGER CHECK(empty_library=1));
+      INSERT INTO restore_guard SELECT NOT EXISTS(SELECT 1 FROM main.entry) AND NOT EXISTS(SELECT 1 FROM main.category);
+      INSERT INTO main.category(id,name,parent) SELECT id,name,parent FROM backup.category;
+      INSERT INTO main.entry(id,title,aliases,category,key,document,image,source,search_text,search_key,tags)
+        SELECT id,title,aliases,category,key,document,image,source,search_text,search_key,tags FROM backup.entry;
+      INSERT INTO main.grammar_order(kind,id,position) SELECT kind,id,position FROM backup.grammar_order;
+      INSERT INTO main.grammar_image_import(entry,hash,image) SELECT entry,hash,image FROM backup.grammar_image_import;
+      INSERT INTO main.related(a,b) SELECT a,b FROM backup.related;
+      INSERT INTO main.reading_link(key,entry) SELECT key,entry FROM backup.reading_link;
+      COMMIT;`);
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("empty_library=1"))
+        throw Error("Restore requires an empty local grammar library.");
+      throw error;
+    }
+  }
   private async rows<T>(query: string, signal?: AbortSignal): Promise<T[]> {
     return JSON.parse((await this.run(query, signal)) || "[]") as T[];
   }

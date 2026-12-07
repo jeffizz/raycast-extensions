@@ -4,7 +4,6 @@ import {
   Clipboard,
   confirmAlert,
   Detail,
-  environment,
   Form,
   Icon,
   List,
@@ -61,8 +60,11 @@ import {
   type SourceMatch,
 } from "./grammar/store";
 
-const store = new GrammarStore(join(environment.supportPath, "grammar-v2"));
-const images = join(store.directory, "images");
+import {
+  grammarStore as store,
+  grammarImages as images,
+  scheduleGrammarBackup,
+} from "./grammar/backup";
 const imageModelKey = "grammar-image-model-v1";
 const report = async (error: unknown) => {
   await showToast({
@@ -141,6 +143,7 @@ function PageActions({
 }
 
 export default function Command() {
+  useEffect(scheduleGrammarBackup, []);
   return <GrammarLibrary />;
 }
 
@@ -200,6 +203,7 @@ function useGrammarOrdering(
     try {
       const destination = await store.moveSibling(kind, id, step);
       if (destination === undefined) return;
+      scheduleGrammarBackup();
       setSelected(rowId);
       if (destination !== page) setPage(destination);
       else refresh();
@@ -491,6 +495,7 @@ function CategoryForm({
                   v.parent || null,
                   category?.id,
                 );
+                scheduleGrammarBackup();
                 changed();
                 pop();
               } catch (e) {
@@ -595,6 +600,7 @@ function MoveEntryForm({ id, changed }: { id: string; changed: Refresh }) {
     busy.current = true;
     try {
       await store.moveEntry(id, category);
+      scheduleGrammarBackup();
       changed();
       pop();
     } catch (error) {
@@ -677,11 +683,13 @@ function EntryForm({
   category,
   draft,
   changed,
+  onDraftSaved,
 }: {
   entry?: GrammarNote;
   category?: string;
   draft?: Draft;
   changed: Refresh;
+  onDraftSaved?: (id: string) => void;
 }) {
   const { pop } = useNavigation();
   const [busy, setBusy] = useState(false);
@@ -703,10 +711,11 @@ function EntryForm({
                 return;
               }
               let image = "";
+              let savedId: string;
               setBusy(true);
               try {
                 image = await saveImage(v.keep ? draft?.source : undefined);
-                await store.saveEntry(
+                savedId = await store.saveEntry(
                   {
                     title: v.title,
                     aliases: v.aliases ?? "",
@@ -731,6 +740,8 @@ function EntryForm({
               }
               changed();
               pop();
+              scheduleGrammarBackup();
+              onDraftSaved?.(savedId);
             }}
           />
           <Action.Push
@@ -774,7 +785,7 @@ function EntryForm({
           id="keep"
           title="Source Image"
           label="Keep a local copy of this image"
-          defaultValue={false}
+          defaultValue={true}
         />
       )}
     </Form>
@@ -801,6 +812,7 @@ function RelatedNotes({ id, changed }: { id: string; changed: Refresh }) {
                 void store
                   .link(id, other)
                   .then(() => {
+                    scheduleGrammarBackup();
                     void revalidate();
                     pop();
                   })
@@ -838,7 +850,10 @@ function RelatedNotes({ id, changed }: { id: string; changed: Refresh }) {
                 onAction={() =>
                   void store
                     .link(id, note.id, true)
-                    .then(() => revalidate())
+                    .then(() => {
+                      scheduleGrammarBackup();
+                      return revalidate();
+                    })
                     .catch(report)
                 }
               />
@@ -1451,7 +1466,8 @@ function DraftReview({
                       <DraftMerge
                         id={result.entry.id}
                         draft={draft}
-                        changed={done}
+                        changed={changed}
+                        onDraftSaved={done}
                       />
                     }
                   />
@@ -1463,7 +1479,8 @@ function DraftReview({
                       <EntryForm
                         category={result.category?.id}
                         draft={draft}
-                        changed={done}
+                        changed={changed}
+                        onDraftSaved={done}
                       />
                     }
                   />
@@ -1499,13 +1516,15 @@ function DraftReview({
     [draft.title, draft.aliases],
     { onError: report },
   );
-  const done = () => {
+  const done = (id: string) => {
     setSaved(true);
     changed();
     if (draft.source) draft.source = undefined;
+    push(<EntryView id={id} changed={changed} />);
   };
   const preview = [
     `# ${safe(draft.title || "Untitled Grammar Draft")}`,
+    draft.aliases && `**Search Aliases:** ${safe(draft.aliases)}`,
     !draft.title &&
       "The model returned content without a title. Enter a title before saving as a new note, or review a replacement for the existing note.",
     displayExampleTranslations(
@@ -1531,7 +1550,7 @@ function DraftReview({
   const create = (
     <Action.Push
       title="Review as New Note"
-      target={<EntryForm draft={draft} changed={done} />}
+      target={<EntryForm draft={draft} changed={changed} onDraftSaved={done} />}
     />
   );
   return (
@@ -1548,6 +1567,7 @@ function DraftReview({
         detail={<List.Item.Detail markdown={preview} />}
         actions={
           <ActionPanel>
+            {create}
             {original && (
               <Action.Push
                 title="Review Replacement for This Note"
@@ -1557,7 +1577,8 @@ function DraftReview({
                       ...original,
                       document: draftDocument(draft),
                     }}
-                    changed={done}
+                    changed={changed}
+                    onDraftSaved={done}
                   />
                 }
               />
@@ -1566,6 +1587,13 @@ function DraftReview({
               <Action.Push
                 title="Compare Saved Note"
                 target={<EntryView id={original.id} changed={changed} />}
+              />
+            )}
+            <Action title="Suggest Placement" onAction={place} />
+            {imageExchange && (
+              <Action.Push
+                title="View Image Request Details"
+                target={<ImageExchangeView exchange={imageExchange} />}
               />
             )}
             {sourcePath && (
@@ -1578,14 +1606,6 @@ function DraftReview({
                     changed={changed}
                   />
                 }
-              />
-            )}
-            {create}
-            <Action title="Suggest Placement" onAction={place} />
-            {imageExchange && (
-              <Action.Push
-                title="View Image Request Details"
-                target={<ImageExchangeView exchange={imageExchange} />}
               />
             )}
             {visibility.actions}
@@ -1605,15 +1625,22 @@ function DraftReview({
             detail={<List.Item.Detail markdown={preview} />}
             actions={
               <ActionPanel>
+                {create}
                 <Action.Push
                   title="Open Existing Note"
                   target={<EntryView id={h.id} changed={changed} />}
                 />
                 <Action.Push
                   title="Review Merge into Existing Note"
-                  target={<DraftMerge id={h.id} draft={draft} changed={done} />}
+                  target={
+                    <DraftMerge
+                      id={h.id}
+                      draft={draft}
+                      changed={changed}
+                      onDraftSaved={done}
+                    />
+                  }
                 />
-                {create}
               </ActionPanel>
             }
           />
@@ -1627,10 +1654,12 @@ function DraftMerge({
   id,
   draft,
   changed,
+  onDraftSaved,
 }: {
   id: string;
   draft: Draft;
   changed: Refresh;
+  onDraftSaved: (id: string) => void;
 }) {
   const { data, isLoading } = usePromise(
     (key: string) => store.entry(key),
@@ -1648,6 +1677,7 @@ function DraftMerge({
       }}
       draft={draft}
       changed={changed}
+      onDraftSaved={onDraftSaved}
     />
   ) : (
     <Detail markdown="" isLoading={isLoading} />
@@ -1736,6 +1766,7 @@ export function ReadingGrammar({
                             void store
                               .bindReading(key, entry)
                               .then(() => {
+                                scheduleGrammarBackup();
                                 void revalidate();
                                 pop();
                               })
@@ -1752,7 +1783,10 @@ export function ReadingGrammar({
                     onAction={() =>
                       void store
                         .bindReading(key, "")
-                        .then(() => revalidate())
+                        .then(() => {
+                          scheduleGrammarBackup();
+                          return revalidate();
+                        })
                         .catch(report)
                     }
                   />

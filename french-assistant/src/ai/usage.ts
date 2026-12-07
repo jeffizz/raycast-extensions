@@ -13,7 +13,7 @@ export type UsageTotals = {
 };
 export type UsageLedger = Record<string, Record<string, UsageTotals>>;
 export type UsageCategory =
-  "basic" | "word-chat" | "multiple-choice" | "analysis";
+  "basic" | "word-chat" | "multiple-choice" | "analysis" | "grammar";
 export type UsageRow = UsageTotals & {
   category: UsageCategory;
   provider: string;
@@ -90,13 +90,14 @@ export async function recordUsage(
         ? task
         : task === "reading" ||
             task === "reading-chat" ||
-            task === "reading-grammar" ||
-            task === "image-grammar" ||
-            task === "grammar-placement" ||
-            task === "grammar-revision" ||
             task === "collocation-example"
           ? "analysis"
-          : "basic";
+          : task === "reading-grammar" ||
+              task === "image-grammar" ||
+              task === "grammar-placement" ||
+              task === "grammar-revision"
+            ? "grammar"
+            : "basic";
   const usage = normalizeUsage(raw);
   await init();
   await sqlite(

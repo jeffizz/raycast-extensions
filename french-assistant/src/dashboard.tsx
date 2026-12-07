@@ -62,6 +62,7 @@ import ImportVocabulary from "./import-vocabulary";
 import { restoreReadings } from "./ai/reading-backup";
 import { autoBackupReading, readingHistory } from "./ai/reading-runtime";
 import { RemoteReadingBackups } from "./ai/reading-backup-view";
+import { RemoteGrammarBackups } from "./grammar/backup-view";
 import { RemoteWordChatBackups } from "./ai/word-chat-backup-view";
 import {
   autoBackupWordChats,
@@ -405,6 +406,11 @@ export default function Dashboard() {
                 title="Browse Analysis History Backups"
                 icon={Icon.Folder}
                 target={<RemoteReadingBackups />}
+              />
+              <Action.Push
+                title="Browse Grammar Backups"
+                icon={Icon.Folder}
+                target={<RemoteGrammarBackups />}
               />
               <Action
                 title="Backup Settings"
