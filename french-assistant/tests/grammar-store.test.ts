@@ -11,6 +11,86 @@ const rule = (text: string, examples: { fr: string }[] = []) => ({
   blocks: [{ kind: "rule" as const, text, examples }],
 });
 
+test("manual sibling order persists, stays scoped, and matches the hierarchy", async (t) => {
+  const path = await mkdtemp(join(tmpdir(), "grammar-order-"));
+  t.after(() => rm(path, { recursive: true, force: true }));
+  const db = new GrammarStore(path);
+  const a = await db.saveCategory("A", null);
+  const b = await db.saveCategory("B", null);
+  const nested = await db.saveCategory("Nested", a);
+  assert.equal(await db.moveSibling("category", nested, -1), undefined);
+  assert.equal(await db.moveSibling("category", b, -1), 0);
+  assert.deepEqual(
+    (await db.categories(null)).map((x) => x.id),
+    [b, a],
+  );
+  const alpha = await db.saveEntry({
+    title: "Alpha",
+    category: b,
+    aliases: "",
+  });
+  const beta = await db.saveEntry({ title: "Beta", category: b, aliases: "" });
+  assert.equal(await db.moveSibling("entry", alpha, 1), 0);
+  const s = (title: string) => ({
+    title,
+    image: "",
+    source: "",
+    document: rule("Example rule"),
+  });
+  const first = await db.saveSection(beta, s("First"));
+  const second = await db.saveSection(beta, s("Second"));
+  assert.equal(await db.moveSibling("section", second, -1), 0);
+  const reopened = new GrammarStore(path);
+  assert.deepEqual(
+    (await reopened.search("", b)).map((x) => x.id),
+    [beta, alpha],
+  );
+  assert.deepEqual(
+    (await reopened.sections(beta, 0)).map((x) => x.id),
+    [second, first],
+  );
+  assert.deepEqual(
+    (await reopened.hierarchy(b)).map((x) => x.title),
+    ["Beta", "Second", "First", "Alpha"],
+  );
+  assert.deepEqual(
+    (await reopened.search("a", b)).filter((x) => !x.section).map((x) => x.id),
+    [alpha, beta],
+  );
+  await reopened.saveCategory("B", a, b);
+  assert.deepEqual(
+    (await reopened.categories(a)).map((x) => x.id),
+    [b, nested],
+  );
+});
+
+test("manual section ordering crosses the page boundary", async (t) => {
+  const path = await mkdtemp(join(tmpdir(), "grammar-order-page-"));
+  t.after(() => rm(path, { recursive: true, force: true }));
+  const db = new GrammarStore(path);
+  const entry = await db.saveEntry({
+    title: "Entry",
+    category: null,
+    aliases: "",
+  });
+  const ids = [];
+  for (let i = 0; i <= PAGE; i++) {
+    ids.push(
+      await db.saveSection(entry, {
+        title: String(i),
+        image: "",
+        source: "",
+        document: rule("Rule"),
+      }),
+    );
+  }
+  assert.equal(await db.moveSibling("section", ids[PAGE - 1], 1), 1);
+  assert.equal((await db.sections(entry, 1))[0].id, ids[PAGE - 1]);
+  assert.equal(await db.moveSibling("section", ids[PAGE - 1], 1), undefined);
+  assert.equal(await db.moveSibling("section", ids[PAGE - 1], -1), 0);
+  assert.equal((await db.sections(entry, 0))[PAGE - 1].id, ids[PAGE - 1]);
+});
+
 test("structured sections round-trip, index translations, and reject invalid edits atomically", async (t) => {
   const path = await mkdtemp(join(tmpdir(), "grammar-document-"));
   t.after(() => rm(path, { recursive: true, force: true }));

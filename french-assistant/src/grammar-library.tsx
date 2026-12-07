@@ -7,6 +7,7 @@ import {
   environment,
   Form,
   Icon,
+  Keyboard,
   List,
   LocalStorage,
   showToast,
@@ -180,6 +181,62 @@ function HierarchyView({ category }: { category?: Category }) {
   );
 }
 
+function useGrammarOrdering(
+  page: number,
+  setPage: (page: number) => void,
+  refresh: Refresh,
+) {
+  const running = useRef(false);
+  const [selected, setSelected] = useState<string>();
+  const move = async (
+    kind: Parameters<GrammarStore["moveSibling"]>[0],
+    id: string,
+    rowId: string,
+    step: -1 | 1,
+  ) => {
+    if (running.current) return;
+    running.current = true;
+    try {
+      const destination = await store.moveSibling(kind, id, step);
+      if (destination === undefined) return;
+      setSelected(rowId);
+      if (destination !== page) setPage(destination);
+      else refresh();
+    } catch (error) {
+      await report(error);
+    } finally {
+      running.current = false;
+    }
+  };
+  return {
+    selected,
+    setSelected: (id: string | null | undefined) =>
+      setSelected(id ?? undefined),
+    move,
+  };
+}
+
+function GrammarOrderActions({
+  move,
+}: {
+  move: (step: -1 | 1) => Promise<void>;
+}) {
+  return (
+    <>
+      <Action
+        title="Move Earlier"
+        shortcut={Keyboard.Shortcut.Common.MoveUp}
+        onAction={() => move(-1)}
+      />
+      <Action
+        title="Move Later"
+        shortcut={Keyboard.Shortcut.Common.MoveDown}
+        onAction={() => move(1)}
+      />
+    </>
+  );
+}
+
 function GrammarLibrary({
   selection,
   onPick,
@@ -214,7 +271,9 @@ function GrammarLibrary({
   const refresh: Refresh = () => {
     void revalidate();
   };
+  const ordering = useGrammarOrdering(page, setPage, refresh);
   const move = (value: Category[]) => {
+    ordering.setSelected(undefined);
     setPage(0);
     setQuery("");
     setScope(value);
@@ -263,7 +322,10 @@ function GrammarLibrary({
       }
       searchBarPlaceholder="Search titles, aliases, rules, or examples"
       searchText={query}
+      selectedItemId={ordering.selected}
+      onSelectionChange={ordering.setSelected}
       onSearchTextChange={(value) => {
+        ordering.setSelected(undefined);
         setQuery(value);
         setPage(0);
       }}
@@ -291,6 +353,7 @@ function GrammarLibrary({
         data?.categories.slice(0, PAGE).map((c) => (
           <List.Item
             key={c.id}
+            id={"category:" + c.id}
             title={c.name}
             icon={Icon.Folder}
             actions={
@@ -303,6 +366,13 @@ function GrammarLibrary({
                   title="Rename or Move Category"
                   target={<CategoryForm category={c} changed={refresh} />}
                 />
+                {!selection && (
+                  <GrammarOrderActions
+                    move={(step) =>
+                      ordering.move("category", c.id, "category:" + c.id, step)
+                    }
+                  />
+                )}
                 {actions}
               </ActionPanel>
             }
@@ -311,6 +381,7 @@ function GrammarLibrary({
       {data?.hits.slice(0, PAGE).map((h) => (
         <List.Item
           key={h.id + ":" + (h.section ?? "")}
+          id={"hit:" + h.id + ":" + (h.section ?? "")}
           title={h.title}
           subtitle={subtitle([h.label, h.snippet].filter(Boolean).join(" — "))}
           icon={h.section ? Icon.Pencil : Icon.Document}
@@ -330,6 +401,13 @@ function GrammarLibrary({
                 <Action.Push
                   title="Open Grammar Entry"
                   target={<EntryView id={h.id} changed={refresh} />}
+                />
+              )}
+              {!selection && !query.trim() && !h.section && (
+                <GrammarOrderActions
+                  move={(step) =>
+                    ordering.move("entry", h.id, "hit:" + h.id + ":", step)
+                  }
                 />
               )}
               {h.section && !selection && (
@@ -694,6 +772,7 @@ function EntryView({ id, changed }: { id: string; changed: Refresh }) {
     void revalidate();
     changed();
   };
+  const ordering = useGrammarOrdering(page, setPage, refresh);
   const actions = (
     <>
       {data && (
@@ -738,6 +817,8 @@ function EntryView({ id, changed }: { id: string; changed: Refresh }) {
   );
   return (
     <List
+      selectedItemId={ordering.selected}
+      onSelectionChange={ordering.setSelected}
       navigationTitle={data?.entry.title ?? "Grammar Entry"}
       isLoading={isLoading}
       actions={<ActionPanel>{actions}</ActionPanel>}
@@ -746,6 +827,7 @@ function EntryView({ id, changed }: { id: string; changed: Refresh }) {
         {data?.sections.slice(0, PAGE).map((s) => (
           <List.Item
             key={s.id}
+            id={"section:" + s.id}
             title={s.title}
             icon={Icon.Pencil}
             actions={
@@ -753,6 +835,11 @@ function EntryView({ id, changed }: { id: string; changed: Refresh }) {
                 <Action.Push
                   title="Open Section"
                   target={<SectionView id={s.id} changed={refresh} />}
+                />
+                <GrammarOrderActions
+                  move={(step) =>
+                    ordering.move("section", s.id, "section:" + s.id, step)
+                  }
                 />
                 {actions}
               </ActionPanel>

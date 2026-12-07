@@ -46,6 +46,21 @@ function field(value: string, max: number, required = false) {
   return text;
 }
 
+const siblings = {
+  category: { parent: "parent", fallback: "n.name,n.id" },
+  entry: { parent: "category", fallback: "n.title,n.id" },
+  section: { parent: "entry", fallback: "n.rowid" },
+} as const;
+export type GrammarOrderKind = keyof typeof siblings;
+
+function joinOrder(kind: GrammarOrderKind) {
+  return `LEFT JOIN grammar_order o ON o.kind='${kind}' AND o.id=n.id`;
+}
+
+function siblingOrder(kind: GrammarOrderKind) {
+  return `o.position IS NULL,o.position,${siblings[kind].fallback}`;
+}
+
 const schema = `
 CREATE TABLE IF NOT EXISTS category(
  id TEXT PRIMARY KEY, name TEXT NOT NULL, parent TEXT REFERENCES category(id)
@@ -61,6 +76,18 @@ CREATE TABLE IF NOT EXISTS section(
  image TEXT NOT NULL, source TEXT NOT NULL, search_text TEXT NOT NULL, search_key TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS section_entry ON section(entry);
+CREATE TABLE IF NOT EXISTS grammar_order(
+ kind TEXT NOT NULL, id TEXT NOT NULL, position INTEGER NOT NULL,
+ PRIMARY KEY(kind,id)
+);
+CREATE TRIGGER IF NOT EXISTS category_order_on_move AFTER UPDATE OF parent ON category
+ WHEN OLD.parent IS NOT NEW.parent BEGIN
+  DELETE FROM grammar_order WHERE kind='category' AND id=NEW.id;
+ END;
+CREATE TRIGGER IF NOT EXISTS entry_order_on_move AFTER UPDATE OF category ON entry
+ WHEN OLD.category IS NOT NEW.category BEGIN
+  DELETE FROM grammar_order WHERE kind='entry' AND id=NEW.id;
+ END;
 CREATE TABLE IF NOT EXISTS related(
  a TEXT NOT NULL REFERENCES entry(id), b TEXT NOT NULL REFERENCES entry(id),
  PRIMARY KEY(a,b), CHECK(a<b)
@@ -99,10 +126,34 @@ export class GrammarStore {
   private async rows<T>(query: string, signal?: AbortSignal): Promise<T[]> {
     return JSON.parse((await this.run(query, signal)) || "[]") as T[];
   }
+  async moveSibling(kind: GrammarOrderKind, id: string, step: -1 | 1) {
+    const { parent } = siblings[kind];
+    const key = sql(id);
+    const [row] = await this.rows<{ position: number }>(`
+      BEGIN IMMEDIATE;
+      WITH ranked AS MATERIALIZED (
+        SELECT n.id, row_number() OVER (ORDER BY ${siblingOrder(kind)}) AS position
+        FROM ${kind} n ${joinOrder(kind)}
+        WHERE EXISTS (SELECT 1 FROM ${kind} selected
+          WHERE selected.id=${key} AND n.${parent} IS selected.${parent})
+      ), pair AS (
+        SELECT a.id AS picked, b.id AS neighbour, a.position AS first, b.position AS second
+        FROM ranked a JOIN ranked b ON b.position=a.position+${step}
+        WHERE a.id=${key}
+      )
+      INSERT INTO grammar_order(kind,id,position)
+      SELECT '${kind}',r.id,CASE r.id WHEN p.picked THEN p.second
+        WHEN p.neighbour THEN p.first ELSE r.position END
+      FROM ranked r CROSS JOIN pair p WHERE 1
+      ON CONFLICT(kind,id) DO UPDATE SET position=excluded.position;
+      SELECT n.position FROM grammar_order n WHERE changes()>0 AND n.kind='${kind}' AND n.id=${key};
+      COMMIT;`);
+    return row ? Math.floor((row.position - 1) / PAGE) : undefined;
+  }
   categories(parent: string | null, page = 0, signal?: AbortSignal) {
     return this.rows<Category>(
-      `SELECT * FROM category WHERE parent IS ${parent ? sql(parent) : "NULL"}
-      ORDER BY name,id LIMIT ${PAGE + 1} OFFSET ${page * PAGE};`,
+      `SELECT n.* FROM category n ${joinOrder("category")} WHERE n.parent IS ${parent ? sql(parent) : "NULL"}
+      ORDER BY ${siblingOrder("category")} LIMIT ${PAGE + 1} OFFSET ${page * PAGE};`,
       signal,
     );
   }
@@ -114,11 +165,17 @@ export class GrammarStore {
     }>(
       `WITH RECURSIVE
       nodes(id,parent,title,kind,sort_key) AS (
-        SELECT 'c'||id, 'c'||parent, name, 'category', '0'||hex(name)||'!'||hex(id) FROM category
+        SELECT 'c'||n.id, 'c'||n.parent, n.name, 'category',
+          '0'||printf('%020d',row_number() OVER (PARTITION BY n.parent ORDER BY ${siblingOrder("category")}))
+          FROM category n ${joinOrder("category")}
         UNION ALL
-        SELECT 'e'||id, 'c'||category, title, 'entry', '1'||hex(title)||'!'||hex(id) FROM entry
+        SELECT 'e'||n.id, 'c'||n.category, n.title, 'entry',
+          '1'||printf('%020d',row_number() OVER (PARTITION BY n.category ORDER BY ${siblingOrder("entry")}))
+          FROM entry n ${joinOrder("entry")}
         UNION ALL
-        SELECT 's'||id, 'e'||entry, title, 'section', '2'||printf('%020d',rowid) FROM section
+        SELECT 's'||n.id, 'e'||n.entry, n.title, 'section',
+          '2'||printf('%020d',row_number() OVER (PARTITION BY n.entry ORDER BY ${siblingOrder("section")}))
+          FROM section n ${joinOrder("section")}
       ),
       tree(id,title,kind,depth,path) AS (
         SELECT id,title,kind,0,sort_key FROM nodes WHERE parent IS ${parent === null ? "NULL" : sql("c" + parent)}
@@ -194,8 +251,9 @@ export class GrammarStore {
       ) SELECT id,title,section,label,substr(snippet,1,320) AS snippet FROM hits
       ORDER BY rank,title,id,section ${limit};`
         : `
-      SELECT e.id,e.title,NULL AS section,NULL AS label,NULL AS snippet FROM entry e WHERE ${where}
-      ORDER BY e.title,e.id ${limit};`,
+      SELECT n.id,n.title,NULL AS section,NULL AS label,NULL AS snippet FROM entry n ${joinOrder("entry")}
+      WHERE ${scope === undefined ? "1" : `n.category IS ${scope ? sql(scope) : "NULL"}`}
+      ORDER BY ${scope === undefined ? siblings.entry.fallback : siblingOrder("entry")} ${limit};`,
       signal,
     );
   }
@@ -224,8 +282,8 @@ export class GrammarStore {
   sections(id: string, page: number) {
     return this.rows<
       Pick<Section, "id" | "title">
-    >(`SELECT id,title FROM section WHERE entry=${sql(id)}
-      ORDER BY rowid LIMIT ${PAGE + 1} OFFSET ${page * PAGE};`);
+    >(`SELECT n.id,n.title FROM section n ${joinOrder("section")} WHERE n.entry=${sql(id)}
+      ORDER BY ${siblingOrder("section")} LIMIT ${PAGE + 1} OFFSET ${page * PAGE};`);
   }
   async section(id: string) {
     const row = (
