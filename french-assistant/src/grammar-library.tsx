@@ -224,12 +224,12 @@ function GrammarOrderActions({
     <>
       <Action
         title="Move Earlier"
-        shortcut={{ modifiers: ["cmd"], key: "arrowUp" }}
+        shortcut={{ modifiers: ["opt", "shift"], key: "arrowUp" }}
         onAction={() => move(-1)}
       />
       <Action
         title="Move Later"
-        shortcut={{ modifiers: ["cmd"], key: "arrowDown" }}
+        shortcut={{ modifiers: ["opt", "shift"], key: "arrowDown" }}
         onAction={() => move(1)}
       />
     </>
