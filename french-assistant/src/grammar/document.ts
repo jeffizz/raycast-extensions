@@ -184,18 +184,16 @@ export function projectDocument(
     const escapedCell = (value: string) => display!.escape(cell(value));
     const translation = (e: Example) =>
       display?.translations && e.zh?.trim() ? escapedCell(e.zh) : "";
-    const note = (e: Example) =>
-      display?.notes && e.note?.trim() ? escapedCell(e.note) : "";
+    const note = (e: Example, sharesCell: boolean) => {
+      if (!display?.notes || !e.note?.trim()) return "";
+      const annotation = escapedCell(e.note);
+      return sharesCell ? "（" + annotation + "）" : annotation;
+    };
     const tableCell = (e: Example) => {
       if (!display) return example(e);
       const fr = escapedCell(e.fr);
       const zh = translation(e);
-      const annotation = note(e);
-      return [
-        fr,
-        zh,
-        annotation && fr.trim() && zh ? "（" + annotation + "）" : annotation,
-      ]
+      return [fr, zh, note(e, Boolean(fr.trim() || zh))]
         .filter(Boolean)
         .join("<br>");
     };
@@ -209,6 +207,7 @@ export function projectDocument(
       : hasNotes
         ? "Note"
         : "";
+    const hasExampleTable = Boolean(display && b.examples?.length);
     const exampleTable =
       display && b.examples?.length
         ? [
@@ -223,7 +222,9 @@ export function projectDocument(
                 " |" +
                 (annotationHeader
                   ? " " +
-                    [translation(e), note(e)].filter(Boolean).join("<br>") +
+                    [translation(e), note(e, Boolean(translation(e)))]
+                      .filter(Boolean)
+                      .join("<br>") +
                     " |"
                   : ""),
             ),
@@ -233,6 +234,7 @@ export function projectDocument(
     return {
       title: title ? number + ". " + (display?.escape(title) ?? title) : "",
       depth,
+      hasExampleTable,
       body: [
         b.text && (display?.escape(b.text) ?? b.text),
         table &&
@@ -298,7 +300,8 @@ export function renderDocument(
       [
         b.title && "#".repeat(Math.min(6, 2 + b.depth)) + " " + b.title,
         b.body,
-        b.examples && "**Examples**\n\n" + b.examples,
+        b.examples &&
+          (b.hasExampleTable ? b.examples : "**Examples**\n\n" + b.examples),
       ]
         .filter(Boolean)
         .join("\n\n"),

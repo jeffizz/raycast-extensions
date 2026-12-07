@@ -7,7 +7,6 @@ import {
   environment,
   Form,
   Icon,
-  Keyboard,
   List,
   LocalStorage,
   showToast,
@@ -225,12 +224,12 @@ function GrammarOrderActions({
     <>
       <Action
         title="Move Earlier"
-        shortcut={Keyboard.Shortcut.Common.MoveUp}
+        shortcut={{ modifiers: ["cmd"], key: "arrowUp" }}
         onAction={() => move(-1)}
       />
       <Action
         title="Move Later"
-        shortcut={Keyboard.Shortcut.Common.MoveDown}
+        shortcut={{ modifiers: ["cmd"], key: "arrowDown" }}
         onAction={() => move(1)}
       />
     </>
