@@ -3,6 +3,7 @@ export function deepSeekImagePayload(
   instruction: string,
   mime: "image/jpeg" | "image/png",
   base64: string,
+  settings = { maxTokens: 8000, thinking: "disabled" },
 ) {
   return {
     model,
@@ -22,7 +23,7 @@ export function deepSeekImagePayload(
       },
     ],
     response_format: { type: "json_object" },
-    thinking: { type: "disabled" },
-    max_tokens: 6000,
+    thinking: { type: settings.thinking },
+    max_tokens: settings.maxTokens,
   };
 }

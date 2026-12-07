@@ -8,6 +8,7 @@ import {
   imageGrammarInstruction,
   revisionGrammarInstruction,
   parseGrammarDraft,
+  parseImageGrammarDraft,
   parseReadingGrammarDrafts,
   readingGrammarInstruction,
   type GrammarDraft,
@@ -107,7 +108,9 @@ export function parseCandidates(raw: string, task: Task): Candidate[] {
       throw Error("Invalid grammar placement suggestion.");
     return [{ placement: { kind: v.kind, id: v.id, reason: v.reason } }];
   }
-  if (task === "image-grammar" || task === "grammar-revision")
+  if (task === "image-grammar")
+    return [{ grammarDraft: parseImageGrammarDraft(raw) }];
+  if (task === "grammar-revision")
     return [{ grammarDraft: parseGrammarDraft(raw) }];
   if (task === "reading-grammar")
     return parseReadingGrammarDrafts(raw).map((grammarDraft) => ({

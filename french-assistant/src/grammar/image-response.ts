@@ -7,6 +7,7 @@ export class ImageDraftResponseError extends Error {
   constructor(
     message: string,
     readonly diagnostics: string,
+    readonly rawResponse?: string,
   ) {
     super(message);
     this.name = "ImageDraftResponseError";
@@ -23,6 +24,7 @@ export function parseImageDraftResponse(
   value: unknown,
   provider: Provider,
   responseBytes: number,
+  rawResponse?: string,
 ) {
   const data = value as {
     choices?: { finish_reason?: unknown }[];
@@ -131,6 +133,7 @@ export function parseImageDraftResponse(
         null,
         2,
       ),
+      rawResponse,
     );
   }
 }

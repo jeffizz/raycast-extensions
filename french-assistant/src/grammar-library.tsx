@@ -21,6 +21,13 @@ import {
 import { legacyDocument, outline, renderDocument } from "./grammar/document";
 import { ContentEditor, JSONEditor } from "./grammar/content-editor";
 import { suggestPlacement } from "./grammar/placement";
+import { ImageExchangeView, ImageParametersForm } from "./grammar/image-views";
+import {
+  imageConnection,
+  imagePreferences,
+  type ImageExchange,
+  type ImageSettings,
+} from "./grammar/image-settings";
 import { ImageDraftResponseError } from "./grammar/image-response";
 import { pathToFileURL } from "node:url";
 import {
@@ -66,6 +73,24 @@ const report = async (error: unknown) => {
             title: "Copy Diagnostics",
             onAction: async () => {
               await Clipboard.copy(error.diagnostics);
+            },
+          }
+        : undefined,
+    secondaryAction:
+      error instanceof ImageDraftResponseError &&
+      error.rawResponse !== undefined
+        ? {
+            title: "Copy Full Response",
+            onAction: async () => {
+              if (
+                await confirmAlert({
+                  title: "Copy Full Model Response?",
+                  message:
+                    "The response may contain private text extracted from your image. Review it before sharing. Only the response body will be copied, not the request or its headers.",
+                  primaryAction: { title: "Copy Response" },
+                })
+              )
+                await Clipboard.copy(error.rawResponse!);
             },
           }
         : undefined,
@@ -853,15 +878,46 @@ function ReviseSection({
   );
 }
 
+function useExampleVisibility() {
+  const { value: translations, setValue: setTranslations } = useLocalStorage(
+    "grammar-example-translations-v1",
+    true,
+  );
+  const { value: notes, setValue: setNotes } = useLocalStorage(
+    "grammar-example-notes-v1",
+    true,
+  );
+  return {
+    display: {
+      notes: notes ?? true,
+      translations: translations ?? true,
+      escape: safe,
+    },
+    actions: (
+      <>
+        <Action
+          title={
+            (translations ?? true)
+              ? "Hide Example Translations"
+              : "Show Example Translations"
+          }
+          onAction={() => setTranslations(!(translations ?? true))}
+        />
+        <Action
+          title={(notes ?? true) ? "Hide Example Notes" : "Show Example Notes"}
+          onAction={() => setNotes(!(notes ?? true))}
+        />
+      </>
+    ),
+  };
+}
+
 function SectionView({ id, changed }: { id: string; changed: Refresh }) {
   const { value: inline, setValue: setInline } = useLocalStorage(
     "grammar-inline-examples-v2",
     true,
   );
-  const { value: translations, setValue: setTranslations } = useLocalStorage(
-    "grammar-example-translations-v1",
-    true,
-  );
+  const visibility = useExampleVisibility();
   const { data, isLoading, revalidate } = usePromise(
     (key: string) => store.section(key),
     [id],
@@ -873,8 +929,8 @@ function SectionView({ id, changed }: { id: string; changed: Refresh }) {
     ? [
         `# ${safe(data.title)}`,
         displayExampleTranslations(
-          safe(renderDocument(data.document, inline ?? true)),
-          translations ?? true,
+          renderDocument(data.document, inline ?? true, visibility.display),
+          visibility.display.translations,
         ),
         sourceURL && `## Source Image\n\n![Source image](<${sourceURL}>)`,
       ]
@@ -945,14 +1001,7 @@ function SectionView({ id, changed }: { id: string; changed: Refresh }) {
               }
               onAction={() => setInline(!(inline ?? true))}
             />
-            <Action
-              title={
-                (translations ?? true)
-                  ? "Hide Example Translations"
-                  : "Show Example Translations"
-              }
-              onAction={() => setTranslations(!(translations ?? true))}
-            />
+            {visibility.actions}
           </ActionPanel>
         )
       }
@@ -973,18 +1022,34 @@ function ImageForm({
   const [busy, setBusy] = useState(false);
   const controller = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => controller.current?.abort(), []);
+  const {
+    value: customize,
+    setValue: setCustomize,
+    isLoading: loadingSettings,
+  } = useLocalStorage("grammar-image-customize-v1", false);
   async function generateImage(
     path: string,
     config: AIConfig,
     guidance: string,
+    settings: ImageSettings,
   ) {
     if (controller.current) return;
     const job = new AbortController();
     controller.current = job;
     setBusy(true);
+    let exchange: ImageExchange | undefined;
     try {
       const source = await inspectSource(path, job.signal);
-      const draft = await draftFromImage(source, config, job.signal, guidance);
+      const draft = await draftFromImage(
+        source,
+        config,
+        job.signal,
+        guidance,
+        settings,
+        (value) => {
+          exchange = value;
+        },
+      );
       job.signal.throwIfAborted();
       if (draft)
         push(
@@ -993,10 +1058,12 @@ function ImageForm({
             changed={changed}
             original={original}
             sourcePath={path}
+            imageExchange={exchange}
           />,
         );
     } catch (e) {
-      if (!job.signal.aborted) await report(e);
+      if (!job.signal.aborted)
+        push(<ImageExchangeView exchange={exchange} error={e} />);
     } finally {
       controller.current = undefined;
       if (!job.signal.aborted) setBusy(false);
@@ -1015,7 +1082,7 @@ function ImageForm({
           <Action.SubmitForm
             title="Choose Vision Model"
             onSubmit={async (v: { file: string[]; guidance?: string }) => {
-              if (busy || controller.current) return;
+              if (busy || controller.current || loadingSettings) return;
               if (!sourcePath && v.file?.length !== 1) {
                 await report(Error("Choose one image."));
                 return;
@@ -1038,7 +1105,7 @@ function ImageForm({
                     vision
                     active={active}
                     remembered={remembered}
-                    onChoose={(config) => {
+                    onChoose={async (config) => {
                       const selection: ModelSelection = {
                         connection:
                           config.connection === "codex"
@@ -1050,11 +1117,43 @@ function ImageForm({
                         imageModelKey,
                         JSON.stringify(selection),
                       ).catch(report);
-                      void generateImage(
-                        sourcePath ?? v.file[0],
-                        config,
-                        v.guidance ?? "",
-                      );
+                      try {
+                        const key =
+                          "grammar-image-parameters-v1:" +
+                          JSON.stringify([
+                            imageConnection(config),
+                            config.model,
+                          ]);
+                        const raw = await LocalStorage.getItem<string>(key);
+                        const saved = imagePreferences(
+                          config,
+                          raw ? JSON.parse(raw) : undefined,
+                        );
+                        const generate = (settings: ImageSettings) =>
+                          void generateImage(
+                            sourcePath ?? v.file[0],
+                            config,
+                            v.guidance ?? "",
+                            settings,
+                          );
+                        if (customize)
+                          push(
+                            <ImageParametersForm
+                              config={config}
+                              saved={saved}
+                              save={(settings) =>
+                                LocalStorage.setItem(
+                                  key,
+                                  JSON.stringify(settings),
+                                )
+                              }
+                              generate={generate}
+                            />,
+                          );
+                        else generate(saved);
+                      } catch (error) {
+                        await report(error);
+                      }
                     }}
                   />,
                 );
@@ -1066,6 +1165,13 @@ function ImageForm({
         </ActionPanel>
       }
     >
+      <Form.Checkbox
+        id="customize"
+        title="Request Parameters"
+        label="Customize after choosing a model"
+        value={customize ?? false}
+        onChange={(value) => void setCustomize(value).catch(report)}
+      />
       {sourcePath && (
         <Form.TextArea
           id="guidance"
@@ -1175,12 +1281,15 @@ function DraftReview({
   changed,
   original,
   sourcePath,
+  imageExchange,
 }: {
   draft: Draft;
   changed: Refresh;
   original?: Section;
   sourcePath?: string;
+  imageExchange?: ImageExchange;
 }) {
+  const visibility = useExampleVisibility();
   const [saved, setSaved] = useState(false);
   const { push } = useNavigation();
   const running = useRef<AbortController | undefined>(undefined);
@@ -1287,8 +1396,8 @@ function DraftReview({
     !draft.title &&
       "The model returned content without a title. Enter titles before saving as a new entry, or review a replacement for the existing section.",
     displayExampleTranslations(
-      safe(renderDocument(draftDocument(draft), true)),
-      true,
+      renderDocument(draftDocument(draft), true, visibility.display),
+      visibility.display.translations,
     ),
     draft.document &&
       outline(draft.document.blocks).some(({ block }) =>
@@ -1373,6 +1482,13 @@ function DraftReview({
             )}
             {create}
             <Action title="Suggest Placement" onAction={place} />
+            {imageExchange && (
+              <Action.Push
+                title="View Image Request Details"
+                target={<ImageExchangeView exchange={imageExchange} />}
+              />
+            )}
+            {visibility.actions}
             <Action.Push
               title="Search Grammar Library"
               target={<GrammarLibrary initialSearch={draft.title} />}

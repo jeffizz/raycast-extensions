@@ -161,7 +161,16 @@ function headingText(title: string) {
     );
 }
 
-export function projectDocument(doc: GrammarDocument) {
+type ExampleDisplay = {
+  notes: boolean;
+  translations: boolean;
+  escape: (text: string) => string;
+};
+
+export function projectDocument(
+  doc: GrammarDocument,
+  display?: ExampleDisplay,
+) {
   const blocks = outline(doc.blocks).map(({ block: b, number, depth }) => {
     const title = b.title ? headingText(b.title) : "";
     const example = (e: Example) =>
@@ -172,26 +181,54 @@ export function projectDocument(doc: GrammarDocument) {
           cell(e.zh).replace(/[{}]/g, "").replace(/\\\|/g, "｜") +
           "}}"
         : "");
+    const escapedCell = (value: string) => display!.escape(cell(value));
+    const original = (e: Example) =>
+      escapedCell(e.fr) +
+      (display?.notes && e.note ? "<br>" + escapedCell(e.note) : "");
+    const tableCell = (e: Example) =>
+      display
+        ? original(e) +
+          (display.translations && e.zh ? "<br>" + escapedCell(e.zh) : "")
+        : example(e);
+    const exampleTable =
+      display && b.examples?.length
+        ? [
+            display.translations ? "| Example | Translation |" : "| Example |",
+            display.translations ? "| --- | --- |" : "| --- |",
+            ...b.examples.map(
+              (e) =>
+                "| " +
+                original(e) +
+                " |" +
+                (display.translations
+                  ? " " + escapedCell(e.zh ?? "") + " |"
+                  : ""),
+            ),
+          ].join("\n")
+        : b.examples?.map((e) => "- " + example(e)).join("\n");
     const table = b.table;
     return {
-      title: title ? number + ". " + title : "",
+      title: title ? number + ". " + (display?.escape(title) ?? title) : "",
       depth,
       body: [
-        b.text,
+        b.text && (display?.escape(b.text) ?? b.text),
         table &&
           [
-            "| " + table.headers.map(cell).join(" | ") + " |",
+            "| " +
+              table.headers.map(display ? escapedCell : cell).join(" | ") +
+              " |",
             "| " + table.headers.map(() => "---").join(" | ") + " |",
             ...table.rows.map(
-              (row) => "| " + row.map(example).join(" | ") + " |",
+              (row) => "| " + row.map(tableCell).join(" | ") + " |",
             ),
           ].join("\n"),
       ]
         .filter(Boolean)
         .join("\n\n"),
       examples: [
-        b.examples?.map((e) => "- " + example(e)).join("\n"),
-        b.legacyExamples,
+        exampleTable,
+        b.legacyExamples &&
+          (display?.escape(b.legacyExamples) ?? b.legacyExamples),
       ]
         .filter(Boolean)
         .join("\n\n"),
@@ -223,8 +260,12 @@ export function projectDocument(doc: GrammarDocument) {
   };
 }
 
-export function renderDocument(doc: GrammarDocument, inline: boolean) {
-  const { body, examples, blocks } = projectDocument(doc);
+export function renderDocument(
+  doc: GrammarDocument,
+  inline: boolean,
+  display?: ExampleDisplay,
+) {
+  const { body, examples, blocks } = projectDocument(doc, display);
   if (!inline)
     return [body, examples && "## Examples\n\n" + examples]
       .filter(Boolean)

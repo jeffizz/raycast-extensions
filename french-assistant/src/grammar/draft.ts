@@ -16,6 +16,12 @@ import { parseImageDraftResponse } from "./image-response";
 import { recordUsage } from "../ai/usage";
 import { AIRequestError, providerErrorDetail } from "../ai/provider-error";
 import { deepSeekImagePayload } from "./deepseek-image";
+import {
+  imagePreferences,
+  imageParameters,
+  type ImageExchange,
+  type ImageSettings,
+} from "./image-settings";
 
 export type SourceImage = {
   bytes: Buffer;
@@ -96,6 +102,8 @@ export async function draftFromImage(
   config: AIConfig,
   signal: AbortSignal,
   guidance = "",
+  overrides?: ImageSettings,
+  observe?: (exchange: ImageExchange) => void,
 ) {
   if (guidance.length > 1500)
     throw Error("Keep revision instructions under 1,500 characters.");
@@ -114,6 +122,17 @@ export async function draftFromImage(
   if (!cli && (!config.key.trim() || !config.model.trim()))
     throw Error("Configure an API key and a vision model first.");
   const provider = cli ? "Codex CLI" : providers[config.provider];
+  const settings = imagePreferences(config, overrides);
+  const parameters = imageParameters(config, settings);
+  const exchange: ImageExchange = {
+    request: {
+      provider,
+      model: config.model,
+      parameters,
+      imageBytes: image.bytes.length,
+      hasGuidance: !!guidance.trim(),
+    },
+  };
   if (
     !(await confirmAlert({
       title: "Send Image to AI?",
@@ -123,6 +142,7 @@ export async function draftFromImage(
   )
     return;
   signal.throwIfAborted();
+  observe?.(exchange);
   if (cli) {
     let usage: Record<string, unknown> | undefined;
     try {
@@ -133,8 +153,15 @@ export async function draftFromImage(
         config.cliPath,
         config.model === "CLI default" ? undefined : config.model,
         image,
+        settings.thinking === "default"
+          ? undefined
+          : (settings.thinking as "low" | "medium" | "high"),
+        (output) => {
+          exchange.raw = output;
+        },
       );
       usage = generated.usage;
+      exchange.usage = usage;
       const draft = generated.items[0]?.grammarDraft;
       if (!draft) throw Error("Codex did not return a usable grammar draft.");
       return draft;
@@ -181,7 +208,7 @@ export async function draftFromImage(
               ],
               generationConfig: {
                 responseMimeType: "application/json",
-                maxOutputTokens: 3500,
+                ...parameters,
               },
             }
           : config.provider === "deepseek"
@@ -190,6 +217,7 @@ export async function draftFromImage(
                 requestInstruction,
                 mime,
                 base64,
+                settings,
               )
             : {
                 model: config.model,
@@ -206,26 +234,14 @@ export async function draftFromImage(
                   },
                 ],
                 response_format: { type: "json_object" },
-                ...(config.provider === "openai"
-                  ? { max_completion_tokens: 3500 }
-                  : { max_tokens: 3500, provider: { allow_fallbacks: false } }),
+                ...parameters,
+                ...(config.provider === "openrouter"
+                  ? { provider: { allow_fallbacks: false } }
+                  : {}),
               },
       ),
     });
-    if (!res.ok) {
-      const detail = await providerErrorDetail(res, config.key).catch(
-        () => "Could not read provider error details.",
-      );
-      throw new AIRequestError(
-        res.status,
-        provider,
-        config.model,
-        detail.replace(
-          /data:image\/[^;,\s]+;base64,[A-Za-z0-9+/=]*/gi,
-          "[IMAGE DATA REDACTED]",
-        ),
-      );
-    }
+    exchange.status = res.status;
     const reader = res.body?.getReader();
     if (!reader) throw Error("Empty AI response.");
     const chunks: Uint8Array[] = [];
@@ -240,9 +256,33 @@ export async function draftFromImage(
       }
       chunks.push(item.value);
     }
-    const data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const rawResponse = Buffer.concat(chunks).toString("utf8");
+    exchange.raw = rawResponse;
+    if (!res.ok) {
+      const detail = await providerErrorDetail(
+        new Response(rawResponse),
+        config.key,
+      ).catch(() => "Could not read provider error details.");
+      throw new AIRequestError(
+        res.status,
+        provider,
+        config.model,
+        detail.replace(
+          /data:image\/[^;,\s]+;base64,[A-Za-z0-9+/=]*/gi,
+          "[IMAGE DATA REDACTED]",
+        ),
+      );
+    }
+    let data;
+    try {
+      data = JSON.parse(rawResponse);
+    } catch {
+      throw Error(
+        "The provider returned a response body that is not valid JSON.",
+      );
+    }
     usage = gemini ? data.usageMetadata : data.usage;
-    return parseImageDraftResponse(data, config.provider, total);
+    return parseImageDraftResponse(data, config.provider, total, rawResponse);
   } finally {
     await recordUsage(
       config.provider,

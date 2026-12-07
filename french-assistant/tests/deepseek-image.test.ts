@@ -23,5 +23,5 @@ test("DeepSeek Flash receives instruction and inline image in the same user mess
   ]);
   assert.equal(payload.model, "deepseek-flash");
   assert.equal(payload.response_format.type, "json_object");
-  assert.equal(payload.max_tokens, 6000);
+  assert.equal(payload.max_tokens, 8000);
 });
