@@ -42,6 +42,7 @@ import {
 } from "./ai/reanalysis-model-picker";
 import { useEffect, useRef, useState } from "react";
 import { createHash, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -57,6 +58,7 @@ import {
   type Category,
   type Entry,
   type Section,
+  type SourceMatch,
 } from "./grammar/store";
 
 const store = new GrammarStore(join(environment.supportPath, "grammar-v2"));
@@ -516,6 +518,50 @@ function CategoryForm({
   );
 }
 
+function imageFingerprint(source?: SourceImage) {
+  return source && createHash("sha256").update(source.bytes).digest("hex");
+}
+
+async function findImageImports(source: SourceImage, signal: AbortSignal) {
+  const fingerprint = imageFingerprint(source)!;
+  const known = await store.imageMatches(fingerprint);
+  if (known.length) return known;
+  let after = "";
+  while (true) {
+    signal.throwIfAborted();
+    const batch = await store.unindexedImages(after);
+    if (!batch.length) break;
+    for (const item of batch) {
+      signal.throwIfAborted();
+      if (!imageURL(item.image)) continue;
+      const hash = createHash("sha256");
+      const limit = 3 * 1024 * 1024;
+      let bytes = 0;
+      try {
+        for await (const chunk of createReadStream(join(images, item.image), {
+          end: limit,
+          signal,
+        })) {
+          hash.update(chunk);
+          bytes += chunk.length;
+        }
+      } catch (error) {
+        signal.throwIfAborted();
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        continue;
+      }
+      if (bytes && bytes <= limit)
+        await store.rememberRetainedImage(
+          item.id,
+          hash.digest("hex"),
+          item.image,
+        );
+    }
+    after = batch[batch.length - 1].id;
+  }
+  return store.imageMatches(fingerprint);
+}
+
 async function saveImage(source?: SourceImage) {
   if (!source) return "";
   await mkdir(images, { recursive: true, mode: 0o700 });
@@ -563,6 +609,7 @@ function EntryForm({
               category: string;
               heading?: string;
               keep?: boolean;
+              sourceNote?: string;
             }) => {
               if (busy) return;
               if (!v.title.trim() || (!entry && !v.heading?.trim())) {
@@ -589,6 +636,9 @@ function EntryForm({
                         document,
                         image,
                         source: draft?.source?.name ?? "",
+                        sourceHash: imageFingerprint(draft?.source),
+                        sourceImageFile: image,
+                        sourceNote: v.sourceNote,
                       },
                 );
               } catch (e) {
@@ -646,6 +696,7 @@ function EntryForm({
           <Form.Description
             text={`${document.blocks.length} content blocks. Use Edit Content or Edit JSON in Actions.`}
           />
+          {draft?.source && <SourceImageNoteField />}
           {draft?.source && (
             <Form.Checkbox
               id="keep"
@@ -657,6 +708,17 @@ function EntryForm({
         </>
       )}
     </Form>
+  );
+}
+
+function SourceImageNoteField({ note }: { note?: string }) {
+  return (
+    <Form.TextField
+      id="sourceNote"
+      title="Source Image Note"
+      placeholder="e.g. A1-01"
+      defaultValue={note}
+    />
   );
 }
 
@@ -686,7 +748,11 @@ function SectionForm({
         <ActionPanel>
           <Action.SubmitForm
             title="Save Grammar Section"
-            onSubmit={async (v: { title: string; keep?: boolean }) => {
+            onSubmit={async (v: {
+              title: string;
+              keep?: boolean;
+              sourceNote?: string;
+            }) => {
               if (busy) return;
               if (!v.title.trim()) {
                 await report(Error("Enter a section title."));
@@ -703,6 +769,9 @@ function SectionForm({
                     document,
                     image: image || section?.image || "",
                     source: draft?.source?.name ?? section?.source ?? "",
+                    sourceHash: imageFingerprint(draft?.source),
+                    sourceImageFile: image,
+                    sourceNote: v.sourceNote,
                   },
                   section?.id,
                 );
@@ -740,6 +809,12 @@ function SectionForm({
       <Form.Description
         text={`${document.blocks.length} content blocks. Use Edit Content or Edit JSON in Actions.`}
       />
+      {(draft?.source ||
+        section?.source ||
+        section?.image ||
+        section?.sourceNote) && (
+        <SourceImageNoteField note={section?.sourceNote} />
+      )}
       {draft?.source && (
         <Form.Checkbox
           id="keep"
@@ -1018,7 +1093,14 @@ function SectionView({ id, changed }: { id: string; changed: Refresh }) {
           renderDocument(data.document, inline ?? true, visibility.display),
           visibility.display.translations,
         ),
-        sourceURL && `## Source Image\n\n![Source image](<${sourceURL}>)`,
+        (sourceURL || data.sourceNote) &&
+          [
+            "## Source Image",
+            data.sourceNote && safe(data.sourceNote),
+            sourceURL && `![Source image](<${sourceURL}>)`,
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
       ]
         .filter(Boolean)
         .join("\n\n")
@@ -1095,6 +1177,46 @@ function SectionView({ id, changed }: { id: string; changed: Refresh }) {
   );
 }
 
+function ExistingImageImports({
+  matches,
+  changed,
+}: {
+  matches: SourceMatch[];
+  changed: Refresh;
+}) {
+  return (
+    <List
+      navigationTitle="Image Already Imported"
+      searchBarPlaceholder="Find a saved section"
+    >
+      <List.Section
+        title="This Image Already Has Saved Sections"
+        subtitle={
+          matches.length > PAGE ? `Showing first ${PAGE} matches` : undefined
+        }
+      >
+        {matches.slice(0, PAGE).map((match) => (
+          <List.Item
+            key={match.id}
+            title={match.title}
+            subtitle={[match.entryTitle, match.sourceNote]
+              .filter(Boolean)
+              .join(" — ")}
+            actions={
+              <ActionPanel>
+                <Action.Push
+                  title="Open Saved Section"
+                  target={<SectionView id={match.id} changed={changed} />}
+                />
+              </ActionPanel>
+            }
+          />
+        ))}
+      </List.Section>
+    </List>
+  );
+}
+
 function ImageForm({
   changed,
   sourcePath,
@@ -1118,6 +1240,7 @@ function ImageForm({
     config: AIConfig,
     guidance: string,
     settings: ImageSettings,
+    inspected?: SourceImage,
   ) {
     if (controller.current) return;
     const job = new AbortController();
@@ -1125,7 +1248,7 @@ function ImageForm({
     setBusy(true);
     let exchange: ImageExchange | undefined;
     try {
-      const source = await inspectSource(path, job.signal);
+      const source = inspected ?? (await inspectSource(path, job.signal));
       const draft = await draftFromImage(
         source,
         config,
@@ -1140,7 +1263,7 @@ function ImageForm({
       if (draft)
         push(
           <DraftReview
-            draft={original ? draft : { ...draft, source }}
+            draft={{ ...draft, source }}
             changed={changed}
             original={original}
             sourcePath={path}
@@ -1173,11 +1296,31 @@ function ImageForm({
                 await report(Error("Choose one image."));
                 return;
               }
+              const job = new AbortController();
+              controller.current = job;
+              setBusy(true);
               try {
+                const inspected = sourcePath
+                  ? undefined
+                  : await inspectSource(v.file[0], job.signal);
+                if (inspected) {
+                  const matches = await findImageImports(inspected, job.signal);
+                  job.signal.throwIfAborted();
+                  if (matches.length) {
+                    push(
+                      <ExistingImageImports
+                        matches={matches}
+                        changed={changed}
+                      />,
+                    );
+                    return;
+                  }
+                }
                 const [active, raw] = await Promise.all([
                   getConfig().catch(getCodexConfig),
                   LocalStorage.getItem<string>(imageModelKey),
                 ]);
+                job.signal.throwIfAborted();
                 let remembered: ModelSelection | undefined;
                 try {
                   remembered = raw
@@ -1221,6 +1364,7 @@ function ImageForm({
                             config,
                             v.guidance ?? "",
                             settings,
+                            inspected,
                           );
                         if (customize)
                           push(
@@ -1244,7 +1388,10 @@ function ImageForm({
                   />,
                 );
               } catch (e) {
-                await report(e);
+                if (!job.signal.aborted) await report(e);
+              } finally {
+                controller.current = undefined;
+                if (!job.signal.aborted) setBusy(false);
               }
             }}
           />

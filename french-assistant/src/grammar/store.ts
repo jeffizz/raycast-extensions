@@ -12,8 +12,20 @@ export type Section = {
   title: string;
   image: string;
   source: string;
+  sourceNote?: string;
   document: GrammarDocument;
 };
+type SectionWrite = Omit<Section, "id" | "entry"> & {
+  sourceHash?: string;
+  sourceImageFile?: string;
+};
+export type SourceMatch = {
+  id: string;
+  title: string;
+  entryTitle: string;
+  sourceNote: string;
+};
+
 export type Entry = {
   id: string;
   title: string;
@@ -88,6 +100,16 @@ CREATE TRIGGER IF NOT EXISTS entry_order_on_move AFTER UPDATE OF category ON ent
  WHEN OLD.category IS NOT NEW.category BEGIN
   DELETE FROM grammar_order WHERE kind='entry' AND id=NEW.id;
  END;
+CREATE TABLE IF NOT EXISTS grammar_image_import(
+ section TEXT NOT NULL REFERENCES section(id) ON DELETE CASCADE,
+ hash TEXT NOT NULL, image TEXT NOT NULL,
+ PRIMARY KEY(section,hash)
+);
+CREATE INDEX IF NOT EXISTS grammar_image_hash ON grammar_image_import(hash);
+CREATE TABLE IF NOT EXISTS grammar_image_note(
+ section TEXT PRIMARY KEY REFERENCES section(id) ON DELETE CASCADE,
+ note TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS related(
  a TEXT NOT NULL REFERENCES entry(id), b TEXT NOT NULL REFERENCES entry(id),
  PRIMARY KEY(a,b), CHECK(a<b)
@@ -269,7 +291,7 @@ export class GrammarStore {
   async saveEntry(
     values: Omit<Entry, "id">,
     id: string = randomUUID(),
-    draft?: Omit<Section, "id" | "entry">,
+    draft?: SectionWrite,
   ) {
     const title = field(values.title, 160, true),
       aliases = field(values.aliases, 600);
@@ -288,17 +310,14 @@ export class GrammarStore {
   async section(id: string) {
     const row = (
       await this.rows<Omit<Section, "document"> & { document: string }>(
-        `SELECT id,entry,title,image,source,document FROM section WHERE id=${sql(id)};`,
+        `SELECT s.id,s.entry,s.title,s.image,s.source,s.document,coalesce(n.note,'') AS sourceNote
+         FROM section s LEFT JOIN grammar_image_note n ON n.section=s.id WHERE s.id=${sql(id)};`,
       )
     )[0];
     if (!row) throw Error("Grammar section not found.");
     return { ...row, document: parseDocument(JSON.parse(row.document)) };
   }
-  private sectionSQL(
-    entry: string,
-    v: Omit<Section, "id" | "entry">,
-    id: string,
-  ) {
+  private sectionSQL(entry: string, v: SectionWrite, id: string) {
     const document = parseDocument(v.document);
     const title = field(v.title, 160, true);
     const searchable = [
@@ -324,15 +343,34 @@ export class GrammarStore {
       throw Error("Invalid image reference.");
     return `INSERT INTO section(id,entry,title,document,image,source,search_text,search_key)
       VALUES(${sql(id)},${sql(entry)},${sql(title)},${sql(JSON.stringify(document))},${sql(v.image)},${sql(field(v.source, 250))},${sql(searchable)},${sql(searchKey(searchable))})
-      ON CONFLICT(id) DO UPDATE SET title=excluded.title,document=excluded.document,image=excluded.image,source=excluded.source,search_text=excluded.search_text,search_key=excluded.search_key;`;
+      ON CONFLICT(id) DO UPDATE SET title=excluded.title,document=excluded.document,image=excluded.image,source=excluded.source,search_text=excluded.search_text,search_key=excluded.search_key;
+      ${v.sourceNote === undefined ? "" : `INSERT INTO grammar_image_note VALUES(${sql(id)},${sql(field(v.sourceNote, 250))}) ON CONFLICT(section) DO UPDATE SET note=excluded.note;`}
+      ${v.sourceHash ? this.imageImportSQL(id, v.sourceHash, v.sourceImageFile ?? "") : ""}`;
   }
-  async saveSection(
-    entry: string,
-    v: Omit<Section, "id" | "entry">,
-    id: string = randomUUID(),
-  ) {
+  async saveSection(entry: string, v: SectionWrite, id: string = randomUUID()) {
     await this.run(`BEGIN IMMEDIATE; ${this.sectionSQL(entry, v, id)} COMMIT;`);
     return id;
+  }
+  private imageImportSQL(id: string, hash: string, image: string) {
+    if (!/^[a-f0-9]{64}$/.test(hash)) throw Error("Invalid image fingerprint.");
+    return `INSERT INTO grammar_image_import VALUES(${sql(id)},${sql(hash)},${sql(image)})
+      ON CONFLICT(section,hash) DO UPDATE SET image=excluded.image WHERE excluded.image<>'';`;
+  }
+  rememberRetainedImage(id: string, hash: string, image: string) {
+    return this.run(this.imageImportSQL(id, hash, image));
+  }
+  unindexedImages(after = "") {
+    return this.rows<{ id: string; image: string }>(`
+      SELECT s.id,s.image FROM section s WHERE s.id>${sql(after)} AND s.image<>''
+      AND NOT EXISTS (SELECT 1 FROM grammar_image_import i WHERE i.section=s.id AND i.image=s.image)
+      ORDER BY s.id LIMIT ${PAGE};`);
+  }
+  imageMatches(hash: string) {
+    return this.rows<SourceMatch>(`
+      SELECT s.id,s.title,e.title AS entryTitle,coalesce(n.note,'') AS sourceNote
+      FROM grammar_image_import i JOIN section s ON s.id=i.section JOIN entry e ON e.id=s.entry
+      LEFT JOIN grammar_image_note n ON n.section=s.id WHERE i.hash=${sql(hash)}
+      ORDER BY e.title,s.title,s.id LIMIT ${PAGE + 1};`);
   }
   readingLinks(keys: string[]) {
     if (!keys.length) return Promise.resolve([]);

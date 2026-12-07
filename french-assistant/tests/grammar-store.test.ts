@@ -11,6 +11,70 @@ const rule = (text: string, examples: { fr: string }[] = []) => ({
   blocks: [{ kind: "rule" as const, text, examples }],
 });
 
+test("image imports can be found without retaining a copy and notes remain editable", async (t) => {
+  const path = await mkdtemp(join(tmpdir(), "grammar-image-import-"));
+  t.after(() => rm(path, { recursive: true, force: true }));
+  const db = new GrammarStore(path);
+  const hash = "a".repeat(64);
+  const nextHash = "b".repeat(64);
+  const image = "00000000-0000-4000-8000-000000000001.png";
+  const draft = {
+    title: "Pronoun position",
+    document: rule("Rule"),
+    image: "",
+    source: "source.png",
+    sourceHash: hash,
+    sourceNote: " A1-01 ",
+  };
+  const entry = await db.saveEntry(
+    { title: "Pronouns", category: null, aliases: "" },
+    undefined,
+    draft,
+  );
+  const [section] = await db.sections(entry, 0);
+  assert.deepEqual(await db.imageMatches(hash), [
+    {
+      id: section.id,
+      title: section.title,
+      entryTitle: "Pronouns",
+      sourceNote: "A1-01",
+    },
+  ]);
+  const legacy = await db.saveSection(entry, {
+    title: "Older note",
+    document: draft.document,
+    image,
+    source: "older.png",
+  });
+  assert.deepEqual(await db.unindexedImages(), [{ id: legacy, image }]);
+  await db.rememberRetainedImage(legacy, hash, image);
+  assert.equal((await db.imageMatches(hash)).length, 2);
+  assert.deepEqual(await db.unindexedImages(), []);
+  const reopened = new GrammarStore(path);
+  await reopened.saveSection(
+    entry,
+    {
+      ...(await reopened.section(section.id)),
+      sourceNote: "A1-02",
+      sourceHash: nextHash,
+    },
+    section.id,
+  );
+  assert.equal((await reopened.section(section.id)).sourceNote, "A1-02");
+  assert.equal((await reopened.imageMatches(nextHash))[0].id, section.id);
+  assert.ok(
+    (await reopened.imageMatches(hash)).some(
+      (match) => match.id === section.id,
+    ),
+  );
+  await reopened.saveSection(
+    entry,
+    { ...(await reopened.section(section.id)), sourceNote: "" },
+    section.id,
+  );
+  assert.equal((await reopened.section(section.id)).sourceNote, "");
+});
+
 test("manual sibling order persists, stays scoped, and matches the hierarchy", async (t) => {
   const path = await mkdtemp(join(tmpdir(), "grammar-order-"));
   t.after(() => rm(path, { recursive: true, force: true }));
