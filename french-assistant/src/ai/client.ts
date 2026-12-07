@@ -78,7 +78,14 @@ export async function generate(
     (!config.key.trim() || !config.model.trim())
   )
     throw Error("API key and model are required.");
-  if (input.length > (task === "reading" ? 26000 : 12000))
+  if (
+    input.length >
+    (task === "grammar-placement"
+      ? 100000
+      : task === "reading" || task === "grammar-revision"
+        ? 26000
+        : 12000)
+  )
     throw Error(
       "Choose fewer words or senses (input limit: 12,000 characters).",
     );
@@ -88,6 +95,10 @@ export async function generate(
     task !== "chat" &&
     task !== "reading-chat" &&
     task !== "reading" &&
+    task !== "reading-grammar" &&
+    task !== "image-grammar" &&
+    task !== "grammar-placement" &&
+    task !== "grammar-revision" &&
     task !== "collocation-example" &&
     !quiz;
   const tokens = quiz ? 192 : task === "reading" ? 6000 : 3000;

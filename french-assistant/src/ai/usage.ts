@@ -90,6 +90,10 @@ export async function recordUsage(
         ? task
         : task === "reading" ||
             task === "reading-chat" ||
+            task === "reading-grammar" ||
+            task === "image-grammar" ||
+            task === "grammar-placement" ||
+            task === "grammar-revision" ||
             task === "collocation-example"
           ? "analysis"
           : "basic";

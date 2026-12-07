@@ -46,6 +46,12 @@
       "mode": "view"
     },
     {
+      "name": "grammar-library",
+      "title": "Grammar Library",
+      "description": "Browse and search personal French grammar notes and review drafts from images",
+      "mode": "view"
+    },
+    {
       "name": "browse",
       "title": "Browse Vocabulary",
       "description": "Browse, annotate, compare, and select vocabulary for practice",

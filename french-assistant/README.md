@@ -1,5 +1,15 @@
 # French Assistant
 
+## Grammar Library
+
+Open **Grammar Library** to browse categories or search titles, Chinese and French aliases, rules, and examples. Create categories and move entries without changing their IDs. Use **View Hierarchy** to preview categories, entries, and sections recursively from the current category (up to 120 items). Search results can open the matching section; related entries are linked without copying their contents.
+
+Use **Generate from Image** to review one PNG or JPEG (up to 3 MiB) with Codex CLI or a vision model from a configured API connection, including DeepSeek Flash. The picker remembers the last image connection and model without changing AI Settings. Images are sent only after confirmation. Check **Keep a local copy of this image** to retain the source. A section with a retained source shows the image without a fixed thumbnail width and offers **Open Source Image** in the default viewer and **Regenerate from Source Image**. Regeneration creates a draft; it never replaces saved text without an explicit edit and save. Examples support tables and grouped lists.
+
+From **Analyze French Text**, open **Review Grammar Points** to find possible local matches, review a draft, or explicitly link a permanent reading to an entry or section. Use **Generate Grammar Drafts** instead to send only the excerpt for a separate grammar-focused request and review up to three drafts. This never changes the original analysis. Grammar data stays local and does not participate in WebDAV. OCR and bulk import are not required by this workflow.
+
+Grammar drafts use versioned JSON blocks for rules, notes, tables, and bilingual examples. Review forms offer **Edit Content** for text and cells and **Edit JSON** for the full document. The redesigned library starts empty in a separate support directory. It does not read or migrate the original grammar database. Add optional revision guidance when regenerating from a source, or use **Revise Section with AI** to send only the current section and instructions. **Suggest Placement** sends a compact catalog and selected section headings after confirmation; it never saves or moves anything automatically.
+
 A local-first French learning extension for Raycast on macOS. Read and analyse text, manage a personal vocabulary library, look up inflections, and practise pronunciation and conjugation.
 
 French Assistant (`french-assistant`) was formerly French Vocabulary (`french-vocabulary`). The new ID is a separate Raycast extension identity. A side-by-side installation leaves the old extension and its local data intact; it does not automatically import data, credentials, or shortcuts. To carry over a library, analysis history, or Word Chats, use the existing backup and restore workflows. Review the backup destination and restore before enabling automatic backup in the new installation. Reconfigure credentials and shortcuts separately.
@@ -32,12 +42,12 @@ npm run dev
 
 ## Commands
 
-* **Browse Vocabulary** — compact two-pane vocabulary, editing, filters, batch selection, pronunciation, and practice inclusion.
-  * **Actions → Browse Views → Browse Collocations** — search saved structured collocations from active words, grouped by headword. In Inline Examples mode, press Return to expand, then Return again to speak. Moving to another row closes the preview. In Detail Pane mode, the selected collocation appears on the right and Return speaks the example. Switch modes from the action panel; the choice persists. The top-right dropdown sorts by recent views (default), most views, or headword. Use **Actions → Filter by Part of Speech** to show only collocations linked to a noun, verb, adjective, or adverb sense. The filter combines with search and sorting. Expanding an example or speaking it from the Detail Pane records one local view for its word; moving the selection does not count. Use Open AI Collocation Candidates to review or generate candidates with the existing AI tool.
-  * **Actions → Browse Views → Browse Confusion Groups** — manually link words and compare spelling, part of speech, and translations side by side. Browse Views have independent searches and return to the same vocabulary list.
-  * **Actions → Browse Views → French Basics** — look up letters, numbers, dates, and times.
-* **Practice Vocabulary** — Copy Spelling, Recall Meaning, Recall Spelling, and Noun Gender, with independent FSRS schedules.
-* **Vocabulary Dashboard** — statistics, SQLite WebDAV backup/restore, and library health. Under **Vocabulary Maintenance**, use **Import Vocabulary** to paste Excel TSV or CSV and review column mapping and duplicates before saving, or **Archived Vocabulary** to browse and restore archived words without losing notes or review history. The existing **Browse Vocabulary → Actions → Import Vocabulary** shortcut to the import view is also available.
+- **Browse Vocabulary** — compact two-pane vocabulary, editing, filters, batch selection, pronunciation, and practice inclusion.
+  - **Actions → Browse Views → Browse Collocations** — search saved structured collocations from active words, grouped by headword. In Inline Examples mode, press Return to expand, then Return again to speak. Moving to another row closes the preview. In Detail Pane mode, the selected collocation appears on the right and Return speaks the example. Switch modes from the action panel; the choice persists. The top-right dropdown sorts by recent views (default), most views, or headword. Use **Actions → Filter by Part of Speech** to show only collocations linked to a noun, verb, adjective, or adverb sense. The filter combines with search and sorting. Expanding an example or speaking it from the Detail Pane records one local view for its word; moving the selection does not count. Use Open AI Collocation Candidates to review or generate candidates with the existing AI tool.
+  - **Actions → Browse Views → Browse Confusion Groups** — manually link words and compare spelling, part of speech, and translations side by side. Browse Views have independent searches and return to the same vocabulary list.
+  - **Actions → Browse Views → French Basics** — look up letters, numbers, dates, and times.
+- **Practice Vocabulary** — Copy Spelling, Recall Meaning, Recall Spelling, and Noun Gender, with independent FSRS schedules.
+- **Vocabulary Dashboard** — statistics, SQLite WebDAV backup/restore, and library health. Under **Vocabulary Maintenance**, use **Import Vocabulary** to paste Excel TSV or CSV and review column mapping and duplicates before saving, or **Archived Vocabulary** to browse and restore archived words without losing notes or review history. The existing **Browse Vocabulary → Actions → Import Vocabulary** shortcut to the import view is also available.
 
 ## Analyze French Text
 
@@ -129,23 +139,23 @@ Details use compact POS / translation / translation lines, with a divider only b
 
 ### One-hand shortcuts
 
-| Shortcut | Browse action |
-| --- | --- |
-| ⌘B | Speak word, then un/une/des mnemonic phrases |
-| ⌘S | Find similar words |
-| ⌘E | Edit word and notes |
-| ⌘D | Open Frdic dictionary |
-| ⌘T | Add/remove word from practice; if a selection exists, add the selection |
-| ⌘X | Select/deselect the current word |
-| ⇧⌘X | Select all filtered words |
-| ⇧⌘T | Remove Selection from Practice |
-| ⇧⌘C | Clear Selection |
-| Return | Speak without changing selection |
-| ⌘G | Add to a confusion group |
-| ⇧⌘G | Add selected words to a group |
-| ⌘1 / ⌘2 | Mark Fuzzy / Know (top-level actions) |
-| ⌘F | Filters |
-| ⌘R | Refresh |
+| Shortcut | Browse action                                                           |
+| -------- | ----------------------------------------------------------------------- |
+| ⌘B       | Speak word, then un/une/des mnemonic phrases                            |
+| ⌘S       | Find similar words                                                      |
+| ⌘E       | Edit word and notes                                                     |
+| ⌘D       | Open Frdic dictionary                                                   |
+| ⌘T       | Add/remove word from practice; if a selection exists, add the selection |
+| ⌘X       | Select/deselect the current word                                        |
+| ⇧⌘X      | Select all filtered words                                               |
+| ⇧⌘T      | Remove Selection from Practice                                          |
+| ⇧⌘C      | Clear Selection                                                         |
+| Return   | Speak without changing selection                                        |
+| ⌘G       | Add to a confusion group                                                |
+| ⇧⌘G      | Add selected words to a group                                           |
+| ⌘1 / ⌘2  | Mark Fuzzy / Know (top-level actions)                                   |
+| ⌘F       | Filters                                                                 |
+| ⌘R       | Refresh                                                                 |
 
 Batch selection uses check icons within the current Browse session. In **Actions → Selection**, choose **Set Range Start** on the first word, then **Select Range to Here** on the last word. This replaces the selection with the inclusive range in the current sorted and filtered results, in either direction, including words beyond the rendered page. Multiple sense rows select their shared word only once. If sorting or result membership changes, set the start again; stale ranges are rejected rather than silently selecting different words. Clear Selection also clears the range start. Selection itself does not edit vocabulary.
 
@@ -192,10 +202,10 @@ From Similar Words use **Link Any Word Manually** even when there are no suggest
 
 Stored spelling is unchanged. Speech and spelling practice automatically remove parenthetical/bracket annotations and everything after the first comma, including full-width Chinese punctuation:
 
-* reposer(se) → reposer
-* curieux,se → curieux
-* sculpteur(trice) → sculpteur
-* ancien(ne) → ancien
+- reposer(se) → reposer
+- curieux,se → curieux
+- sculpteur(trice) → sculpteur
+- ancien(ne) → ancien
 
 No manual pronunciation form is required. An optional override remains for unusual cases.
 
@@ -207,11 +217,11 @@ ElevenLabs pause references: [official pause/SSML compatibility](https://elevenl
 
 ### Pronunciation providers
 
-* Frdic uses anonymous `/api/v2/speech/speakweb` requests, with French language and Base64-encoded text using the service's `QYN` text prefix (not an account token).
-* Frdic requires no account token, speech authorization mode, voice, or speed setting. ElevenLabs has its own keys and synthesis preferences.
-* HTTPS audio redirects are handled with an upper bound; insecure redirects are rejected. The Frdic referer is not forwarded across origins.
-* Downloads have a 20 MB limit and audio validation. HTTP/network/non-audio errors never include response bodies.
-* The local cache is keyed by anonymous endpoint version and text. Dashboard → Pronunciation → Clear Audio Cache removes it.
+- Frdic uses anonymous `/api/v2/speech/speakweb` requests, with French language and Base64-encoded text using the service's `QYN` text prefix (not an account token).
+- Frdic requires no account token, speech authorization mode, voice, or speed setting. ElevenLabs has its own keys and synthesis preferences.
+- HTTPS audio redirects are handled with an upper bound; insecure redirects are rejected. The Frdic referer is not forwarded across origins.
+- Downloads have a 20 MB limit and audio validation. HTTP/network/non-audio errors never include response bodies.
+- The local cache is keyed by anonymous endpoint version and text. Dashboard → Pronunciation → Clear Audio Cache removes it.
 
 All pronunciation uses weighted random Frdic / ElevenLabs selection, before cache lookup. **Frdic Probability (%)** is 0–100 (default 100 for backward compatibility); ElevenLabs gets the remainder. The ratio is probabilistic per pronunciation sequence, not an exact quota. A word and its article phrases use one provider/voice and one combined synthesis payload (key retries may still issue further attempts). Random mode never falls back across providers.
 
@@ -237,7 +247,6 @@ Copy Spelling, Recall Meaning and Recall Spelling provide **Use List Layout / Us
 
 With Auto Pronunciation enabled, Recall Meaning supports **On Word Entry / After Reveal**, while spelling modes support **On Word Entry / After Submit**. Both timings prepare current-word audio on entry, checking the selected provider's local cache before requesting audio. Delayed playback reuses the prepared request and provider/voice selection. Meaning reveal playback does not block grading; advancing cancels obsolete loading/playback. Layout, pronunciation and timing toggles do not create review records; FSRS is updated only by grading or checking an answer.
 
-
 Copy Spelling starts directly when no resumable progress exists. Only unfinished sessions show the chooser with **Resume Session**; **Start New Session** uses the current order and filters and asks before replacing progress. Progress is local-only, stores compact word references, and is saved after checked answers and explicit skips. Old full-word session records are read compatibly. The practice list renders at most 80 nearby rows, not the entire queue. Know words come last while preserving relative order within both groups. Unsubmitted partial input is not saved.
 
 Recall practice uses the original scheduled order. Browse → **Copy Spelling** starts Copy Spelling from all current search/filter results (not just the rendered page), preserving their exact displayed order, including Random and processing-session remaining words. The queue is fixed when started and does not mark processing items done. Archived/globally excluded words and unusable spellings are skipped. Copy pronunciation settings still apply.
@@ -246,14 +255,14 @@ All non-archived words are included by default. Browse → Remove from Practice 
 
 Typed answers preserve accents and capitalization. Copy Spelling and Recall Spelling submit and advance immediately when input fully matches the expected spelling (Unicode NFC-equivalent input is accepted). Partial input never counts as an error. Press Check Spelling/Return to check an incorrect answer: it is saved immediately, and the page remains for comparison; Continue advances without saving it twice. Feedback is a single-column table with two content rows: correct spelling first, then the input, without per-character highlighting.
 
-* Copy Spelling: vocabulary and full details are visible; copying is tracked separately and does not change FSRS.
-* Recall Meaning: left list shows the actual vocabulary. Reveal, then rate Again/Hard/Good/Easy using ⌘1–4.
-* Recall Spelling: POS/translations are visible, while the French answer and potentially revealing notes/examples/article phrases stay hidden until Check Spelling. Checking then shows the word, comparison, and full details.
-* Noun Gender: ⌘1 = masculine/un, ⌘2 = feminine/une. Ambiguous analyses are excluded.
-* ⌘B manually speaks in every mode, including Recall Spelling before checking.
-* Each mode and active practice session provides **Enable Auto Pronunciation / Disable Auto Pronunciation**. Changes are saved immediately per mode in SQLite and survive reopening, including Browse Copy Spelling. Default is Off. Noun Gender omits revealing articles before checking. Dashboard no longer has Practice Settings.
-* Practice Source uses Collections, Part of Speech and Familiarity filters. Per-mode Selected Words lists and Browse Add Selection to Practice have been retired. Legacy selected-source settings behave as Default Library while retaining source filters, pronunciation and daily limits; old backup fields remain readable but no longer restrict practice. Existing saved sessions keep their captured queues. Global practice inclusion, vocabulary, Collections and FSRS history are unchanged.
-* **⌘⇧E** ends the session, waits for any in-flight answer write, and returns to Practice, including when another queue row is selected. ⌘Return is reserved by Raycast for the secondary action.
+- Copy Spelling: vocabulary and full details are visible; copying is tracked separately and does not change FSRS.
+- Recall Meaning: left list shows the actual vocabulary. Reveal, then rate Again/Hard/Good/Easy using ⌘1–4.
+- Recall Spelling: POS/translations are visible, while the French answer and potentially revealing notes/examples/article phrases stay hidden until Check Spelling. Checking then shows the word, comparison, and full details.
+- Noun Gender: ⌘1 = masculine/un, ⌘2 = feminine/une. Ambiguous analyses are excluded.
+- ⌘B manually speaks in every mode, including Recall Spelling before checking.
+- Each mode and active practice session provides **Enable Auto Pronunciation / Disable Auto Pronunciation**. Changes are saved immediately per mode in SQLite and survive reopening, including Browse Copy Spelling. Default is Off. Noun Gender omits revealing articles before checking. Dashboard no longer has Practice Settings.
+- Practice Source uses Collections, Part of Speech and Familiarity filters. Per-mode Selected Words lists and Browse Add Selection to Practice have been retired. Legacy selected-source settings behave as Default Library while retaining source filters, pronunciation and daily limits; old backup fields remain readable but no longer restrict practice. Existing saved sessions keep their captured queues. Global practice inclusion, vocabulary, Collections and FSRS history are unchanged.
+- **⌘⇧E** ends the session, waits for any in-flight answer write, and returns to Practice, including when another queue row is selected. ⌘Return is reserved by Raycast for the secondary action.
 
 Each checked spelling/gender answer and each graded meaning answer is committed immediately to local SQLite, independently of completing the queue. Leaving early does not discard these records, including an error still displayed for comparison. Unchecked partial input is not an answer and is not saved. Copy attempts do not change FSRS; correct recall spelling uses Good, incorrect recall spelling uses Again. A new session builds a new due/new queue from persisted scheduling rather than resuming an exact queue cursor. Answers, End Session and completion check WebDAV backup intervals when enabled; closing the command directly preserves committed local records but does not guarantee remote backup. Short-term due cards are included when starting the next finite session.
 
@@ -321,10 +330,10 @@ Always interpret the remote folder through `latest.json`, not file counts. It na
 
 ### Operational limitations
 
-* This is backup/restore, not multi-device synchronization. Remote changes require inspection/restoration rather than merging.
-* Historical full snapshots tracked by the index are pruned; older untracked or orphaned files remain untouched and can still consume storage.
-* Library/review history is loaded in memory; delta generation includes collection ID lists, so increments are not constant-size.
-* Automatic backup runs on extension activity, not while Raycast is closed. Live Raycast rendering, actual pronunciation playback and the real WebDAV endpoint require manual acceptance testing.
+- This is backup/restore, not multi-device synchronization. Remote changes require inspection/restoration rather than merging.
+- Historical full snapshots tracked by the index are pruned; older untracked or orphaned files remain untouched and can still consume storage.
+- Library/review history is loaded in memory; delta generation includes collection ID lists, so increments are not constant-size.
+- Automatic backup runs on extension activity, not while Raycast is closed. Live Raycast rendering, actual pronunciation playback and the real WebDAV endpoint require manual acceptance testing.
 
 ## Processing sessions
 

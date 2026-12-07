@@ -43,23 +43,23 @@ Keep Verb Conjugation and its practice views independent of the personal vocabul
 
 Paths below are relative to this extension, within a multi-extension Git repository.
 
-| Area | Start here |
-| --- | --- |
-| Manifest / validation scripts | `package.json` |
-| Browse and Dashboard archive view | `src/browse.tsx`, `src/dashboard.tsx` |
-| Practice and saved-session lifecycle | `src/practice.tsx`, `src/core/copy-session.ts` |
-| Data model / validation / SQLite | `src/core/model.ts`, `src/core/sqlite.ts` |
-| FSRS, daily limits, reinforcement | `src/core/learning.ts`, `daily-limits.ts`, `reinforcement.ts` |
-| Collections and membership editing | `src/core/collections.ts`, `collection-membership.ts`, matching components |
-| Confusion groups and ordering | `src/components/related-confusion-groups.tsx`, `group-details.tsx`, `src/core/group-order.ts` |
-| Import and resumable conflict review | `src/import-vocabulary.tsx`, `src/core/importer.ts` |
-| AI prompts / transport / review / save | `src/ai/core.ts`, `client.ts`, `workflow.tsx`, `save.ts` |
-| Word Family | `src/ai/family.ts`, `family-view.tsx` |
+| Area                                        | Start here                                                                                              |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Manifest / validation scripts               | `package.json`                                                                                          |
+| Browse and Dashboard archive view           | `src/browse.tsx`, `src/dashboard.tsx`                                                                   |
+| Practice and saved-session lifecycle        | `src/practice.tsx`, `src/core/copy-session.ts`                                                          |
+| Data model / validation / SQLite            | `src/core/model.ts`, `src/core/sqlite.ts`                                                               |
+| FSRS, daily limits, reinforcement           | `src/core/learning.ts`, `daily-limits.ts`, `reinforcement.ts`                                           |
+| Collections and membership editing          | `src/core/collections.ts`, `collection-membership.ts`, matching components                              |
+| Confusion groups and ordering               | `src/components/related-confusion-groups.tsx`, `group-details.tsx`, `src/core/group-order.ts`           |
+| Import and resumable conflict review        | `src/import-vocabulary.tsx`, `src/core/importer.ts`                                                     |
+| AI prompts / transport / review / save      | `src/ai/core.ts`, `client.ts`, `workflow.tsx`, `save.ts`                                                |
+| Word Family                                 | `src/ai/family.ts`, `family-view.tsx`                                                                   |
 | Combined status indicator / personalization | `src/components/status.ts`, `content-status.ts`, `indicator-colors.tsx`, `src/core/indicator-colors.ts` |
-| Pronunciation | `src/speech.ts`, `src/tts/`, `src/core/frdic.ts` |
-| Backups / logical increments | `src/core/backup.ts`, `delta.ts`, `src/dashboard.tsx` |
-| Runtime loading / preferences | `src/runtime.ts` |
-| Regression tests | `tests/*.test.ts` |
+| Pronunciation                               | `src/speech.ts`, `src/tts/`, `src/core/frdic.ts`                                                        |
+| Backups / logical increments                | `src/core/backup.ts`, `delta.ts`, `src/dashboard.tsx`                                                   |
+| Runtime loading / preferences               | `src/runtime.ts`                                                                                        |
+| Regression tests                            | `tests/*.test.ts`                                                                                       |
 
 README contains useful feature details, but some older descriptions/shortcuts are historical.
 Check implementation and tests rather than restoring an outdated README behaviour.
@@ -84,6 +84,15 @@ Check implementation and tests rather than restoring an outdated README behaviou
   Dashboard duplicate review never renames or deletes entries. Ignoring a group is reversible locally.
   Explicit sense copying and source archiving are atomic; never move histories, relationships or other content.
   Existing archive/restore and unrelated collection/group management remain separate capabilities.
+
+## Grammar Library
+
+- Keep grammar independent of vocabulary and reading history; store notes, categories and retained sources under the extension support path, never in Git. Do not enable grammar WebDAV or bulk import by default.
+- Scope grammar to reusable rules and constructions; keep vocabulary-specific patterns in Collocations. Preserve entry and section IDs when editing or moving categories.
+- Keep reading analysis prompts and results separate from opt-in grammar drafting. Grammar drafting sends only the inspected excerpt and leaves the original reading result unchanged. Remember image model choice separately from AI Settings; never silently switch the connection.
+- Bound search pages and hierarchy previews. Hierarchy previews read only category, entry and section titles, never bodies or images. Open one source image at a time. Image generation requires explicit confirmation. Use a vision API or pass the single image as a Codex CLI attachment within its temporary isolated directory; do not enable image or filesystem tools. Keep images only on explicit save. Regeneration from a retained image must create a reviewable draft, preserving the original section ID and image when updating in place. Never save a draft without review. Do not make live paid requests in automated validation.
+
+- Inline examples are the default. Example layout and translation visibility are separate local display preferences. New grammar drafts use versioned block JSON with example translations stored separately. Use a required JSON document directly in the SQLite section row, with derived search text on save. Do not read or migrate the previous grammar database. Keep placement and guided revision opt-in, separate, and uncached; disclose reduced placement catalogs before sending. Inline only groups with a unique matching Markdown heading in the rule and example content; render unmatched groups separately and preserve comparison tables. Never rewrite saved notes when switching layouts.
 
 ## Memory and performance
 

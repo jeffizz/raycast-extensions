@@ -14,17 +14,25 @@ import { providers, type Provider } from "./core";
 import { ModelPicker } from "./model-picker";
 import { fetchModels, modelCacheKey, type ModelOption } from "./models";
 
+import { DEEPSEEK_VISION_MODEL } from "../grammar/draft-model";
+
 type Connection = Provider | "codex";
+export type ModelSelection = { connection: Connection; model: string };
 
 export function ReanalysisModelPicker({
   active,
   onChoose,
+  vision = false,
+  remembered,
 }: {
   active: AIConfig;
   onChoose: (config: AIConfig) => void;
+  vision?: boolean;
+  remembered?: ModelSelection;
 }) {
   const [provider, setProvider] = useState<Connection>(
-    active.connection === "codex" ? "codex" : active.provider,
+    remembered?.connection ??
+      (active.connection === "codex" ? "codex" : active.provider),
   );
   const [switchedConnection, setSwitchedConnection] = useState(false);
   const { data, isLoading } = usePromise(async () => {
@@ -46,16 +54,20 @@ export function ReanalysisModelPicker({
     ...(Object.keys(providers) as Provider[]).filter(
       (id) =>
         data?.configs[id]?.key?.trim() ||
-        (active.connection !== "codex" && active.provider === id),
+        (active.connection !== "codex" && active.provider === id) ||
+        (vision && remembered?.connection === id),
     ),
   ];
+  const selected = provider;
+  const rememberedModel =
+    remembered?.connection === provider ? remembered.model : undefined;
   const dropdown =
     options.length > 1 ? (
       <List.Dropdown
         tooltip="AI Connection"
-        value={provider}
+        value={selected}
         onChange={(id) => {
-          if (id === provider || !options.includes(id as Connection)) return;
+          if (id === selected || !options.includes(id as Connection)) return;
           setSwitchedConnection(true);
           setProvider(id as Connection);
         }}
@@ -70,13 +82,16 @@ export function ReanalysisModelPicker({
       </List.Dropdown>
     ) : undefined;
 
-  if (provider === "codex") {
+  if (selected === "codex") {
     const config =
       data?.cli ?? (active.connection === "codex" ? active : undefined);
     return config ? (
       <ReanalysisCLI
         config={config}
-        initialModel={switchedConnection ? "CLI default" : config.model}
+        initialModel={
+          rememberedModel ?? (switchedConnection ? "CLI default" : config.model)
+        }
+        vision={vision}
         onChoose={onChoose}
         providerDropdown={dropdown}
       />
@@ -90,23 +105,33 @@ export function ReanalysisModelPicker({
   }
 
   const config =
-    data?.configs[provider] ??
-    (active.connection !== "codex" && active.provider === provider
+    data?.configs[selected] ??
+    (active.connection !== "codex" && active.provider === selected
       ? active
       : undefined);
   return config ? (
     <ReanalysisCatalog
-      key={provider}
-      config={config}
+      key={selected}
+      config={rememberedModel ? { ...config, model: rememberedModel } : config}
+      vision={vision}
       onChoose={onChoose}
       providerDropdown={dropdown}
     />
   ) : (
     <List
       isLoading={isLoading}
-      navigationTitle="Reanalyze Original Text"
+      navigationTitle={
+        vision ? "Choose Vision Model" : "Reanalyze Original Text"
+      }
       searchBarAccessory={dropdown}
-    />
+    >
+      {vision && (
+        <List.EmptyView
+          title="Connection Not Configured"
+          description="Choose another connection or add its API key in AI Settings & Keys."
+        />
+      )}
+    </List>
   );
 }
 
@@ -115,21 +140,31 @@ function ReanalysisCLI({
   initialModel,
   onChoose,
   providerDropdown,
+  vision,
 }: {
   config: AIConfig;
   initialModel: string;
+  vision: boolean;
   onChoose: (config: AIConfig) => void;
   providerDropdown?: List.Props["searchBarAccessory"];
 }) {
   const { pop } = useNavigation();
   const [custom, setCustom] = useState(false);
+  const actionTitle = vision
+    ? "Use This Model for Image"
+    : "Reanalyze with This Model";
   const submit = (model: string) => {
     pop();
     onChoose({ ...config, model });
   };
   const { handleSubmit, itemProps } = useForm<{ model: string }>({
     initialValues: {
-      model: config.model === "CLI default" ? "" : config.model,
+      model:
+        (vision ? initialModel : config.model) === "CLI default"
+          ? ""
+          : vision
+            ? initialModel
+            : config.model,
     },
     validation: {
       model: (value) =>
@@ -146,10 +181,7 @@ function ReanalysisCLI({
         navigationTitle="Codex CLI · One-Time Model"
         actions={
           <ActionPanel>
-            <Action.SubmitForm
-              title="Reanalyze with This Model"
-              onSubmit={handleSubmit}
-            />
+            <Action.SubmitForm title={actionTitle} onSubmit={handleSubmit} />
             <Action
               title="Back to Model Selection"
               onAction={() => setCustom(false)}
@@ -162,7 +194,13 @@ function ReanalysisCLI({
           placeholder="Leave blank for the CLI default"
           {...itemProps.model}
         />
-        <Form.Description text="This model applies only to the current reanalysis. It does not change AI Settings." />
+        <Form.Description
+          text={
+            vision
+              ? "This choice is remembered for grammar images only. It does not change AI Settings."
+              : "This model applies only to the current reanalysis. It does not change AI Settings."
+          }
+        />
       </Form>
     );
   }
@@ -171,7 +209,11 @@ function ReanalysisCLI({
     initialModel === "CLI default" ? config.model : "CLI default";
   return (
     <List
-      navigationTitle="Reanalyze Original Text · Codex CLI"
+      navigationTitle={
+        vision
+          ? "Choose Vision Model · Codex CLI"
+          : "Reanalyze Original Text · Codex CLI"
+      }
       searchBarAccessory={providerDropdown}
       filtering={false}
       selectedItemId="cli-model"
@@ -184,10 +226,7 @@ function ReanalysisCLI({
         }
         actions={
           <ActionPanel>
-            <Action
-              title="Reanalyze with This Model"
-              onAction={() => submit(initialModel)}
-            />
+            <Action title={actionTitle} onAction={() => submit(initialModel)} />
             {alternate !== initialModel && (
               <Action
                 title={
@@ -214,7 +253,9 @@ function ReanalysisCatalog({
   config,
   onChoose,
   providerDropdown,
+  vision,
 }: {
+  vision: boolean;
   config: AIConfig;
   onChoose: (config: AIConfig) => void;
   providerDropdown?: List.Props["searchBarAccessory"];
@@ -223,6 +264,8 @@ function ReanalysisCatalog({
   const [refresh, setRefresh] = useState(0);
   const { data, isLoading } = usePromise(
     async (refresh: number) => {
+      if (vision && config.provider === "deepseek")
+        return [{ id: DEEPSEEK_VISION_MODEL, name: "DeepSeek Flash" }];
       const signal = abortable.current?.signal ?? AbortSignal.timeout(30_000);
       if (refresh === 0) {
         const raw = await LocalStorage.getItem<string>(
@@ -237,7 +280,10 @@ function ReanalysisCatalog({
     { abortable },
   );
   const models = data ?? [];
-  const configured = config.model.trim();
+  const configured =
+    vision && config.provider === "deepseek"
+      ? DEEPSEEK_VISION_MODEL
+      : config.model.trim();
 
   return (
     <ModelPicker
@@ -248,8 +294,10 @@ function ReanalysisCatalog({
       }
       provider={config.provider}
       initialModel={configured || undefined}
-      navigationTitle={`Reanalyze Original Text · ${providers[config.provider]}`}
-      actionTitle="Reanalyze with This Model"
+      navigationTitle={`${vision ? "Choose Vision Model" : "Reanalyze Original Text"} · ${providers[config.provider]}`}
+      actionTitle={
+        vision ? "Use This Model for Image" : "Reanalyze with This Model"
+      }
       isLoading={isLoading}
       searchBarAccessory={providerDropdown}
       extraActions={

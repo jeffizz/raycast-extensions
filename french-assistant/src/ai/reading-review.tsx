@@ -1,3 +1,4 @@
+import { GenerateReadingGrammar, ReadingGrammar } from "../grammar-library";
 import {
   Action,
   ActionPanel,
@@ -805,6 +806,18 @@ function ReadingResultView({
           detail={<List.Item.Detail markdown={resultText} />}
           actions={
             <ActionPanel>
+              <Action.Push
+                title="Review Grammar Points"
+                icon={Icon.Book}
+                target={
+                  <ReadingGrammar
+                    items={grammar}
+                    recordId={
+                      record.temporary ? undefined : record.id || undefined
+                    }
+                  />
+                }
+              />
               <Action
                 title="Speak Original Text"
                 icon={Icon.SpeakerHigh}
@@ -825,6 +838,11 @@ function ReadingResultView({
                 title="Continue with AI"
                 icon={Icon.Message}
                 onAction={openChat}
+              />
+              <Action.Push
+                title="Generate Grammar Drafts"
+                icon={Icon.Stars}
+                target={<GenerateReadingGrammar text={record.text} />}
               />
               {analysisActions}
               <Action.CopyToClipboard
