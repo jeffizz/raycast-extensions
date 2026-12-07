@@ -182,26 +182,49 @@ export function projectDocument(
           "}}"
         : "");
     const escapedCell = (value: string) => display!.escape(cell(value));
-    const original = (e: Example) =>
-      escapedCell(e.fr) +
-      (display?.notes && e.note ? "<br>" + escapedCell(e.note) : "");
-    const tableCell = (e: Example) =>
-      display
-        ? original(e) +
-          (display.translations && e.zh ? "<br>" + escapedCell(e.zh) : "")
-        : example(e);
+    const translation = (e: Example) =>
+      display?.translations && e.zh?.trim() ? escapedCell(e.zh) : "";
+    const note = (e: Example) =>
+      display?.notes && e.note?.trim() ? escapedCell(e.note) : "";
+    const tableCell = (e: Example) => {
+      if (!display) return example(e);
+      const fr = escapedCell(e.fr);
+      const zh = translation(e);
+      const annotation = note(e);
+      return [
+        fr,
+        zh,
+        annotation && fr.trim() && zh ? "（" + annotation + "）" : annotation,
+      ]
+        .filter(Boolean)
+        .join("<br>");
+    };
+    const hasTranslations =
+      display?.translations && b.examples?.some((e) => e.zh?.trim());
+    const hasNotes = display?.notes && b.examples?.some((e) => e.note?.trim());
+    const annotationHeader = hasTranslations
+      ? hasNotes
+        ? "Translation and Note"
+        : "Translation"
+      : hasNotes
+        ? "Note"
+        : "";
     const exampleTable =
       display && b.examples?.length
         ? [
-            display.translations ? "| Example | Translation |" : "| Example |",
-            display.translations ? "| --- | --- |" : "| --- |",
+            annotationHeader
+              ? "| Example | " + annotationHeader + " |"
+              : "| Example |",
+            annotationHeader ? "| --- | --- |" : "| --- |",
             ...b.examples.map(
               (e) =>
                 "| " +
-                original(e) +
+                escapedCell(e.fr) +
                 " |" +
-                (display.translations
-                  ? " " + escapedCell(e.zh ?? "") + " |"
+                (annotationHeader
+                  ? " " +
+                    [translation(e), note(e)].filter(Boolean).join("<br>") +
+                    " |"
                   : ""),
             ),
           ].join("\n")

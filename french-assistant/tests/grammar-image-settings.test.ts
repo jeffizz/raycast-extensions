@@ -69,17 +69,28 @@ test("example tables line-break notes and independently hide notes or translatio
     translations: true,
   });
   assert.ok(
-    both.includes("| J’y vais.<br>指出 \\| 位置 &lt;tag> | 我去那里。 |"),
+    both.includes("| J’y vais. | 我去那里。<br>指出 \\| 位置 &lt;tag> |"),
   );
   assert.ok(
-    both.includes("| J’y vais.<br>指出 \\| 位置 &lt;tag><br>我去那里。 |"),
+    both.includes("| J’y vais.<br>我去那里。<br>（指出 \\| 位置 &lt;tag>） |"),
   );
   assert.doesNotMatch(
     renderDocument(doc, true, { escape, notes: false, translations: true }),
     /指出/,
   );
-  assert.doesNotMatch(
-    renderDocument(doc, false, { escape, notes: true, translations: false }),
-    /我去那里|Translation/,
-  );
+  const notesOnly = renderDocument(doc, false, {
+    escape,
+    notes: true,
+    translations: false,
+  });
+  assert.ok(notesOnly.includes("| Example | Note |"));
+  assert.ok(notesOnly.includes("| J’y vais. | 指出 \\| 位置 &lt;tag> |"));
+  assert.doesNotMatch(notesOnly, /我去那里|Translation|（/);
+  const originalOnly = renderDocument(doc, true, {
+    escape,
+    notes: false,
+    translations: false,
+  });
+  assert.ok(originalOnly.includes("| Example |\n| --- |\n| J’y vais. |"));
+  assert.doesNotMatch(originalOnly, /指出|我去那里/);
 });
