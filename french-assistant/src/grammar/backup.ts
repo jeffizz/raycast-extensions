@@ -203,11 +203,16 @@ async function backup(config: BackupConfig) {
         true,
       ),
     )[0].occupied;
-    if (!count) return false;
     const blob = await localBytes(path, dbLimit);
     const database = hash(blob);
     const current = await remoteIndex(config);
     const key = trackingKey(config);
+    if (
+      !count &&
+      (!current ||
+        (await LocalStorage.getItem<string>(key)) !== hash(current.raw))
+    )
+      return false;
     if (current && current.manifest.database === database) {
       await LocalStorage.setItem(key, hash(current.raw));
       return false;

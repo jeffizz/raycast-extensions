@@ -43,7 +43,7 @@ import { useEffect, useRef, useState } from "react";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   draftFromImage,
   draftFromReading,
@@ -251,6 +251,7 @@ function GrammarLibrary({
   onPick?: (id: string) => void;
   initialSearch?: string;
 } = {}) {
+  const imageBatch = useRef<BatchRow[] | undefined>(undefined);
   const [query, setQuery] = useState(initialSearch);
   const [scope, setScope] = useState<Category[]>([]);
   const [page, setPage] = useState(0);
@@ -305,6 +306,11 @@ function GrammarLibrary({
             title="Generate from Image"
             icon={Icon.Image}
             target={<ImageForm changed={refresh} />}
+          />
+          <Action.Push
+            title="Check and Import Image Batch"
+            icon={Icon.Image}
+            target={<ImageBatch changed={refresh} session={imageBatch} />}
           />
           <Action.Push
             title="New Category"
@@ -407,6 +413,15 @@ function GrammarLibrary({
                   <Action.Push
                     title="Move to Category"
                     target={<MoveEntryForm id={h.id} changed={refresh} />}
+                  />
+                  <Action.Push
+                    title="Edit Grammar Note"
+                    target={<EditNoteById id={h.id} changed={refresh} />}
+                  />
+                  <DeleteNoteAction
+                    id={h.id}
+                    title={h.title}
+                    changed={refresh}
                   />
                   {!query.trim() && (
                     <GrammarOrderActions
@@ -525,8 +540,11 @@ function imageFingerprint(source?: SourceImage) {
 
 async function findImageImports(source: SourceImage, signal: AbortSignal) {
   const fingerprint = imageFingerprint(source)!;
-  const known = await store.imageMatches(fingerprint);
-  if (known.length) return known;
+  await indexRetainedImages(signal);
+  return store.imageMatches(fingerprint);
+}
+
+async function indexRetainedImages(signal: AbortSignal) {
   let after = "";
   while (true) {
     signal.throwIfAborted();
@@ -560,7 +578,6 @@ async function findImageImports(source: SourceImage, signal: AbortSignal) {
     }
     after = batch[batch.length - 1].id;
   }
-  return store.imageMatches(fingerprint);
 }
 
 async function saveImage(source?: SourceImage) {
@@ -678,6 +695,61 @@ type NoteFormValues = {
   keep?: boolean;
 } & Partial<Record<(typeof tagIds)[number], string>>;
 
+function EditNoteById({ id, changed }: { id: string; changed: Refresh }) {
+  const { data, isLoading, error } = usePromise(
+    (key: string) => store.entry(key),
+    [id],
+    { onError: report },
+  );
+  return data ? (
+    <EntryForm entry={data} changed={changed} />
+  ) : (
+    <Detail
+      isLoading={isLoading}
+      markdown={error ? "Could not load the note." : ""}
+    />
+  );
+}
+
+function DeleteNoteAction({
+  id,
+  title,
+  changed,
+}: {
+  id: string;
+  title: string;
+  changed: Refresh;
+}) {
+  const running = useRef(false);
+  return (
+    <Action
+      title="Delete Grammar Note"
+      style={Action.Style.Destructive}
+      onAction={async () => {
+        if (running.current) return;
+        running.current = true;
+        try {
+          if (
+            !(await confirmAlert({
+              title: "Delete Grammar Note?",
+              message: `Delete “${title}” and its grammar links? This cannot be undone in the library. Original image files are not deleted.`,
+              primaryAction: { title: "Delete Note" },
+            }))
+          )
+            return;
+          await store.deleteEntry(id);
+          scheduleGrammarBackup();
+          changed();
+        } catch (error) {
+          await report(error);
+        } finally {
+          running.current = false;
+        }
+      }}
+    />
+  );
+}
+
 function EntryForm({
   entry,
   category,
@@ -696,6 +768,8 @@ function EntryForm({
   const [document, setDocument] = useState(
     () => entry?.document ?? draftDocument(draft),
   );
+  const [savedId, setSavedId] = useState<string>();
+  if (savedId) return <EntryView id={savedId} changed={changed} />;
   return (
     <Form
       navigationTitle={entry ? "Edit Grammar Note" : "New Grammar Note"}
@@ -739,9 +813,11 @@ function EntryForm({
                 return;
               }
               changed();
-              pop();
               scheduleGrammarBackup();
-              onDraftSaved?.(savedId);
+              if (onDraftSaved) {
+                onDraftSaved(savedId);
+                setSavedId(savedId);
+              } else pop();
             }}
           />
           <Action.Push
@@ -1121,11 +1197,234 @@ function ExistingImageImports({
   );
 }
 
+type BatchRow = {
+  path: string;
+  fingerprint?: string;
+  matches: SourceMatch[];
+  error?: string;
+  skipped?: boolean;
+};
+
+function ImageBatch({
+  changed,
+  session,
+}: {
+  changed: Refresh;
+  session: { current: BatchRow[] | undefined };
+}) {
+  const [rows, setRows] = useState(session.current);
+  const [busy, setBusy] = useState(false);
+  const running = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => running.current?.abort(), []);
+  const update = (value: BatchRow[] | undefined) => {
+    session.current = value;
+    setRows(value);
+  };
+  const pending = (row: BatchRow) => !row.skipped && !row.matches.length;
+  async function scan(paths: string[]) {
+    if (running.current) return;
+    const unique = [...new Set(paths ?? [])];
+    if (!unique.length || unique.length > 100) {
+      await report(Error("Choose 1–100 images."));
+      return;
+    }
+    const job = new AbortController();
+    running.current = job;
+    setBusy(true);
+    try {
+      await indexRetainedImages(job.signal);
+      const result: BatchRow[] = [];
+      for (const path of unique) {
+        job.signal.throwIfAborted();
+        try {
+          const source = await inspectSource(path, job.signal);
+          const fingerprint = imageFingerprint(source)!;
+          result.push({
+            path,
+            fingerprint,
+            matches: await store.imageMatches(fingerprint),
+          });
+        } catch (error) {
+          job.signal.throwIfAborted();
+          result.push({
+            path,
+            matches: [],
+            error:
+              error instanceof Error ? error.message : "Could not check image.",
+          });
+        }
+      }
+      job.signal.throwIfAborted();
+      update(result);
+    } catch (error) {
+      if (!job.signal.aborted) await report(error);
+    } finally {
+      running.current = undefined;
+      if (!job.signal.aborted) setBusy(false);
+    }
+  }
+  const refreshMatches = async () => {
+    const current = session.current;
+    if (!current) return;
+    try {
+      const next = [];
+      for (const row of current)
+        next.push(
+          row.fingerprint
+            ? { ...row, matches: await store.imageMatches(row.fingerprint) }
+            : row,
+        );
+      if (session.current === current) update(next);
+    } catch (error) {
+      await report(error);
+    }
+  };
+  if (!rows)
+    return (
+      <Form
+        navigationTitle="Check and Import Image Batch"
+        isLoading={busy}
+        actions={
+          <ActionPanel>
+            <Action.SubmitForm
+              title="Check Images"
+              onSubmit={({ files }: { files: string[] }) => scan(files)}
+            />
+          </ActionPanel>
+        }
+      >
+        <Form.FilePicker
+          id="files"
+          title="Study Images"
+          allowMultipleSelection
+          canChooseDirectories={false}
+        />
+        <Form.Description text="Check up to 100 images locally. Generate one draft at a time. Files are not copied or sent during the check." />
+      </Form>
+    );
+  const status = (row: BatchRow) =>
+    row.matches.length
+      ? row.matches.map((match) => match.title).join(", ")
+      : row.skipped
+        ? "Skipped"
+        : row.error
+          ? "Could Not Check: " + row.error
+          : "Not Yet Imported";
+  const cell = (value: string) =>
+    safe(value)
+      .replace(/[\\|`*_~]/g, "\\$&")
+      .replace(/[\r\n]+/g, " ");
+  const summary = [
+    "| Image File Path | Grammar Note / Status |",
+    "| --- | --- |",
+    ...rows.map(
+      (row) => "| " + cell(row.path) + " | " + cell(status(row)) + " |",
+    ),
+  ].join("\n");
+  const complete = !rows.some(pending);
+  return (
+    <List navigationTitle="Image Batch Results" isShowingDetail>
+      <List.Item
+        title="Batch Summary"
+        detail={<List.Item.Detail markdown={summary} />}
+        actions={
+          <ActionPanel>
+            {complete && (
+              <Action
+                title="Start Next Batch"
+                onAction={() => update(undefined)}
+              />
+            )}
+            <Action title="Refresh Matches" onAction={refreshMatches} />
+          </ActionPanel>
+        }
+      />
+      {rows.map((row) => (
+        <List.Item
+          key={row.path}
+          title={basename(row.path)}
+          subtitle={status(row)}
+          detail={
+            <List.Item.Detail
+              markdown={cell(row.path) + "\n\n" + cell(status(row))}
+            />
+          }
+          actions={
+            <ActionPanel>
+              {row.matches.map((match) => (
+                <Action.Push
+                  key={match.id}
+                  title={"Open Note: " + match.title}
+                  target={<EntryView id={match.id} changed={changed} />}
+                />
+              ))}
+              {pending(row) && !row.error && (
+                <Action.Push
+                  title="Generate from This Image"
+                  target={
+                    <ImageForm
+                      changed={changed}
+                      batchPath={row.path}
+                      onSaved={(id) => {
+                        void store
+                          .entry(id)
+                          .then((note) => {
+                            if (!session.current) return;
+                            update(
+                              session.current.map((item) =>
+                                item.path === row.path
+                                  ? {
+                                      ...item,
+                                      matches: [
+                                        {
+                                          id,
+                                          title: note.title,
+                                          tags: note.tags,
+                                        },
+                                      ],
+                                    }
+                                  : item,
+                              ),
+                            );
+                            void refreshMatches();
+                          })
+                          .catch(report);
+                      }}
+                    />
+                  }
+                />
+              )}
+              {pending(row) && (
+                <Action
+                  title="Skip Image"
+                  onAction={() =>
+                    update(
+                      (session.current ?? rows).map((item) =>
+                        item.path === row.path
+                          ? { ...item, skipped: true }
+                          : item,
+                      ),
+                    )
+                  }
+                />
+              )}
+            </ActionPanel>
+          }
+        />
+      ))}
+    </List>
+  );
+}
+
 function ImageForm({
   changed,
   sourcePath,
   original,
+  batchPath,
+  onSaved,
 }: {
+  batchPath?: string;
+  onSaved?: (id: string) => void;
   changed: Refresh;
   sourcePath?: string;
   original?: GrammarNote;
@@ -1172,6 +1471,7 @@ function ImageForm({
             original={original}
             sourcePath={path}
             imageExchange={exchange}
+            onSaved={onSaved}
           />,
         );
     } catch (e) {
@@ -1185,7 +1485,7 @@ function ImageForm({
   return (
     <Form
       navigationTitle={
-        sourcePath
+        sourcePath && !batchPath
           ? "Regenerate Grammar from Image"
           : "Generate Grammar from Image"
       }
@@ -1196,7 +1496,7 @@ function ImageForm({
             title="Choose Vision Model"
             onSubmit={async (v: { file: string[]; guidance?: string }) => {
               if (busy || controller.current || loadingSettings) return;
-              if (!sourcePath && v.file?.length !== 1) {
+              if (!sourcePath && !batchPath && v.file?.length !== 1) {
                 await report(Error("Choose one image."));
                 return;
               }
@@ -1206,7 +1506,7 @@ function ImageForm({
               try {
                 const inspected = sourcePath
                   ? undefined
-                  : await inspectSource(v.file[0], job.signal);
+                  : await inspectSource(batchPath ?? v.file[0], job.signal);
                 if (inspected) {
                   const matches = await findImageImports(inspected, job.signal);
                   job.signal.throwIfAborted();
@@ -1264,7 +1564,7 @@ function ImageForm({
                         );
                         const generate = (settings: ImageSettings) =>
                           void generateImage(
-                            sourcePath ?? v.file[0],
+                            sourcePath ?? batchPath ?? v.file[0],
                             config,
                             v.guidance ?? "",
                             settings,
@@ -1316,7 +1616,8 @@ function ImageForm({
           placeholder="Optional: describe what to keep or change"
         />
       )}
-      {!sourcePath && (
+      {batchPath && <Form.Description text={batchPath} />}
+      {!sourcePath && !batchPath && (
         <Form.FilePicker
           id="file"
           title="Study Image"
@@ -1419,15 +1720,17 @@ function DraftReview({
   original,
   sourcePath,
   imageExchange,
+  onSaved,
 }: {
   draft: Draft;
+  onSaved?: (id: string) => void;
   changed: Refresh;
   original?: GrammarNote;
   sourcePath?: string;
   imageExchange?: ImageExchange;
 }) {
   const visibility = useExampleVisibility();
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<string>();
   const { push } = useNavigation();
   const running = useRef<AbortController | undefined>(undefined);
   const [placing, setPlacing] = useState(false);
@@ -1517,10 +1820,9 @@ function DraftReview({
     { onError: report },
   );
   const done = (id: string) => {
-    setSaved(true);
-    changed();
-    if (draft.source) draft.source = undefined;
-    push(<EntryView id={id} changed={changed} />);
+    setSaved(id);
+    draft.source = undefined;
+    onSaved?.(id);
   };
   const preview = [
     `# ${safe(draft.title || "Untitled Grammar Draft")}`,
@@ -1540,13 +1842,7 @@ function DraftReview({
   ]
     .filter(Boolean)
     .join("\n\n");
-  if (saved)
-    return (
-      <Detail
-        markdown="# Grammar Draft Saved"
-        navigationTitle="Grammar Draft Saved"
-      />
-    );
+  if (saved) return <EntryView id={saved} changed={changed} />;
   const create = (
     <Action.Push
       title="Review as New Note"
@@ -1604,6 +1900,7 @@ function DraftReview({
                     sourcePath={sourcePath}
                     original={original}
                     changed={changed}
+                    onSaved={onSaved}
                   />
                 }
               />

@@ -431,6 +431,16 @@ export class GrammarStore {
       WHERE i.hash=${sql(hash)} ORDER BY e.title,e.id LIMIT ${PAGE + 1};`);
     return rows.map(readTags);
   }
+  async deleteEntry(id: string) {
+    const key = sql(id);
+    await this.run(`BEGIN IMMEDIATE;
+      DELETE FROM reading_link WHERE entry=${key};
+      DELETE FROM related WHERE a=${key} OR b=${key};
+      DELETE FROM grammar_order WHERE kind='entry' AND id=${key};
+      DELETE FROM grammar_image_import WHERE entry=${key};
+      DELETE FROM entry WHERE id=${key};
+      COMMIT;`);
+  }
   readingLinks(keys: string[]) {
     if (!keys.length) return Promise.resolve([]);
     return this.rows<{ key: string; entry: string; title: string }>(`

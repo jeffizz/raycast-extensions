@@ -255,6 +255,27 @@ test("grammar backup restores notes, images, tags and links only into an empty l
   assert.equal((await restored.entry(id)).image, image);
 });
 
+test("deleting a grammar note removes only its links and image matches", async (t) => {
+  const db = await fixture(t);
+  const hash = "b".repeat(64);
+  const first = await db.saveEntry({ ...note("Duplicate"), sourceHash: hash });
+  const second = await db.saveEntry({ ...note("Keep"), sourceHash: hash });
+  await db.link(first, second);
+  await db.bindReading("removed", first);
+  await db.bindReading("retained", second);
+  await db.deleteEntry(first);
+  await assert.rejects(db.entry(first), /not found/);
+  assert.deepEqual(
+    (await db.imageMatches(hash)).map((row) => row.id),
+    [second],
+  );
+  assert.deepEqual(await db.related(second, 0), []);
+  assert.deepEqual(
+    (await db.readingLinks(["removed", "retained"])).map((row) => row.key),
+    ["retained"],
+  );
+});
+
 test("hierarchy is bounded and starts in the selected category", async (t) => {
   const db = await fixture(t);
   const a = await db.saveCategory("A", null);
