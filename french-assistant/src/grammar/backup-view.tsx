@@ -11,6 +11,7 @@ import { useRef, useState } from "react";
 import { report, webdavConfig } from "../runtime";
 import {
   backupGrammarNow,
+  cleanLegacyGrammarSnapshots,
   deleteGrammarBackupIndex,
   listGrammarBackups,
   restoreGrammarBackup,
@@ -30,6 +31,7 @@ function backupSize(bytes: number | undefined) {
 }
 export function RemoteGrammarBackups() {
   const [page, setPage] = useState(0);
+  const [images, setImages] = useState(false);
   const busy = useRef(false);
   const abortable = useRef<AbortController | undefined>(undefined);
   const { data, error, isLoading, revalidate } = usePromise(
@@ -37,7 +39,7 @@ export function RemoteGrammarBackups() {
     [],
     { abortable },
   );
-  async function run(restore: boolean) {
+  async function run(restore: boolean, snapshot?: string) {
     if (busy.current) return;
     busy.current = true;
     try {
@@ -45,8 +47,9 @@ export function RemoteGrammarBackups() {
         restore &&
         !(await confirmAlert({
           title: "Restore Grammar Library?",
-          message:
-            "Download and verify the latest grammar backup and its source images. Restore only into an empty local grammar library.",
+          message: snapshot
+            ? "Restore this full snapshot without subsequent increments into an empty grammar library."
+            : "Download and verify the latest grammar backup and its source images. Restore only into an empty local grammar library.",
           primaryAction: { title: "Restore Grammar Library" },
         }))
       )
@@ -59,7 +62,7 @@ export function RemoteGrammarBackups() {
       });
       try {
         const result = restore
-          ? await restoreGrammarBackup(webdavConfig())
+          ? await restoreGrammarBackup(webdavConfig(), snapshot)
           : await backupGrammarNow();
         toast.style = Toast.Style.Success;
         toast.title = restore
@@ -81,13 +84,59 @@ export function RemoteGrammarBackups() {
       busy.current = false;
     }
   }
-  const files = data ?? [];
+  const files = (data ?? []).filter(
+    (file) => (file.kind === "image") === images,
+  );
   const current = Math.min(
     page,
     Math.max(0, Math.ceil(files.length / pageSize) - 1),
   );
-  const actions = (
+  const actions = (snapshot?: string) => (
     <ActionPanel>
+      <Action
+        title={images ? "Browse SQLite and Increments" : "Browse Source Images"}
+        onAction={() => {
+          setPage(0);
+          setImages(!images);
+        }}
+      />
+      {snapshot && (
+        <Action
+          title="Restore This Full Snapshot"
+          onAction={() => run(true, snapshot)}
+        />
+      )}
+      {data?.some((file) => file.kind === "unindexed") && (
+        <Action
+          title="Delete Unindexed SQLite Backups"
+          style={Action.Style.Destructive}
+          onAction={async () => {
+            if (busy.current) return;
+            busy.current = true;
+            try {
+              if (
+                !(await confirmAlert({
+                  title: "Delete Unindexed SQLite Backups?",
+                  message:
+                    "Delete verified unindexed grammar snapshots older than the active full backup. The current chain, retained snapshots, images, and local notes are not deleted.",
+                  primaryAction: { title: "Delete Old Snapshots" },
+                }))
+              )
+                return;
+              const result = await cleanLegacyGrammarSnapshots(webdavConfig());
+              await revalidate();
+              await showToast({
+                title: "Grammar Backup Cleanup Complete",
+                message: `Deleted: ${result.removed}. Skipped: ${result.skipped}.`,
+              });
+            } catch (error) {
+              await report(error);
+            } finally {
+              busy.current = false;
+            }
+          }}
+        />
+      )}
       <Action
         title="Refresh Remote Backups"
         onAction={() => {
@@ -96,10 +145,10 @@ export function RemoteGrammarBackups() {
         }}
       />
       <Action title="Backup Grammar Library Now" onAction={() => run(false)} />
-      {files.some((file) => file.name === "latest.json") && (
+      {data?.some((file) => file.name === "latest.json") && (
         <Action title="Restore Grammar Library" onAction={() => run(true)} />
       )}
-      {files.some((file) => file.name === "latest.json") && (
+      {data?.some((file) => file.name === "latest.json") && (
         <Action
           title="Delete Remote Grammar Backup Index"
           style={Action.Style.Destructive}
@@ -140,16 +189,16 @@ export function RemoteGrammarBackups() {
   );
   return (
     <List
-      navigationTitle={`Remote Grammar Backups · ${files.length}`}
+      navigationTitle={`${images ? "Grammar Source Images" : "Grammar SQLite and Increments"} · ${files.length}`}
       isLoading={isLoading}
-      actions={actions}
+      actions={actions()}
     >
       <List.EmptyView
         title={
           error ? "Could Not List Grammar Backups" : "No Remote Grammar Backups"
         }
         description={error?.message}
-        actions={actions}
+        actions={actions()}
       />
       <List.Section title={`Page ${current + 1}`}>
         {files
@@ -158,11 +207,14 @@ export function RemoteGrammarBackups() {
             <List.Item
               key={file.name}
               title={
-                file.name === "latest.json"
-                  ? "Latest Backup Index"
-                  : file.name.endsWith(".sqlite")
-                    ? "Grammar Database Snapshot"
-                    : "Source Image"
+                {
+                  index: "Latest Backup Index",
+                  baseline: "Active SQLite Baseline",
+                  retained: "Retained SQLite Snapshot",
+                  unindexed: "Unindexed SQLite Snapshot",
+                  increment: "SQLite Increment",
+                  image: "Source Image",
+                }[file.kind] ?? file.name
               }
               subtitle={file.name}
               accessories={[
@@ -170,7 +222,9 @@ export function RemoteGrammarBackups() {
                   text: backupSize(file.size),
                 },
               ]}
-              actions={actions}
+              actions={actions(
+                file.kind === "retained" ? file.name : undefined,
+              )}
             />
           ))}
       </List.Section>

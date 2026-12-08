@@ -194,6 +194,21 @@ export class Store {
       })();
     return this.ready;
   }
+  async loadBackupSettings(): Promise<
+    { backup: NonNullable<Library["settings"]>["backup"] } | undefined
+  > {
+    await this.init();
+    const [row] = JSON.parse(
+      await sqlite(
+        this.path,
+        "SELECT value -> '$.settings.backup' AS backup FROM meta WHERE key='header';",
+        true,
+        "json",
+        { maxBytes: 4096 },
+      ),
+    );
+    return row?.backup ? { backup: JSON.parse(row.backup) } : undefined;
+  }
   async load(includeHistory = true, reviewsSince?: string): Promise<Library> {
     await this.init();
     const raw = await sqlite(
