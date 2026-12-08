@@ -308,7 +308,7 @@ function GrammarLibrary({
             target={<ImageForm changed={refresh} />}
           />
           <Action.Push
-            title="Check and Import Image Batch"
+            title="Process Image Batch"
             icon={Icon.Image}
             target={<ImageBatch changed={refresh} session={imageBatch} />}
           />
@@ -761,7 +761,7 @@ function EntryForm({
   category?: string;
   draft?: Draft;
   changed: Refresh;
-  onDraftSaved?: (id: string) => void;
+  onDraftSaved?: (id: string) => boolean;
 }) {
   const { pop } = useNavigation();
   const [busy, setBusy] = useState(false);
@@ -815,8 +815,7 @@ function EntryForm({
               changed();
               scheduleGrammarBackup();
               if (onDraftSaved) {
-                onDraftSaved(savedId);
-                setSavedId(savedId);
+                if (!onDraftSaved(savedId)) setSavedId(savedId);
               } else pop();
             }}
           />
@@ -1282,7 +1281,7 @@ function ImageBatch({
   if (!rows)
     return (
       <Form
-        navigationTitle="Check and Import Image Batch"
+        navigationTitle="Process Image Batch"
         isLoading={busy}
         actions={
           <ActionPanel>
@@ -1422,8 +1421,10 @@ function ImageForm({
   original,
   batchPath,
   onSaved,
+  batchDepth = batchPath ? 1 : 0,
 }: {
   batchPath?: string;
+  batchDepth?: number;
   onSaved?: (id: string) => void;
   changed: Refresh;
   sourcePath?: string;
@@ -1472,6 +1473,7 @@ function ImageForm({
             sourcePath={path}
             imageExchange={exchange}
             onSaved={onSaved}
+            batchDepth={batchDepth}
           />,
         );
     } catch (e) {
@@ -1721,8 +1723,10 @@ function DraftReview({
   sourcePath,
   imageExchange,
   onSaved,
+  batchDepth = 0,
 }: {
   draft: Draft;
+  batchDepth?: number;
   onSaved?: (id: string) => void;
   changed: Refresh;
   original?: GrammarNote;
@@ -1731,7 +1735,7 @@ function DraftReview({
 }) {
   const visibility = useExampleVisibility();
   const [saved, setSaved] = useState<string>();
-  const { push } = useNavigation();
+  const { push, pop } = useNavigation();
   const running = useRef<AbortController | undefined>(undefined);
   const [placing, setPlacing] = useState(false);
   useEffect(() => () => running.current?.abort(), []);
@@ -1783,7 +1787,7 @@ function DraftReview({
                         category={result.category?.id}
                         draft={draft}
                         changed={changed}
-                        onDraftSaved={done}
+                        onDraftSaved={doneFromPlacement}
                       />
                     }
                   />
@@ -1819,11 +1823,20 @@ function DraftReview({
     [draft.title, draft.aliases],
     { onError: report },
   );
-  const done = (id: string) => {
-    setSaved(id);
+  const finishSave = (id: string, extraViews: number) => {
     draft.source = undefined;
-    onSaved?.(id);
+    if (batchDepth > 0) {
+      onSaved?.(id);
+      // Remove the save form, draft preview, and all image-flow views.
+      for (let i = 0; i < batchDepth + 2 + extraViews; i++) pop();
+      push(<EntryView id={id} changed={changed} />);
+      return true;
+    }
+    setSaved(id);
+    return false;
   };
+  const done = (id: string) => finishSave(id, 0);
+  const doneFromPlacement = (id: string) => finishSave(id, 1);
   const preview = [
     `# ${safe(draft.title || "Untitled Grammar Draft")}`,
     draft.aliases && `**Search Aliases:** ${safe(draft.aliases)}`,
@@ -1874,7 +1887,7 @@ function DraftReview({
                       document: draftDocument(draft),
                     }}
                     changed={changed}
-                    onDraftSaved={done}
+                    onDraftSaved={doneFromPlacement}
                   />
                 }
               />
@@ -1901,6 +1914,7 @@ function DraftReview({
                     original={original}
                     changed={changed}
                     onSaved={onSaved}
+                    batchDepth={batchDepth ? batchDepth + 2 : 0}
                   />
                 }
               />
@@ -1956,7 +1970,7 @@ function DraftMerge({
   id: string;
   draft: Draft;
   changed: Refresh;
-  onDraftSaved: (id: string) => void;
+  onDraftSaved: (id: string) => boolean;
 }) {
   const { data, isLoading } = usePromise(
     (key: string) => store.entry(key),

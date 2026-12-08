@@ -22,6 +22,29 @@ test("image settings map to provider-specific options without sending incompatib
     { maxOutputTokens: 8000, thinkingConfig: { thinkingLevel: "LOW" } },
   );
   assert.ok(!thinkingChoices(config).includes("minimal"));
+  const deepseek: AIConfig = {
+    provider: "deepseek",
+    model: "deepseek-flash",
+    key: "",
+  };
+  assert.deepEqual(thinkingChoices(deepseek), [
+    "disabled",
+    "low",
+    "high",
+    "max",
+  ]);
+  assert.equal(
+    imagePreferences(deepseek, { thinking: "enabled" }).thinking,
+    "high",
+  );
+  assert.deepEqual(
+    imageParameters(deepseek, imagePreferences(deepseek, { thinking: "low" })),
+    {
+      max_tokens: 8000,
+      thinking: { type: "enabled" },
+      reasoning_effort: "low",
+    },
+  );
   assert.throws(() => imagePreferences(config, { maxTokens: 0 }));
   assert.deepEqual(
     imageParameters(

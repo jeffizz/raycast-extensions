@@ -11,11 +11,23 @@ import { useRef, useState } from "react";
 import { report, webdavConfig } from "../runtime";
 import {
   backupGrammarNow,
+  deleteGrammarBackupIndex,
   listGrammarBackups,
   restoreGrammarBackup,
 } from "./backup";
 
 const pageSize = 20;
+
+function backupSize(bytes: number | undefined) {
+  if (bytes === undefined) return "Size unavailable";
+  const kb = bytes / 1000;
+  const mb = kb > 1000;
+  return (
+    (mb ? kb / 1000 : kb).toLocaleString("en-CA", {
+      maximumFractionDigits: 2,
+    }) + (mb ? " MB" : " KB")
+  );
+}
 export function RemoteGrammarBackups() {
   const [page, setPage] = useState(0);
   const busy = useRef(false);
@@ -87,6 +99,37 @@ export function RemoteGrammarBackups() {
       {files.some((file) => file.name === "latest.json") && (
         <Action title="Restore Grammar Library" onAction={() => run(true)} />
       )}
+      {files.some((file) => file.name === "latest.json") && (
+        <Action
+          title="Delete Remote Grammar Backup Index"
+          style={Action.Style.Destructive}
+          onAction={async () => {
+            if (busy.current) return;
+            busy.current = true;
+            try {
+              if (
+                !(await confirmAlert({
+                  title: "Delete Remote Grammar Backup Index?",
+                  message:
+                    "Remove the latest restore point from WebDAV. Local notes and remote database and image files will stay. Automatic backup may publish a new restore point later.",
+                  primaryAction: { title: "Delete Backup Index" },
+                }))
+              )
+                return;
+              await deleteGrammarBackupIndex(webdavConfig());
+              await revalidate();
+              await showToast({
+                style: Toast.Style.Success,
+                title: "Grammar Backup Index Deleted",
+              });
+            } catch (error) {
+              await report(error);
+            } finally {
+              busy.current = false;
+            }
+          }}
+        />
+      )}
       {current > 0 && (
         <Action title="Previous Page" onAction={() => setPage(current - 1)} />
       )}
@@ -124,10 +167,7 @@ export function RemoteGrammarBackups() {
               subtitle={file.name}
               accessories={[
                 {
-                  text:
-                    file.size === undefined
-                      ? "Size unavailable"
-                      : file.size.toLocaleString("en-CA") + " bytes",
+                  text: backupSize(file.size),
                 },
               ]}
               actions={actions}

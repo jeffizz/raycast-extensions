@@ -1,3 +1,5 @@
+import { deepSeekReasoningParameters } from "./image-settings";
+
 export function deepSeekImagePayload(
   model: string,
   instruction: string,
@@ -23,7 +25,6 @@ export function deepSeekImagePayload(
       },
     ],
     response_format: { type: "json_object" },
-    thinking: { type: settings.thinking },
-    max_tokens: settings.maxTokens,
+    ...deepSeekReasoningParameters(settings),
   };
 }

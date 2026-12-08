@@ -63,6 +63,7 @@ import { restoreReadings } from "./ai/reading-backup";
 import { autoBackupReading, readingHistory } from "./ai/reading-runtime";
 import { RemoteReadingBackups } from "./ai/reading-backup-view";
 import { RemoteGrammarBackups } from "./grammar/backup-view";
+import { restoreGrammarBackup } from "./grammar/backup";
 import { RemoteWordChatBackups } from "./ai/word-chat-backup-view";
 import {
   autoBackupWordChats,
@@ -325,6 +326,32 @@ export default function Dashboard() {
                   ? "Analysis History Restore Incomplete"
                   : "Analysis History Restore Complete",
                 message: `Imported: ${result.restored}. Skipped: ${result.skipped}. Failed: ${result.failed}.`,
+              });
+            });
+          }}
+        />
+      </ActionPanel.Section>
+      <ActionPanel.Section title="Grammar Library">
+        <Action
+          title="Restore Grammar Library"
+          icon={Icon.Download}
+          onAction={async () => {
+            if (
+              busy ||
+              !(await confirmAlert({
+                title: "Restore Grammar Library from WebDAV?",
+                message:
+                  "Download and verify the latest grammar backup and retained source images. Restore only into an empty local grammar library.",
+                primaryAction: { title: "Restore Grammar Library" },
+              }))
+            )
+              return;
+            await run(async () => {
+              const count = await restoreGrammarBackup(webdavConfig());
+              await showToast({
+                style: Toast.Style.Success,
+                title: "Grammar Library Restored",
+                message: `Restored ${count} source images.`,
               });
             });
           }}

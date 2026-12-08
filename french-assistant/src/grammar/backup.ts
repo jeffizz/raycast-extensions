@@ -274,6 +274,29 @@ function exclusive<T>(job: () => Promise<T>) {
   return result;
 }
 
+export function deleteGrammarBackupIndex(config: BackupConfig) {
+  return exclusive(async () => {
+    const current = await remoteIndex(config);
+    if (!current) throw Error("No remote grammar backup index exists.");
+    if (!current.etag)
+      throw Error(
+        "WebDAV did not supply a strong ETag. The backup was not deleted.",
+      );
+    const response = await requestWebDAV(config, folder + index, {
+      method: "DELETE",
+      headers: { "If-Match": current.etag },
+    });
+    await response.body?.cancel();
+    if (response.status === 412)
+      throw Error("The backup changed. Refresh and try again.");
+    if (!response.ok)
+      throw Error(
+        `Could not delete the grammar backup index (HTTP ${response.status}).`,
+      );
+    await LocalStorage.removeItem(trackingKey(config));
+  });
+}
+
 export function backupGrammarNow() {
   return exclusive(() => backup(webdavConfig()));
 }

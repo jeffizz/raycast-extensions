@@ -61,7 +61,7 @@ export function ImageParametersForm({
       }
     >
       <Form.Description
-        text={`${config.model} · Settings are remembered for this model. Available thinking values depend on the model; use Default if the provider rejects a setting.`}
+        text={`${config.model} · Settings are remembered for this model. Available reasoning values depend on the model; use Default if the provider rejects a setting.`}
       />
       {!cli && (
         <Form.TextField
@@ -72,7 +72,7 @@ export function ImageParametersForm({
       )}
       <Form.Dropdown
         id="thinking"
-        title="Thinking"
+        title="Reasoning"
         defaultValue={saved.thinking}
       >
         {thinkingChoices(config).map((value) => (
@@ -83,7 +83,7 @@ export function ImageParametersForm({
               value === "default"
                 ? "Provider Default"
                 : value.startsWith("budget:")
-                  ? value.slice(7) + " Thinking Tokens"
+                  ? value.slice(7) + " Reasoning Tokens"
                   : value[0].toUpperCase() + value.slice(1)
             }
           />
