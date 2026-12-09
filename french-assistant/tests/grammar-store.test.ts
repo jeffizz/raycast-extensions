@@ -21,7 +21,7 @@ const note = (title: string, category: string | null = null) => ({
   ...content,
   title,
   aliases: "",
-  category,
+  categories: category ? [category] : [],
 });
 async function fixture(t: TestContext) {
   const path = await mkdtemp(join(tmpdir(), "grammar-note-"));
@@ -149,8 +149,8 @@ test("notes index titles aliases and body content and keep links when moved", as
     tags: [" A1-01 ", "语法"],
   });
   await db.bindReading("reading", id);
-  await db.moveEntry(id, category);
-  assert.equal((await db.entry(id)).category, category);
+  await db.setEntryCategories(id, [category]);
+  assert.deepEqual((await db.entry(id)).categories, [category]);
   for (const term of ["副代词", "alias", "j'en ai deja trois", "quantite"])
     assert.equal((await db.search(term, undefined))[0].id, id);
   assert.deepEqual((await db.search("", category))[0].tags, ["A1-01", "语法"]);
@@ -207,12 +207,12 @@ test("manual ordering persists across pages and does not override search rank", 
   const ids = [];
   for (let i = 0; i <= PAGE; i++)
     ids.push(await db.saveEntry(note("Note " + String(i).padStart(2, "0"), b)));
-  assert.equal(await db.moveSibling("entry", ids[PAGE - 1], 1), 1);
+  assert.equal(await db.moveSibling("entry", ids[PAGE - 1], 1, b), 1);
   assert.equal(
     (await new GrammarStore(db.directory).search("", b, 1))[0].id,
     ids[PAGE - 1],
   );
-  assert.equal(await db.moveSibling("entry", ids[PAGE - 1], 1), undefined);
+  assert.equal(await db.moveSibling("entry", ids[PAGE - 1], 1, b), undefined);
   assert.equal((await db.search("Note", b))[PAGE - 1].id, ids[PAGE - 1]);
   assert.equal((await db.hierarchy(b)).at(-1)?.title, "Note " + (PAGE - 1));
   await db.link(ids[0], ids[1]);
@@ -286,4 +286,67 @@ test("hierarchy is bounded and starts in the selected category", async (t) => {
       (row) => row.kind === "entry" && row.depth === 0,
     ),
   );
+});
+
+test("single-category SQLite backups restore membership and ordering", async (t) => {
+  const source = await fixture(t);
+  const target = await fixture(t);
+  const category = await source.saveCategory("Pronouns", null);
+  const first = await source.saveEntry(note("Alphabetically later", category));
+  const second = await source.saveEntry(note("A", category));
+  await source.moveSibling("entry", first, -1, category);
+  const snapshot = join(source.directory, "old-schema.sqlite");
+  await source.exportBackup(snapshot);
+  await sqlite(
+    snapshot,
+    `
+    ALTER TABLE entry ADD COLUMN category TEXT REFERENCES category(id);
+    UPDATE entry SET category=(SELECT category FROM entry_category WHERE entry=entry.id);
+    INSERT INTO grammar_order(kind,id,position)
+      SELECT 'entry',entry,position FROM entry_category WHERE position IS NOT NULL;
+    DROP TABLE entry_category;
+  `,
+  );
+  await target.restoreBackup(snapshot);
+  assert.deepEqual((await target.entry(first)).categories, [category]);
+  assert.deepEqual(
+    (await target.search("", category)).map((r) => r.id),
+    [first, second],
+  );
+});
+
+test("one note has independent category order and one global search result", async (t) => {
+  const db = await fixture(t);
+  const categories = await Promise.all(
+    Array.from({ length: 6 }, (_, i) => db.saveCategory("Category " + i, null)),
+  );
+  const [a, b] = categories;
+  const first = await db.saveEntry({ ...note("Tout"), categories: [a, b] });
+  const second = await db.saveEntry({ ...note("Autre"), categories: [a, b] });
+  assert.deepEqual(
+    (await db.search("Tout", undefined)).map((r) => r.id),
+    [first],
+  );
+  assert.deepEqual(await db.search("", null), []);
+  await db.moveSibling("entry", first, -1, a);
+  assert.deepEqual(
+    (await db.search("", a)).map((r) => r.id),
+    [first, second],
+  );
+  assert.deepEqual(
+    (await db.search("", b)).map((r) => r.id),
+    [second, first],
+  );
+  assert.equal(
+    (await db.hierarchy(a)).some((r) => r.title === "Tout"),
+    true,
+  );
+  await assert.rejects(db.setEntryCategories(first, categories), /up to five/);
+  assert.equal((await db.entry(first)).categories.length, 2);
+  await db.setEntryCategories(first, [a, b]);
+  assert.equal((await db.search("", a))[0].id, first);
+  await db.removeEntryCategory(first, a);
+  assert.deepEqual((await db.entry(first)).categories, [b]);
+  await db.removeEntryCategory(first, b);
+  assert.equal((await db.search("", null))[0].id, first);
 });

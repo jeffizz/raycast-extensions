@@ -44,7 +44,7 @@ test("a reconstructed SQLite snapshot restores edits, deletions, and reading lin
   const draft = {
     title: "Pronouns",
     aliases: "",
-    category,
+    categories: [category],
     image: "",
     source: "",
     tags: ["A1"],

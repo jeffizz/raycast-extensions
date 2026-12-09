@@ -51,7 +51,7 @@ export async function suggestPlacement(
   const preferred = new Set([...matched].map((id) => entryIDs.get(id)));
   const rowFor = (e: Entry, aliases: string) => [
     entryIDs.get(e.id)!,
-    e.category ? (categoryIDs.get(e.category) ?? null) : null,
+    e.categories.flatMap((id) => categoryIDs.get(id) ?? []),
     e.title,
     aliases,
   ];
@@ -63,7 +63,7 @@ export async function suggestPlacement(
       outline: draft.document?.blocks.map((b) => b.title).filter(Boolean),
     },
     categoryColumns: ["id", "parent", "name"],
-    entryColumns: ["id", "category", "title", "aliases"],
+    entryColumns: ["id", "categories", "title", "aliases"],
     categories: sentCategories,
   };
   const packet = (rows: unknown[], partial: boolean) =>

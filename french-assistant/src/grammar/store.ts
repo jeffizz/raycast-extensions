@@ -10,7 +10,7 @@ export type Entry = {
   id: string;
   title: string;
   aliases: string;
-  category: string | null;
+  categories: string[];
 };
 export type NoteContent = {
   document: GrammarDocument;
@@ -51,7 +51,7 @@ function field(value: string, max: number, required = false) {
 
 const siblings = {
   category: { parent: "parent", fallback: "n.name,n.id" },
-  entry: { parent: "category", fallback: "n.title,n.id" },
+  entry: { parent: "", fallback: "n.title,n.id" },
 } as const;
 export type GrammarOrderKind = keyof typeof siblings;
 
@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS category(
 CREATE UNIQUE INDEX IF NOT EXISTS category_name ON category(ifnull(parent,''),name COLLATE NOCASE);
 CREATE TABLE IF NOT EXISTS entry(
  id TEXT PRIMARY KEY, title TEXT NOT NULL, aliases TEXT NOT NULL,
- category TEXT REFERENCES category(id), key TEXT NOT NULL,
+ key TEXT NOT NULL,
  document TEXT NOT NULL CHECK(json_valid(document)),
  image TEXT NOT NULL, source TEXT NOT NULL, search_text TEXT NOT NULL, search_key TEXT NOT NULL,
  tags TEXT NOT NULL CHECK(json_valid(tags) AND json_type(tags)='array' AND json_array_length(tags)<=3)
@@ -105,9 +105,16 @@ CREATE TRIGGER IF NOT EXISTS category_order_on_move AFTER UPDATE OF parent ON ca
  WHEN OLD.parent IS NOT NEW.parent BEGIN
   DELETE FROM grammar_order WHERE kind='category' AND id=NEW.id;
  END;
-CREATE TRIGGER IF NOT EXISTS entry_order_on_move AFTER UPDATE OF category ON entry
- WHEN OLD.category IS NOT NEW.category BEGIN
-  DELETE FROM grammar_order WHERE kind='entry' AND id=NEW.id;
+CREATE TABLE IF NOT EXISTS entry_category(
+ entry TEXT NOT NULL REFERENCES entry(id) ON DELETE CASCADE,
+ category TEXT NOT NULL REFERENCES category(id), position INTEGER,
+ PRIMARY KEY(entry,category)
+);
+CREATE INDEX IF NOT EXISTS entry_category_scope ON entry_category(category,position);
+CREATE TRIGGER IF NOT EXISTS entry_category_limit BEFORE INSERT ON entry_category
+ WHEN NOT EXISTS(SELECT 1 FROM entry_category WHERE entry=NEW.entry AND category=NEW.category)
+ AND (SELECT count(*) FROM entry_category WHERE entry=NEW.entry)>=5 BEGIN
+  SELECT raise(ABORT,'Choose up to five categories.');
  END;
 CREATE TABLE IF NOT EXISTS grammar_image_import(
  entry TEXT NOT NULL REFERENCES entry(id) ON DELETE CASCADE,
@@ -155,6 +162,33 @@ DROP TABLE section;
 DELETE FROM grammar_order WHERE kind='section';
 `;
 
+const migrateCategories = `
+INSERT INTO entry_category(entry,category,position)
+ SELECT e.id,e.category,o.position FROM entry e
+ LEFT JOIN grammar_order o ON o.kind='entry' AND o.id=e.id WHERE e.category IS NOT NULL;
+DELETE FROM grammar_order WHERE kind='entry' AND id IN (SELECT entry FROM entry_category);
+DROP TRIGGER IF EXISTS entry_order_on_move;
+ALTER TABLE entry DROP COLUMN category;
+`;
+
+export const MAX_NOTE_CATEGORIES = 5;
+const memberships = (alias: string) =>
+  `(SELECT json_group_array(category) FROM (SELECT category FROM entry_category WHERE entry=${alias}.id ORDER BY category))`;
+const inScope = (alias: string, scope: string | null | undefined) =>
+  scope === undefined
+    ? "1"
+    : `${scope === null ? "NOT " : ""}EXISTS(SELECT 1 FROM entry_category WHERE entry=${alias}.id${scope === null ? "" : " AND category=" + sql(scope)})`;
+
+function updateMemberships(id: string, categories: string[]) {
+  const values = [...new Set(categories)].map(sql);
+  if (values.length > MAX_NOTE_CATEGORIES)
+    throw Error("Choose up to five categories.");
+  const key = sql(id);
+  return `DELETE FROM entry_category WHERE entry=${key} ${values.length ? "AND category NOT IN (" + values.join(",") + ")" : ""};
+  ${values.map((c) => `INSERT INTO entry_category(entry,category) VALUES(${key},${c}) ON CONFLICT DO NOTHING;`).join("\n")}
+  ${values.length ? `DELETE FROM grammar_order WHERE kind='entry' AND id=${key};` : ""}`;
+}
+
 export class GrammarStore {
   readonly path: string;
   private ready?: Promise<void>;
@@ -168,10 +202,14 @@ export class GrammarStore {
         this.path,
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='section';",
       );
+      const oldCategory = await sqlite(
+        this.path,
+        "SELECT 1 FROM pragma_table_info('entry') WHERE name='category';",
+      );
       try {
         await sqlite(
           this.path,
-          `PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; BEGIN IMMEDIATE; ${legacy.trim() ? migrate : ""} ${schema} COMMIT;`,
+          `PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; BEGIN IMMEDIATE; ${legacy.trim() ? migrate : ""} ${schema} ${oldCategory.trim() ? migrateCategories : ""} COMMIT;`,
         );
       } catch (error) {
         if (
@@ -207,6 +245,11 @@ export class GrammarStore {
       throw Error("Restore requires an empty local grammar library.");
   }
   async restoreBackup(path: string) {
+    const oldCategory = await sqlite(
+      path,
+      "SELECT 1 FROM pragma_table_info('entry') WHERE name='category';",
+      true,
+    );
     try {
       await this.run(`
       PRAGMA trusted_schema=OFF;
@@ -215,9 +258,18 @@ export class GrammarStore {
       CREATE TEMP TABLE restore_guard(empty_library INTEGER CHECK(empty_library=1));
       INSERT INTO restore_guard SELECT NOT EXISTS(SELECT 1 FROM main.entry) AND NOT EXISTS(SELECT 1 FROM main.category);
       INSERT INTO main.category(id,name,parent) SELECT id,name,parent FROM backup.category;
-      INSERT INTO main.entry(id,title,aliases,category,key,document,image,source,search_text,search_key,tags)
-        SELECT id,title,aliases,category,key,document,image,source,search_text,search_key,tags FROM backup.entry;
+      INSERT INTO main.entry(id,title,aliases,key,document,image,source,search_text,search_key,tags)
+        SELECT id,title,aliases,key,document,image,source,search_text,search_key,tags FROM backup.entry;
       INSERT INTO main.grammar_order(kind,id,position) SELECT kind,id,position FROM backup.grammar_order;
+      ${
+        oldCategory.trim()
+          ? `
+        INSERT INTO main.entry_category(entry,category,position)
+        SELECT e.id,e.category,o.position FROM backup.entry e LEFT JOIN backup.grammar_order o ON o.kind='entry' AND o.id=e.id WHERE e.category IS NOT NULL;
+        DELETE FROM main.grammar_order WHERE kind='entry' AND id IN (SELECT entry FROM main.entry_category);
+      `
+          : "INSERT INTO main.entry_category(entry,category,position) SELECT entry,category,position FROM backup.entry_category;"
+      }
       INSERT INTO main.grammar_image_import(entry,hash,image) SELECT entry,hash,image FROM backup.grammar_image_import;
       INSERT INTO main.related(a,b) SELECT a,b FROM backup.related;
       INSERT INTO main.reading_link(key,entry) SELECT key,entry FROM backup.reading_link;
@@ -231,7 +283,30 @@ export class GrammarStore {
   private async rows<T>(query: string, signal?: AbortSignal): Promise<T[]> {
     return JSON.parse((await this.run(query, signal)) || "[]") as T[];
   }
-  async moveSibling(kind: GrammarOrderKind, id: string, step: -1 | 1) {
+  async moveSibling(
+    kind: GrammarOrderKind,
+    id: string,
+    step: -1 | 1,
+    scope: string | null = null,
+  ) {
+    if (kind === "entry" && scope !== null) {
+      const key = sql(id),
+        category = sql(scope);
+      const [row] = await this.rows<{ position: number }>(`
+        BEGIN IMMEDIATE;
+        WITH ranked AS MATERIALIZED (
+          SELECT n.id, row_number() OVER (ORDER BY m.position IS NULL,m.position,n.title,n.id) AS position
+          FROM entry_category m JOIN entry n ON n.id=m.entry WHERE m.category=${category}
+        ), pair AS MATERIALIZED (
+          SELECT a.id AS picked,b.id AS neighbour,a.position AS first,b.position AS second
+          FROM ranked a JOIN ranked b ON b.position=a.position+${step} WHERE a.id=${key}
+        )
+        UPDATE entry_category AS m SET position=CASE m.entry WHEN p.picked THEN p.second WHEN p.neighbour THEN p.first ELSE r.position END
+        FROM ranked r CROSS JOIN pair p WHERE m.category=${category} AND m.entry=r.id;
+        SELECT position FROM entry_category WHERE changes()>0 AND entry=${key} AND category=${category};
+        COMMIT;`);
+      return row ? Math.floor((row.position - 1) / PAGE) : undefined;
+    }
     const { parent } = siblings[kind];
     const key = sql(id);
     const [row] = await this.rows<{ position: number }>(`
@@ -239,8 +314,11 @@ export class GrammarStore {
       WITH ranked AS MATERIALIZED (
         SELECT n.id, row_number() OVER (ORDER BY ${siblingOrder(kind)}) AS position
         FROM ${kind} n ${joinOrder(kind)}
-        WHERE EXISTS (SELECT 1 FROM ${kind} selected
-          WHERE selected.id=${key} AND n.${parent} IS selected.${parent})
+        WHERE ${
+          kind === "entry"
+            ? inScope("n", null)
+            : `EXISTS (SELECT 1 FROM category selected WHERE selected.id=${key} AND n.${parent} IS selected.${parent})`
+        }
       ), pair AS (
         SELECT a.id AS picked, b.id AS neighbour, a.position AS first, b.position AS second
         FROM ranked a JOIN ranked b ON b.position=a.position+${step}
@@ -274,9 +352,10 @@ export class GrammarStore {
           '0'||printf('%020d',row_number() OVER (PARTITION BY n.parent ORDER BY ${siblingOrder("category")}))
           FROM category n ${joinOrder("category")}
         UNION ALL
-        SELECT 'e'||n.id, 'c'||n.category, n.title, 'entry',
-          '1'||printf('%020d',row_number() OVER (PARTITION BY n.category ORDER BY ${siblingOrder("entry")}))
-          FROM entry n ${joinOrder("entry")}
+        SELECT 'e'||n.id, 'c'||m.category, n.title, 'entry',
+          '1'||printf('%020d',row_number() OVER (PARTITION BY m.category ORDER BY
+             coalesce(m.position,o.position) IS NULL, coalesce(m.position,o.position),n.title,n.id))
+          FROM entry n LEFT JOIN entry_category m ON m.entry=n.id ${joinOrder("entry")}
       ),
       tree(id,title,kind,depth,path) AS (
         SELECT id,title,kind,0,sort_key FROM nodes WHERE parent IS ${parent === null ? "NULL" : sql("c" + parent)}
@@ -293,15 +372,20 @@ export class GrammarStore {
     return this.rows<Category>("SELECT * FROM category ORDER BY id LIMIT 501;");
   }
   placementEntries(offset: number) {
-    return this.rows<Entry>(
-      `SELECT id,title,aliases,category FROM entry ORDER BY id LIMIT 32 OFFSET ${offset};`,
+    return this.rows<Omit<Entry, "categories"> & { categories: string }>(
+      `SELECT id,title,aliases,${memberships("n")} AS categories FROM entry n ORDER BY id LIMIT 32 OFFSET ${offset};`,
+    ).then((rows) =>
+      rows.map((row) => ({
+        ...row,
+        categories: JSON.parse(row.categories) as string[],
+      })),
     );
   }
   categoryOptions() {
     return this.rows<Category>(`WITH RECURSIVE tree(id,name,parent) AS (
       SELECT id,name,parent FROM category WHERE parent IS NULL UNION ALL
       SELECT c.id,tree.name || ' › ' || c.name,c.parent FROM category c JOIN tree ON c.parent=tree.id
-    ) SELECT * FROM tree ORDER BY name LIMIT 128;`);
+    ) SELECT * FROM tree ORDER BY name;`);
   }
   async saveCategory(
     name: string,
@@ -331,10 +415,8 @@ export class GrammarStore {
     signal?: AbortSignal,
   ) {
     const key = searchKey(query.slice(0, 250));
-    const where =
-      scope === undefined
-        ? "1"
-        : `e.category IS ${scope ? sql(scope) : "NULL"}`;
+    const where = inScope("e", scope);
+    const scoped = typeof scope === "string";
     const q = sql(key);
     const limit = `LIMIT ${PAGE + 1} OFFSET ${page * PAGE}`;
     return this.rows<Omit<Hit, "tags"> & { tags: string }>(
@@ -347,30 +429,37 @@ export class GrammarStore {
       ORDER BY CASE WHEN instr(char(10)||e.key||char(10),char(10)||${q}||char(10))>0 THEN 0
         WHEN instr(e.key,${q})>0 THEN 1 ELSE 2 END,e.title,e.id ${limit};`
         : `
-      SELECT n.id,n.title,n.tags,NULL AS snippet FROM entry n ${joinOrder("entry")}
-      WHERE ${scope === undefined ? "1" : `n.category IS ${scope ? sql(scope) : "NULL"}`}
+      SELECT n.id,n.title,n.tags,NULL AS snippet FROM entry n ${scoped ? `JOIN entry_category o ON o.entry=n.id AND o.category=${sql(scope)}` : joinOrder("entry")}
+      WHERE ${scoped ? "1" : inScope("n", scope)}
       ORDER BY ${scope === undefined ? siblings.entry.fallback : siblingOrder("entry")} ${limit};`,
       signal,
     ).then((rows) => rows.map(readTags));
   }
   async entry(id: string) {
     const [row] = await this.rows<
-      Omit<GrammarNote, "document" | "tags"> & {
+      Omit<GrammarNote, "document" | "tags" | "categories"> & {
+        categories: string;
         document: string;
         tags: string;
       }
     >(
-      `SELECT id,title,aliases,category,image,source,document,tags FROM entry WHERE id=${sql(id)};`,
+      `SELECT id,title,aliases,${memberships("n")} AS categories,image,source,document,tags FROM entry n WHERE id=${sql(id)};`,
     );
     if (!row) throw Error("Grammar note not found.");
     return {
       ...readTags(row),
+      categories: JSON.parse(row.categories) as string[],
       document: parseDocument(JSON.parse(row.document)),
     };
   }
-  moveEntry(id: string, category: string | null) {
+  async setEntryCategories(id: string, categories: string[]) {
     return this.run(
-      `UPDATE entry SET category=${category ? sql(category) : "NULL"} WHERE id=${sql(id)};`,
+      `BEGIN IMMEDIATE; ${updateMemberships(id, categories)} COMMIT;`,
+    );
+  }
+  removeEntryCategory(id: string, category: string) {
+    return this.run(
+      `DELETE FROM entry_category WHERE entry=${sql(id)} AND category=${sql(category)};`,
     );
   }
   async saveEntry(v: Omit<Entry, "id"> & NoteWrite, id: string = randomUUID()) {
@@ -399,13 +488,14 @@ export class GrammarStore {
       throw Error("Invalid image reference.");
     const aliases = field(v.aliases, 600);
     await this.run(`BEGIN IMMEDIATE;
-      INSERT INTO entry(id,title,aliases,category,key,document,image,source,search_text,search_key,tags)
-      VALUES(${sql(id)},${sql(title)},${sql(aliases)},${v.category ? sql(v.category) : "NULL"},
+      INSERT INTO entry(id,title,aliases,key,document,image,source,search_text,search_key,tags)
+      VALUES(${sql(id)},${sql(title)},${sql(aliases)},
         ${sql([title, ...aliases.split(/[\n,]/)].map(searchKey).join("\n"))},${sql(JSON.stringify(document))},
         ${sql(v.image)},${sql(field(v.source, 250))},${sql(searchable)},${sql(searchKey(searchable))},${sql(serializeTags(v.tags))})
-      ON CONFLICT(id) DO UPDATE SET title=excluded.title, aliases=excluded.aliases, category=excluded.category,
+      ON CONFLICT(id) DO UPDATE SET title=excluded.title, aliases=excluded.aliases,
         key=excluded.key,document=excluded.document,image=excluded.image,source=excluded.source,
         search_text=excluded.search_text,search_key=excluded.search_key,tags=excluded.tags;
+      ${updateMemberships(id, v.categories)}
       ${v.sourceHash ? this.imageImportSQL(id, v.sourceHash, v.sourceImageFile ?? "") : ""} COMMIT;`);
     return id;
   }

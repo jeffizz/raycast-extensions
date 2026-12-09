@@ -54,6 +54,7 @@ import {
 import {
   GrammarStore,
   PAGE,
+  MAX_NOTE_CATEGORIES,
   type Category,
   type GrammarNote,
   type Hit,
@@ -197,11 +198,12 @@ function useGrammarOrdering(
     id: string,
     rowId: string,
     step: -1 | 1,
+    scope: string | null = null,
   ) => {
     if (running.current) return;
     running.current = true;
     try {
-      const destination = await store.moveSibling(kind, id, step);
+      const destination = await store.moveSibling(kind, id, step, scope);
       if (destination === undefined) return;
       scheduleGrammarBackup();
       setSelected(rowId);
@@ -411,9 +413,23 @@ function GrammarLibrary({
                     target={<EntryView id={h.id} changed={refresh} />}
                   />
                   <Action.Push
-                    title="Move to Category"
-                    target={<MoveEntryForm id={h.id} changed={refresh} />}
+                    title="Manage Categories"
+                    target={<ManageCategories id={h.id} changed={refresh} />}
                   />
+                  {current && !query.trim() && (
+                    <Action
+                      title="Remove from This Category"
+                      onAction={async () => {
+                        try {
+                          await store.removeEntryCategory(h.id, current.id);
+                          scheduleGrammarBackup();
+                          refresh();
+                        } catch (error) {
+                          await report(error);
+                        }
+                      }}
+                    />
+                  )}
                   <Action.Push
                     title="Edit Grammar Note"
                     target={<EditNoteById id={h.id} changed={refresh} />}
@@ -426,7 +442,13 @@ function GrammarLibrary({
                   {!query.trim() && (
                     <GrammarOrderActions
                       move={(step) =>
-                        ordering.move("entry", h.id, "hit:" + h.id, step)
+                        ordering.move(
+                          "entry",
+                          h.id,
+                          "hit:" + h.id,
+                          step,
+                          current?.id ?? null,
+                        )
                       }
                     />
                   )}
@@ -597,93 +619,74 @@ function draftDocument(draft?: Draft) {
   );
 }
 
-function MoveEntryForm({ id, changed }: { id: string; changed: Refresh }) {
+function NoteCategoryPicker({ initial }: { initial: string[] }) {
+  const { data, isLoading } = usePromise(() => store.categoryOptions(), [], {
+    onError: report,
+  });
+  if (!data)
+    return (
+      <Form.Description
+        text={isLoading ? "Loading categories…" : "Could not load categories."}
+      />
+    );
+  return (
+    <>
+      <Form.TagPicker id="categories" title="Categories" defaultValue={initial}>
+        {data?.map((c) => (
+          <Form.TagPicker.Item key={c.id} value={c.id} title={c.name} />
+        ))}
+      </Form.TagPicker>
+      <Form.Description
+        text={`Choose up to ${MAX_NOTE_CATEGORIES} categories. Leave empty to show the note at the top level.`}
+      />
+    </>
+  );
+}
+
+function ManageCategories({ id, changed }: { id: string; changed: Refresh }) {
   const { pop } = useNavigation();
-  const [scope, setScope] = useState<Category[]>([]);
-  const [page, setPage] = useState(0);
-  const busy = useRef(false);
-  const parent = scope.at(-1)?.id ?? null;
-  const { data, isLoading } = usePromise(
-    (category: string | null, p: number) => store.categories(category, p),
-    [parent, page],
+  const { data, isLoading, error } = usePromise(
+    (id: string) => store.entry(id),
+    [id],
     { onError: report },
   );
-  const navigate = (next: Category[]) => {
-    setPage(0);
-    setScope(next);
-  };
-  const move = async (category: string | null) => {
-    if (busy.current) return;
-    busy.current = true;
-    try {
-      await store.moveEntry(id, category);
-      scheduleGrammarBackup();
-      changed();
-      pop();
-    } catch (error) {
-      await report(error);
-    } finally {
-      busy.current = false;
-    }
-  };
-  const paging = (
-    <PageActions page={page} more={(data?.length ?? 0) > PAGE} set={setPage} />
-  );
-  return (
-    <List
-      navigationTitle={
-        "Move to Category · " +
-        (scope.map((x) => x.name).join(" › ") || "Top Level")
-      }
-      isLoading={isLoading}
-    >
-      <List.Item
-        title={parent ? "Move to This Category" : "Move to Top Level"}
-        actions={
-          <ActionPanel>
-            <Action
-              title="Move Grammar Note Here"
-              onAction={() => move(parent)}
-            />
-            {paging}
-          </ActionPanel>
-        }
+  const busy = useRef(false);
+  if (!data)
+    return (
+      <Detail
+        isLoading={isLoading}
+        markdown={error ? "Could not load the note." : ""}
       />
-      {parent && (
-        <List.Item
-          title="Parent Category"
-          icon={Icon.ArrowUp}
-          actions={
-            <ActionPanel>
-              <Action
-                title="Go to Parent Category"
-                onAction={() => navigate(scope.slice(0, -1))}
-              />
-            </ActionPanel>
-          }
-        />
-      )}
-      {data?.slice(0, PAGE).map((category) => (
-        <List.Item
-          key={category.id}
-          title={category.name}
-          icon={Icon.Folder}
-          actions={
-            <ActionPanel>
-              <Action
-                title="Open Category"
-                onAction={() => navigate([...scope, category])}
-              />
-              <Action
-                title="Move Grammar Note Here"
-                onAction={() => move(category.id)}
-              />
-              {paging}
-            </ActionPanel>
-          }
-        />
-      ))}
-    </List>
+    );
+  return (
+    <Form
+      navigationTitle="Manage Categories"
+      actions={
+        <ActionPanel>
+          <Action.SubmitForm
+            title="Save Categories"
+            onSubmit={async ({ categories }: { categories: string[] }) => {
+              if (busy.current) return;
+              busy.current = true;
+              try {
+                if (!Array.isArray(categories))
+                  throw Error("Categories are not ready.");
+                await store.setEntryCategories(id, categories);
+                scheduleGrammarBackup();
+                changed();
+                pop();
+              } catch (error) {
+                await report(error);
+              } finally {
+                busy.current = false;
+              }
+            }}
+          />
+        </ActionPanel>
+      }
+    >
+      <NoteCategoryPicker initial={data.categories} />
+    </Form>
   );
 }
 
@@ -691,7 +694,7 @@ const tagIds = ["tag1", "tag2", "tag3"] as const;
 type NoteFormValues = {
   title: string;
   aliases: string;
-  category: string;
+  categories: string[];
   keep?: boolean;
 } & Partial<Record<(typeof tagIds)[number], string>>;
 
@@ -780,6 +783,10 @@ function EntryForm({
             title="Save Grammar Note"
             onSubmit={async (v: NoteFormValues) => {
               if (busy) return;
+              if (!Array.isArray(v.categories)) {
+                await report(Error("Categories are not ready."));
+                return;
+              }
               if (!v.title.trim()) {
                 await report(Error("Enter a grammar note title."));
                 return;
@@ -793,7 +800,7 @@ function EntryForm({
                   {
                     title: v.title,
                     aliases: v.aliases ?? "",
-                    category: v.category || null,
+                    categories: v.categories,
                     document,
                     image: image || entry?.image || "",
                     source: draft?.source?.name ?? entry?.source ?? "",
@@ -841,10 +848,8 @@ function EntryForm({
         defaultValue={entry?.aliases ?? draft?.aliases}
         placeholder="Separate aliases with commas"
       />
-      <CategoryOptions
-        id="category"
-        title="Category"
-        initial={entry?.category ?? category}
+      <NoteCategoryPicker
+        initial={entry?.categories ?? (category ? [category] : [])}
       />
       {tagIds.map((id, index) => (
         <Form.TextField
