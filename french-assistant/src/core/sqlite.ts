@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { reorderedGroupName } from "./group-order";
-import { limitDailyQueue } from "./daily-limits";
+import { emptyDailyUsage, limitDailyQueue } from "./daily-limits";
 import { recordAnswer, type Question } from "./learning";
 import type { Grade } from "ts-fsrs";
 import {
@@ -16,6 +16,7 @@ import { join } from "node:path";
 import {
   emptyLibrary,
   Library,
+  type Mode,
   validateLibrary,
   now,
   uid,
@@ -209,7 +210,10 @@ export class Store {
     );
     return row?.backup ? { backup: JSON.parse(row.backup) } : undefined;
   }
-  async load(includeHistory = true, reviewsSince?: string): Promise<Library> {
+  async load(
+    includeHistory = true,
+    reviewsSince?: string | false,
+  ): Promise<Library> {
     await this.init();
     const raw = await sqlite(
       this.path,
@@ -217,7 +221,8 @@ export class Store {
       SELECT 'header' AS kind,value AS data FROM meta WHERE key='header'
       UNION ALL SELECT 'words',data FROM (SELECT data FROM words ORDER BY rowid)
       UNION ALL SELECT 'groups',data FROM groups_data
-      ${includeHistory ? `UNION ALL SELECT 'cards',data FROM cards UNION ALL SELECT 'reviews',data FROM reviews ${reviewsSince ? `WHERE at >= ${sql(reviewsSince)}` : ""}` : ""}; COMMIT;`,
+      ${includeHistory ? "UNION ALL SELECT 'cards',data FROM cards" : ""}
+      ${includeHistory && reviewsSince !== false ? `UNION ALL SELECT 'reviews',data FROM reviews ${reviewsSince ? `WHERE at >= ${sql(reviewsSince)}` : ""}` : ""}; COMMIT;`,
       true,
     );
     // Plain text rows avoid costly nested JSON aggregation inside the sqlite CLI.
@@ -235,6 +240,42 @@ export class Store {
       if (row.kind !== "header")
         lib[row.kind as "words"].push(JSON.parse(row.data));
     return lib;
+  }
+  async practiceDailyUsage(lib: Library, modes: Mode[], date = new Date()) {
+    await this.init();
+    const start = new Date(date);
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
+    const startAt = sql(start.toISOString());
+    const endAt = sql(end.toISOString());
+    const mode = "json_extract(data,'$.mode')";
+    const sense = `CASE WHEN ${mode}='gender' THEN COALESCE(json_extract(data,'$.senseId'),'undefined') ELSE '' END`;
+    // Classify today's distinct cards in SQLite without loading older review rows.
+    const rows: { mode: Mode; id: string; fresh: number }[] = JSON.parse(
+      (await sqlite(
+        this.path,
+        `WITH today AS (
+          SELECT DISTINCT word_id, ${mode} AS mode, ${sense} AS sense FROM reviews
+          WHERE at >= ${startAt} AND at < ${endAt} AND ${mode} IN (${modes.map(sql).join(",")})
+        )
+        SELECT mode, word_id || ':' || mode || CASE WHEN mode='gender' THEN ':' || sense ELSE '' END AS id,
+          NOT EXISTS (
+            SELECT 1 FROM reviews WHERE reviews.word_id=today.word_id AND at < ${startAt}
+            AND ${mode}=today.mode AND ${sense}=today.sense
+          ) AS fresh
+        FROM today;`,
+        true,
+      )) || "[]",
+    );
+    const usage = new Map(
+      modes.map((mode) => [mode, emptyDailyUsage(lib, mode)]),
+    );
+    for (const row of rows) {
+      const counts = usage.get(row.mode)!;
+      (row.fresh ? counts.newToday : counts.reviews).add(row.id);
+    }
+    return usage;
   }
   async save(
     next: Library,
@@ -906,44 +947,8 @@ export class Store {
       throw Error("Library changed. Reopen practice.");
     const mode = question.mode;
     if (!options.extraPractice && mode !== "copy") {
-      const start = new Date();
-      start.setHours(0, 0, 0, 0);
-      const end = new Date(start);
-      end.setDate(end.getDate() + 1);
-      const startAt = sql(start.toISOString());
-      const endAt = sql(end.toISOString());
-      const sense =
-        mode === "gender"
-          ? "COALESCE(json_extract(data,'$.senseId'),'undefined')"
-          : "''";
-      // Only today's distinct cards leave SQLite; historical rows classify them in place.
-      const rows: { id: string; fresh: number }[] = JSON.parse(
-        (await sqlite(
-          this.path,
-          `WITH today AS (
-            SELECT DISTINCT word_id, ${sense} AS sense FROM reviews
-            WHERE at >= ${startAt} AND at < ${endAt} AND json_extract(data,'$.mode')=${sql(mode)}
-          )
-          SELECT word_id || ${sql(":" + mode)}${mode === "gender" ? " || ':' || sense" : ""} AS id,
-            NOT EXISTS (
-              SELECT 1 FROM reviews
-              WHERE reviews.word_id=today.word_id AND at < ${startAt}
-              AND json_extract(data,'$.mode')=${sql(mode)} AND ${sense}=today.sense
-            ) AS fresh
-          FROM today;`,
-          true,
-        )) || "[]",
-      );
-      const settings = lib.settings?.practice?.[mode];
-      const usage = {
-        newToday: new Set<string>(),
-        reviews: new Set<string>(),
-        newLimit: settings?.dailyNew ?? 10,
-        reviewLimit: settings?.dailyReview ?? Infinity,
-      };
-      for (const row of rows)
-        (row.fresh ? usage.newToday : usage.reviews).add(row.id);
-      if (!limitDailyQueue(lib, mode, [question], start, usage).length)
+      const usage = (await this.practiceDailyUsage(lib, [mode])).get(mode)!;
+      if (!limitDailyQueue(lib, mode, [question], undefined, usage).length)
         throw Error(
           "Daily limit reached. Progress is preserved. Continue tomorrow, increase Daily Limits, or start All Included Words (Extra Practice).",
         );

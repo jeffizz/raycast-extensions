@@ -193,6 +193,8 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
   Preserve the existing small streak/reset semantics and do not double-count saved answers.
 - New sessions select the first question; resumed sessions use explicit Return to Current Question navigation.
   Do not reintroduce unreliable forced viewport restoration.
+- Daily usage classifies each card using its earlier same-mode ratings in SQLite. Practice Order → Random
+  shuffles new and review cards together within the daily limits when starting a session.
 - Overview and daily statistics derive from stored records. Do not introduce separate counters that drift
   from authoritative data without an explicit design.
 

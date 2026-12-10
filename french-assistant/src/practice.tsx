@@ -47,7 +47,11 @@ import {
   collectionWordIds,
 } from "./core/collections";
 import { useLocalStorage, usePromise } from "@raycast/utils";
-import { dailySummary, limitDailyQueue } from "./core/daily-limits";
+import {
+  dailySummary,
+  emptyDailyUsage,
+  limitDailyQueue,
+} from "./core/daily-limits";
 import { DailyLimits } from "./components/daily-limits";
 import {
   compactCopyQueue,
@@ -89,7 +93,7 @@ export default function Practice() {
   return <PracticeMenu />;
 }
 export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
-  const { lib, loading, refresh } = useLibrary(true, true),
+  const { lib, daily, loading, refresh } = useLibrary(true, true),
     { push } = useNavigation();
   const practiceWordIds = wordIds;
   const [all, setAll] = useState(false);
@@ -160,20 +164,20 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
             practiceWordIds,
             undefined,
           );
+          const order = orders[m.mode] ?? "scheduled";
+          const usage = daily?.get(m.mode) ?? emptyDailyUsage(lib, m.mode);
           const ordered =
-            m.mode === "copy"
+            m.mode === "copy" || order === "random"
               ? candidates
-              : orderRecallQuestions(
-                  candidates,
-                  lib,
-                  orders[m.mode] ?? "scheduled",
-                );
-          const queue = all ? ordered : limitDailyQueue(lib, m.mode, ordered);
+              : orderRecallQuestions(candidates, lib, order);
+          const queue = all
+            ? ordered
+            : limitDailyQueue(lib, m.mode, ordered, undefined, usage);
           const summary =
             m.mode === "copy"
               ? ""
               : "\n\n" +
-                dailySummary(lib, m.mode) +
+                dailySummary(usage) +
                 "\n\n**Due remaining in source:** " +
                 candidates.filter((q) => lib.cards.some((c) => c.id === q.id))
                   .length +
@@ -206,9 +210,27 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
                         });
                         return;
                       }
+                      let sessionQueue = queue;
+                      if (order === "random") {
+                        const shuffled = orderRecallQuestions(
+                          candidates,
+                          lib,
+                          order,
+                        );
+                        sessionQueue = all
+                          ? shuffled
+                          : limitDailyQueue(
+                              lib,
+                              m.mode,
+                              shuffled,
+                              undefined,
+                              usage,
+                              false,
+                            );
+                      }
                       push(
                         <PracticeSession
-                          queue={queue}
+                          queue={sessionQueue}
                           extraPractice={all}
                           library={lib}
                           collectionId={collectionId}
@@ -253,7 +275,7 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
                   />
                   {m.mode !== "copy" && (
                     <ActionPanel.Submenu
-                      title={`Practice Order: ${recallOrders.find((o) => o.value === (orders[m.mode] ?? "scheduled"))!.title}`}
+                      title={`Practice Order: ${recallOrders.find((o) => o.value === order)!.title}`}
                     >
                       {recallOrders.map((order) => (
                         <Action

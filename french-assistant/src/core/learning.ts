@@ -84,7 +84,6 @@ export function orderRecallQuestions(
   random = Math.random,
 ): Question[] {
   if (order === "scheduled") return [...queue];
-  const ranks = new Map(lib.words.map((w, i) => [w.id, i]));
   if (order === "random") {
     const result = [...queue];
     for (let i = result.length - 1; i > 0; i--) {
@@ -93,6 +92,7 @@ export function orderRecallQuestions(
     }
     return result;
   }
+  const ranks = new Map(lib.words.map((w, i) => [w.id, i]));
   return [...queue].sort((a, b) =>
     order === "alphabetical"
       ? a.word.word.localeCompare(b.word.word, "fr")

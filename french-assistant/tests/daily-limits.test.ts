@@ -2,8 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { emptyLibrary, validateLibrary } from "../src/core/model";
 import { applyImport } from "../src/core/importer";
-import { questions, recordAnswer } from "../src/core/learning";
-import { dailyUsage, limitDailyQueue } from "../src/core/daily-limits";
+import {
+  orderRecallQuestions,
+  questions,
+  recordAnswer,
+} from "../src/core/learning";
+import {
+  dailySummary,
+  dailyUsage,
+  limitDailyQueue,
+} from "../src/core/daily-limits";
 import { Store } from "../src/core/sqlite";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -76,6 +84,32 @@ test("review-first order, independent caps, pause and repeated reviews", () => {
     15,
   );
 });
+test("random order can present a new card before reviews without exceeding daily caps", () => {
+  const lib = library();
+  const queue = questions(lib, "meaning", true);
+  const [fresh, old] = queue;
+  recordAnswer(lib, old, 3, "", true);
+  lib.reviews[0].at = new Date(2000, 0, 1).toISOString();
+  const admitted = limitDailyQueue(lib, "meaning", queue);
+  assert.equal(admitted[0].id, old.id);
+  const shuffled = orderRecallQuestions(
+    [old, ...queue.filter((q) => q !== old)],
+    lib,
+    "random",
+    () => 0,
+  );
+  const mixed = limitDailyQueue(
+    lib,
+    "meaning",
+    shuffled,
+    undefined,
+    undefined,
+    false,
+  );
+  assert.equal(mixed[0].id, fresh.id);
+  assert.equal(mixed.length, admitted.length);
+  assert.equal(mixed.filter((q) => q === old).length, 1);
+});
 test("targeted grading preserves limits, schedules and history without loading the library", async () => {
   const lib = library();
   const queue = questions(lib, "meaning", true);
@@ -125,6 +159,17 @@ test("targeted grading preserves limits, schedules and history without loading t
       });
     const copy = questions(lib, "copy", true)[0];
     await save(copy);
+    const practice = await db.load(true, false);
+    assert.deepEqual(practice.reviews, []);
+    const usage = (
+      await db.practiceDailyUsage(practice, ["meaning", "spelling"])
+    ).get("meaning")!;
+    assert.deepEqual([...usage.reviews], [old.id]);
+    assert.deepEqual([...usage.newToday], [fresh.id]);
+    assert.equal(
+      dailySummary(usage),
+      "**Today**\n\nNew: 1 / 1\n\nReview: 1 / 1",
+    );
     const actual = await db.load();
     assert.deepEqual(
       actual.reviews.find((r) => r.id === historicalReview.id),

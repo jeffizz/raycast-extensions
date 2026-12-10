@@ -89,27 +89,30 @@ export async function autoBackup() {
     for (const listener of backupListeners) listener();
   }
 }
-export function useLibrary(includeHistory = true, todayOnly = false) {
-  const [lib, setLib] = useState<Library>(emptyLibrary),
+export function useLibrary(includeHistory = true, practiceUsage = false) {
+  const [{ lib, daily }, setSnapshot] = useState<{
+      lib: Library;
+      daily?: Awaited<ReturnType<Store["practiceDailyUsage"]>>;
+    }>(() => ({ lib: emptyLibrary() })),
     [loading, setLoading] = useState(true);
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
       await loadIndicatorColors();
-      const start = new Date();
-      start.setHours(0, 0, 0, 0);
-      setLib(
-        await store.load(
-          includeHistory,
-          todayOnly ? start.toISOString() : undefined,
-        ),
+      const lib = await store.load(
+        includeHistory,
+        practiceUsage ? false : undefined,
       );
+      const daily = practiceUsage
+        ? await store.practiceDailyUsage(lib, ["meaning", "spelling", "gender"])
+        : undefined;
+      setSnapshot({ lib, daily });
     } catch (e) {
       await report(e);
     } finally {
       setLoading(false);
     }
-  }, [includeHistory, todayOnly]);
+  }, [includeHistory, practiceUsage]);
   useEffect(() => {
     void refresh().then(() => autoBackup());
   }, [refresh]);
@@ -123,5 +126,5 @@ export function useLibrary(includeHistory = true, todayOnly = false) {
       throw e;
     }
   };
-  return { lib, loading, refresh, mutate };
+  return { lib, daily, loading, refresh, mutate };
 }

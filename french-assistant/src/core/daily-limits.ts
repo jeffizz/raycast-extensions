@@ -19,9 +19,12 @@ export function dailyUsage(lib: Library, mode: Mode, date = new Date()) {
     [...reviewed].filter((id) => localDay(new Date(first.get(id)!)) === today),
   );
   const reviews = new Set([...reviewed].filter((id) => !newToday.has(id)));
+  return { ...emptyDailyUsage(lib, mode), newToday, reviews };
+}
+export function emptyDailyUsage(lib: Library, mode: Mode) {
   return {
-    newToday,
-    reviews,
+    newToday: new Set<string>(),
+    reviews: new Set<string>(),
     newLimit: lib.settings?.practice?.[mode]?.dailyNew ?? 10,
     reviewLimit: lib.settings?.practice?.[mode]?.dailyReview ?? Infinity,
   };
@@ -32,24 +35,24 @@ export function limitDailyQueue(
   queue: Question[],
   date = new Date(),
   precomputedUsage?: ReturnType<typeof dailyUsage>,
+  reviewFirst = true,
 ) {
   if (mode === "copy") return queue;
   const usage = precomputedUsage ?? dailyUsage(lib, mode, date);
   const cards = new Set(lib.cards.map((c) => c.id));
   let newLeft = Math.max(0, usage.newLimit - usage.newToday.size);
   let reviewLeft = Math.max(0, usage.reviewLimit - usage.reviews.size);
-  const review: Question[] = [],
-    fresh: Question[] = [];
+  const fresh: Question[] = [];
+  const review: Question[] = reviewFirst ? [] : fresh;
   for (const q of queue) {
     const isNew = !cards.has(q.id) || usage.newToday.has(q.id);
     if (isNew) {
       if (usage.newToday.has(q.id) || newLeft-- > 0) fresh.push(q);
     } else if (usage.reviews.has(q.id) || reviewLeft-- > 0) review.push(q);
   }
-  return [...review, ...fresh];
+  return reviewFirst ? [...review, ...fresh] : fresh;
 }
-export function dailySummary(lib: Library, mode: Mode) {
-  const u = dailyUsage(lib, mode);
+export function dailySummary(u: ReturnType<typeof dailyUsage>) {
   return (
     "**Today**\n\nNew: " +
     u.newToday.size +
