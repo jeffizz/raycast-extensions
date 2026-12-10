@@ -24,17 +24,19 @@ export function ImageParametersForm({
   saved,
   save,
   generate,
+  navigationTitle = "Grammar Image Parameters",
 }: {
   config: AIConfig;
   saved: ImageSettings;
   save: (settings: ImageSettings) => Promise<void>;
   generate: (settings: ImageSettings) => void;
+  navigationTitle?: string;
 }) {
   const { pop } = useNavigation();
   const cli = imageConnection(config) === "codex";
   return (
     <Form
-      navigationTitle="Grammar Image Parameters"
+      navigationTitle={navigationTitle}
       actions={
         <ActionPanel>
           <Action.SubmitForm
@@ -51,7 +53,7 @@ export function ImageParametersForm({
               } catch (e) {
                 await showToast({
                   style: Toast.Style.Failure,
-                  title: "Image Parameters",
+                  title: navigationTitle,
                   message: e instanceof Error ? e.message : String(e),
                 });
               }

@@ -13,13 +13,10 @@ import {
   useNavigation,
 } from "@raycast/api";
 import { useLocalStorage, usePromise } from "@raycast/utils";
-import {
-  displayExampleTranslations,
-  exampleMarkdown,
-} from "./grammar/presentation";
+import { displayExampleTranslations } from "./grammar/presentation";
 import { legacyDocument, outline, renderDocument } from "./grammar/document";
 import { ContentEditor, JSONEditor } from "./grammar/content-editor";
-import { suggestPlacement } from "./grammar/placement";
+import { GrammarTaxonomy } from "./grammar/taxonomy";
 import { ImageExchangeView, ImageParametersForm } from "./grammar/image-views";
 import {
   imageConnection,
@@ -305,12 +302,16 @@ function GrammarLibrary({
             target={<HierarchyView category={current} />}
           />
           <Action.Push
+            title="Plan Grammar Library Organization"
+            target={<GrammarTaxonomy />}
+          />
+          <Action.Push
             title="Generate from Image"
             icon={Icon.Image}
             target={<ImageForm changed={refresh} />}
           />
           <Action.Push
-            title="Process Image Batch"
+            title="Generate from Image (Batch)"
             icon={Icon.Image}
             target={<ImageBatch changed={refresh} session={imageBatch} />}
           />
@@ -368,6 +369,7 @@ function GrammarLibrary({
             key={c.id}
             id={"category:" + c.id}
             title={c.name}
+            subtitle={String(c.entryCount ?? 0)}
             icon={Icon.Folder}
             actions={
               <ActionPanel>
@@ -398,7 +400,12 @@ function GrammarLibrary({
           title={h.title}
           subtitle={subtitle(h.snippet)}
           icon={Icon.Document}
-          accessories={h.tags.map((tag) => ({ tag }))}
+          accessories={[
+            ...h.tags.map((tag) => ({ tag })),
+            ...(h.hasImage
+              ? [{ icon: Icon.Image, tooltip: "Retained source image" }]
+              : []),
+          ]}
           actions={
             <ActionPanel>
               {selection ? (
@@ -415,6 +422,10 @@ function GrammarLibrary({
                   <Action.Push
                     title="Manage Categories"
                     target={<ManageCategories id={h.id} changed={refresh} />}
+                  />
+                  <Action.Push
+                    title="Suggest Categories with AI"
+                    target={<GrammarTaxonomy id={h.id} />}
                   />
                   {current && !query.trim() && (
                     <Action
@@ -1067,7 +1078,19 @@ function useExampleVisibility() {
   };
 }
 
-function EntryView({ id, changed }: { id: string; changed: Refresh }) {
+function EntryView({
+  id,
+  changed,
+  returnToGrammarList,
+}: {
+  id: string;
+  changed: Refresh;
+  returnToGrammarList?: boolean;
+}) {
+  const { value: showUpdated, setValue: setShowUpdated } = useLocalStorage(
+    "grammar-show-updated-v1",
+    false,
+  );
   const { value: inline, setValue: setInline } = useLocalStorage(
     "grammar-inline-examples-v2",
     true,
@@ -1083,6 +1106,8 @@ function EntryView({ id, changed }: { id: string; changed: Refresh }) {
   const markdown = data
     ? [
         `# ${safe(data.title)}`,
+        showUpdated &&
+          `Last updated: ${data.updatedAt ? new Date(data.updatedAt).toLocaleString("en-CA") : "Unknown"}`,
         displayExampleTranslations(
           renderDocument(data.document, inline ?? true, visibility.display),
           visibility.display.translations,
@@ -1100,6 +1125,7 @@ function EntryView({ id, changed }: { id: string; changed: Refresh }) {
       actions={
         data && (
           <ActionPanel>
+            {returnToGrammarList && <BackToGrammarList />}
             {sourceURL && (
               <Action.Open
                 title="Open Source Image"
@@ -1154,6 +1180,14 @@ function EntryView({ id, changed }: { id: string; changed: Refresh }) {
                 inline ? "Show Examples Together" : "Show Examples with Rules"
               }
               onAction={() => setInline(!(inline ?? true))}
+            />
+            <Action.Push
+              title="Suggest Categories with AI"
+              target={<GrammarTaxonomy id={id} />}
+            />
+            <Action
+              title={showUpdated ? "Hide Last Updated" : "Show Last Updated"}
+              onAction={() => setShowUpdated(!showUpdated)}
             />
             {visibility.actions}
           </ActionPanel>
@@ -1286,7 +1320,7 @@ function ImageBatch({
   if (!rows)
     return (
       <Form
-        navigationTitle="Process Image Batch"
+        navigationTitle="Generate from Image (Batch)"
         isLoading={busy}
         actions={
           <ActionPanel>
@@ -1643,20 +1677,70 @@ function ImageForm({
   );
 }
 
-export function GenerateReadingGrammar({ text }: { text: string }) {
-  const [drafts, setDrafts] = useState<GrammarDraft[]>();
+export function GenerateReadingGrammar({
+  text,
+  recordId,
+}: {
+  text: string;
+  recordId?: string;
+}) {
+  const scope = createHash("sha256")
+    .update(JSON.stringify([recordId ?? "", text]))
+    .digest("hex");
+  const cacheKey = "reading-grammar-drafts-v1:" + scope;
+  const linkKey = (title: string) =>
+    "reading-grammar:" +
+    createHash("sha256")
+      .update(
+        JSON.stringify([scope, title.normalize("NFKC").trim().toLowerCase()]),
+      )
+      .digest("hex");
+  const {
+    value: drafts,
+    setValue: setDrafts,
+    isLoading: loadingCache,
+  } = useLocalStorage<GrammarDraft[]>(cacheKey);
+  const { push } = useNavigation();
   const [busy, setBusy] = useState(false);
   const controller = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => controller.current?.abort(), []);
-  async function generateDrafts() {
+  const { data: matches, revalidate } = usePromise(
+    async (titles: string) => {
+      const items = JSON.parse(titles) as { title: string; aliases: string }[];
+      const links = await store.readingLinks(
+        items.map((item) => linkKey(item.title)),
+      );
+      return Promise.all(
+        items.map(async ({ title, aliases }) => {
+          const linked = links.find((link) => link.key === linkKey(title));
+          const found = new Map<string, string>();
+          for (const term of [title, ...aliases.split(/[,，\n]/)]
+            .map((value) => value.trim())
+            .filter(Boolean)
+            .slice(0, 5))
+            for (const hit of (await store.search(term, undefined)).slice(0, 4))
+              if (hit.id !== linked?.entry) found.set(hit.id, hit.title);
+          return { linked, found: [...found].slice(0, 5) };
+        }),
+      );
+    },
+    [
+      JSON.stringify(
+        (drafts ?? []).map(({ title, aliases }) => ({ title, aliases })),
+      ),
+    ],
+    { onError: report },
+  );
+
+  async function generateDrafts(config: AIConfig, settings: ImageSettings) {
     if (controller.current) return;
     const job = new AbortController();
     controller.current = job;
     setBusy(true);
     try {
-      const items = await draftFromReading(text, job.signal);
+      const items = await draftFromReading(text, job.signal, config, settings);
       job.signal.throwIfAborted();
-      if (items) setDrafts(items);
+      if (items) await setDrafts(items);
     } catch (e) {
       if (!job.signal.aborted) await report(e);
     } finally {
@@ -1664,60 +1748,201 @@ export function GenerateReadingGrammar({ text }: { text: string }) {
       if (!job.signal.aborted) setBusy(false);
     }
   }
+  async function choose() {
+    if (controller.current || loadingCache) return;
+    try {
+      const active = await getConfig().catch(getCodexConfig);
+      push(
+        <ReanalysisModelPicker
+          grammar
+          active={active}
+          onChoose={async (config) => {
+            try {
+              const key =
+                "reading-grammar-parameters-v1:" +
+                JSON.stringify([imageConnection(config), config.model]);
+              const raw = await LocalStorage.getItem<string>(key);
+              const saved = imagePreferences(
+                config,
+                raw ? JSON.parse(raw) : undefined,
+              );
+              push(
+                <ImageParametersForm
+                  navigationTitle="Reading Grammar Parameters"
+                  config={config}
+                  saved={saved}
+                  save={(settings) =>
+                    LocalStorage.setItem(key, JSON.stringify(settings))
+                  }
+                  generate={(settings) => void generateDrafts(config, settings)}
+                />,
+              );
+            } catch (error) {
+              await report(error);
+            }
+          }}
+        />,
+      );
+    } catch (error) {
+      await report(error);
+    }
+  }
   const request = (
     <Action
-      title={drafts ? "Generate Again" : "Send Excerpt for Grammar Drafts"}
+      title={drafts ? "Regenerate Grammar Drafts" : "Choose Model and Generate"}
       icon={Icon.Stars}
-      onAction={generateDrafts}
+      onAction={choose}
+    />
+  );
+  const possible = new Map<string, { title: string; topics: Set<string> }>();
+  const saved = new Map<string, string>();
+  drafts?.forEach((draft, index) => {
+    const related = matches?.[index];
+    if (related?.linked) saved.set(related.linked.entry, related.linked.title);
+    for (const [id, title] of related?.found ?? []) {
+      const match = possible.get(id) ?? { title, topics: new Set<string>() };
+      match.topics.add(draft.title);
+      possible.set(id, match);
+    }
+  });
+  for (const id of saved.keys()) possible.delete(id);
+  const openNote = (id: string) => (
+    <Action.Push
+      title="Open Full Detail"
+      shortcut={grammarDetailShortcut}
+      target={<EntryView id={id} changed={revalidate} returnToGrammarList />}
     />
   );
   return (
     <List
-      navigationTitle="Generate Grammar Drafts"
-      isLoading={busy}
-      isShowingDetail={!!drafts?.length}
+      navigationTitle="Grammar from Original Text"
+      isLoading={busy || loadingCache}
       actions={<ActionPanel>{request}</ActionPanel>}
     >
-      {drafts?.map((draft, index) => (
-        <List.Item
-          key={index}
-          title={draft.title}
-          subtitle={draft.heading}
-          detail={
-            <List.Item.Detail
-              markdown={
-                safe(draft.body) +
-                "\n\n" +
-                displayExampleTranslations(
-                  safe(exampleMarkdown(draft.examples)),
-                  true,
-                )
+      <List.Section title="Grammar Drafts">
+        {drafts?.map((draft, index) => {
+          const review = (
+            <Action.Push
+              title="Review Grammar Draft"
+              target={
+                <DraftReview
+                  draft={draft}
+                  changed={revalidate}
+                  onSaved={(id) =>
+                    void store
+                      .bindReading(linkKey(draft.title), id)
+                      .then(() => {
+                        scheduleGrammarBackup();
+                        void revalidate();
+                      })
+                      .catch(report)
+                  }
+                />
               }
             />
-          }
-          actions={
-            <ActionPanel>
-              <Action.Push
-                title="Review Against Grammar Library"
-                target={<DraftReview draft={draft} changed={() => {}} />}
-              />
-              {request}
-            </ActionPanel>
-          }
-        />
-      ))}
+          );
+          return (
+            <List.Item
+              key={index}
+              title={draft.title}
+              icon={Icon.Document}
+              actions={
+                <ActionPanel>
+                  <Action.Push
+                    title="Open Full Detail"
+                    shortcut={grammarDetailShortcut}
+                    target={
+                      <ReadingGrammarDetail draft={draft} review={review} />
+                    }
+                  />
+                  {review}
+                  {request}
+                </ActionPanel>
+              }
+            />
+          );
+        })}
+      </List.Section>
+      <List.Section title="Saved Grammar Notes">
+        {[...saved].map(([id, title]) => (
+          <List.Item
+            key={id}
+            title={title}
+            icon={Icon.Document}
+            actions={
+              <ActionPanel>
+                {openNote(id)}
+                {request}
+              </ActionPanel>
+            }
+          />
+        ))}
+      </List.Section>
+      <List.Section title="Possible Local Matches">
+        {[...possible].map(([id, { title, topics }]) => (
+          <List.Item
+            key={id}
+            title={title}
+            subtitle={subtitle([...topics].join(", "))}
+            icon={Icon.MagnifyingGlass}
+            actions={
+              <ActionPanel>
+                {openNote(id)}
+                {request}
+              </ActionPanel>
+            }
+          />
+        ))}
+      </List.Section>
       <List.EmptyView
         title={
           drafts ? "No Grammar Drafts Returned" : "Generate Grammar Drafts"
         }
-        description={
-          drafts
-            ? "The model found no reusable grammar points in this excerpt."
-            : "Make a separate AI request for grammar notes. The existing reading analysis will remain unchanged."
-        }
+        description="Analyze the original excerpt separately. The existing reading analysis will not change."
         actions={<ActionPanel>{request}</ActionPanel>}
       />
     </List>
+  );
+}
+
+const grammarDetailShortcut: NonNullable<
+  React.ComponentProps<typeof Action>["shortcut"]
+> = { modifiers: ["cmd"], key: "d" };
+
+function BackToGrammarList() {
+  const { pop } = useNavigation();
+  return (
+    <Action
+      title="Back to Grammar List"
+      shortcut={grammarDetailShortcut}
+      onAction={pop}
+    />
+  );
+}
+
+function ReadingGrammarDetail({
+  draft,
+  review,
+}: {
+  draft: GrammarDraft;
+  review: React.ReactNode;
+}) {
+  const visibility = useExampleVisibility();
+  return (
+    <Detail
+      navigationTitle={draft.title}
+      markdown={displayExampleTranslations(
+        renderDocument(draftDocument(draft), true, visibility.display),
+        visibility.display.translations,
+      )}
+      actions={
+        <ActionPanel>
+          {review}
+          <BackToGrammarList />
+          {visibility.actions}
+        </ActionPanel>
+      }
+    />
   );
 }
 
@@ -1741,73 +1966,6 @@ function DraftReview({
   const visibility = useExampleVisibility();
   const [saved, setSaved] = useState<string>();
   const { push, pop } = useNavigation();
-  const running = useRef<AbortController | undefined>(undefined);
-  const [placing, setPlacing] = useState(false);
-  useEffect(() => () => running.current?.abort(), []);
-  async function place() {
-    if (running.current) return;
-    const job = new AbortController();
-    running.current = job;
-    setPlacing(true);
-    try {
-      const result = await suggestPlacement(store, draft, job.signal);
-      job.signal.throwIfAborted();
-      if (result)
-        push(
-          <Detail
-            navigationTitle="Suggested Grammar Placement"
-            markdown={[
-              result.entry
-                ? "Review a merge into **" + safe(result.entry.title) + "**"
-                : result.kind === "entry"
-                  ? "Create an entry in **" +
-                    safe(result.category?.name ?? "Top Level") +
-                    "**"
-                  : "**No confident suggestion**",
-              safe(result.reason),
-              result.truncated && "The request used a reduced catalog.",
-            ]
-              .filter(Boolean)
-              .join("\n\n")}
-            actions={
-              <ActionPanel>
-                {result.entry && (
-                  <Action.Push
-                    title="Review Merge into Existing Note"
-                    target={
-                      <DraftMerge
-                        id={result.entry.id}
-                        draft={draft}
-                        changed={changed}
-                        onDraftSaved={done}
-                      />
-                    }
-                  />
-                )}
-                {result.kind === "entry" && (
-                  <Action.Push
-                    title="Review as New Note"
-                    target={
-                      <EntryForm
-                        category={result.category?.id}
-                        draft={draft}
-                        changed={changed}
-                        onDraftSaved={doneFromPlacement}
-                      />
-                    }
-                  />
-                )}
-              </ActionPanel>
-            }
-          />,
-        );
-    } catch (e) {
-      if (!job.signal.aborted) await report(e);
-    } finally {
-      running.current = undefined;
-      if (!job.signal.aborted) setPlacing(false);
-    }
-  }
   const { data, isLoading } = usePromise(
     async (title: string, aliases: string) => {
       const terms = [
@@ -1830,8 +1988,8 @@ function DraftReview({
   );
   const finishSave = (id: string, extraViews: number) => {
     draft.source = undefined;
+    onSaved?.(id);
     if (batchDepth > 0) {
-      onSaved?.(id);
       // Remove the save form, draft preview, and all image-flow views.
       for (let i = 0; i < batchDepth + 2 + extraViews; i++) pop();
       push(<EntryView id={id} changed={changed} />);
@@ -1841,7 +1999,6 @@ function DraftReview({
     return false;
   };
   const done = (id: string) => finishSave(id, 0);
-  const doneFromPlacement = (id: string) => finishSave(id, 1);
   const preview = [
     `# ${safe(draft.title || "Untitled Grammar Draft")}`,
     draft.aliases && `**Search Aliases:** ${safe(draft.aliases)}`,
@@ -1871,7 +2028,7 @@ function DraftReview({
     <List
       navigationTitle="Review Grammar Draft"
       isShowingDetail
-      isLoading={isLoading || placing}
+      isLoading={isLoading}
     >
       <List.Item
         title="Draft Preview"
@@ -1892,7 +2049,7 @@ function DraftReview({
                       document: draftDocument(draft),
                     }}
                     changed={changed}
-                    onDraftSaved={doneFromPlacement}
+                    onDraftSaved={done}
                   />
                 }
               />
@@ -1903,7 +2060,10 @@ function DraftReview({
                 target={<EntryView id={original.id} changed={changed} />}
               />
             )}
-            <Action title="Suggest Placement" onAction={place} />
+            <Action.Push
+              title="Suggest Categories with AI"
+              target={<GrammarTaxonomy draft={draft} />}
+            />
             {imageExchange && (
               <Action.Push
                 title="View Image Request Details"

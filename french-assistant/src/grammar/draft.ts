@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { open } from "node:fs/promises";
 import { basename } from "node:path";
 import { promisify } from "node:util";
-import { generate, getConfig, type AIConfig } from "../ai/client";
+import { generate, type AIConfig } from "../ai/client";
 import { inspectReadingInput } from "../ai/reading-analysis";
 import {
   imageGrammarInstruction as instruction,
@@ -70,10 +70,14 @@ export async function inspectSource(
   return { bytes, extension, name };
 }
 
-export async function draftFromReading(text: string, signal: AbortSignal) {
+export async function draftFromReading(
+  text: string,
+  signal: AbortSignal,
+  config: AIConfig,
+  settings: ImageSettings,
+) {
   const input = inspectReadingInput(text);
   if (!input.sentences) throw Error(input.error);
-  const config = await getConfig();
   const provider =
     config.connection === "codex" ? "Codex CLI" : providers[config.provider];
   if (
@@ -90,11 +94,17 @@ export async function draftFromReading(text: string, signal: AbortSignal) {
     "reading-grammar",
     JSON.stringify({ text }),
     signal,
+    false,
+    false,
+    settings,
   );
   signal.throwIfAborted();
-  return result.items.flatMap((item) =>
-    item.grammarDraft ? [item.grammarDraft] : [],
-  );
+  return result.items.flatMap(({ grammarDraft }) => {
+    if (!grammarDraft) return [];
+    if (!grammarDraft.document)
+      throw Error("The model did not return a structured grammar document.");
+    return [grammarDraft];
+  });
 }
 
 export async function draftFromImage(

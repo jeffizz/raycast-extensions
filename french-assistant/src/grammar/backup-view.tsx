@@ -12,9 +12,7 @@ import { report, webdavConfig } from "../runtime";
 import {
   backupGrammarNow,
   cleanLegacyGrammarSnapshots,
-  deleteGrammarBackupIndex,
   listGrammarBackups,
-  restoreGrammarBackup,
 } from "./backup";
 
 const pageSize = 20;
@@ -39,45 +37,17 @@ export function RemoteGrammarBackups() {
     [],
     { abortable },
   );
-  async function run(restore: boolean, snapshot?: string) {
+  async function run() {
     if (busy.current) return;
     busy.current = true;
     try {
-      if (
-        restore &&
-        !(await confirmAlert({
-          title: "Restore Grammar Library?",
-          message: snapshot
-            ? "Restore this full snapshot without subsequent increments into an empty grammar library."
-            : "Download and verify the latest grammar backup and its source images. Restore only into an empty local grammar library.",
-          primaryAction: { title: "Restore Grammar Library" },
-        }))
-      )
-        return;
-      const toast = await showToast({
-        style: Toast.Style.Animated,
-        title: restore
-          ? "Restoring Grammar Library"
-          : "Backing Up Grammar Library",
+      const published = await backupGrammarNow();
+      await showToast({
+        title: published
+          ? "Grammar Backup Published"
+          : "No Grammar Backup Changes",
       });
-      try {
-        const result = restore
-          ? await restoreGrammarBackup(webdavConfig(), snapshot)
-          : await backupGrammarNow();
-        toast.style = Toast.Style.Success;
-        toast.title = restore
-          ? "Grammar Library Restored"
-          : result
-            ? "Grammar Backup Published"
-            : "No Grammar Backup Changes";
-        if (restore) toast.message = `Restored ${result} source images.`;
-        setPage(0);
-        await revalidate();
-      } catch (error) {
-        toast.style = Toast.Style.Failure;
-        toast.title = "Grammar Backup Operation Failed";
-        toast.message = error instanceof Error ? error.message : String(error);
-      }
+      await revalidate();
     } catch (error) {
       await report(error);
     } finally {
@@ -91,7 +61,7 @@ export function RemoteGrammarBackups() {
     page,
     Math.max(0, Math.ceil(files.length / pageSize) - 1),
   );
-  const actions = (snapshot?: string) => (
+  const actions = () => (
     <ActionPanel>
       <Action
         title={images ? "Browse SQLite and Increments" : "Browse Source Images"}
@@ -100,12 +70,6 @@ export function RemoteGrammarBackups() {
           setImages(!images);
         }}
       />
-      {snapshot && (
-        <Action
-          title="Restore This Full Snapshot"
-          onAction={() => run(true, snapshot)}
-        />
-      )}
       {data?.some((file) => file.kind === "unindexed") && (
         <Action
           title="Delete Unindexed SQLite Backups"
@@ -123,11 +87,17 @@ export function RemoteGrammarBackups() {
                 }))
               )
                 return;
-              const result = await cleanLegacyGrammarSnapshots(webdavConfig());
+              const progress = await showToast({
+                style: Toast.Style.Animated,
+                title: "Checking Remote Grammar Backups",
+              });
+              const result = await cleanLegacyGrammarSnapshots(
+                webdavConfig(),
+              ).finally(() => progress.hide());
               await revalidate();
               await showToast({
                 title: "Grammar Backup Cleanup Complete",
-                message: `Deleted: ${result.removed}. Skipped: ${result.skipped}.`,
+                message: `Deleted: ${result.removed}. Skipped: ${result.skipped}.${result.reason ? " " + result.reason : ""}`,
               });
             } catch (error) {
               await report(error);
@@ -144,41 +114,7 @@ export function RemoteGrammarBackups() {
           void revalidate();
         }}
       />
-      <Action title="Backup Grammar Library Now" onAction={() => run(false)} />
-      {data?.some((file) => file.name === "latest.json") && (
-        <Action title="Restore Grammar Library" onAction={() => run(true)} />
-      )}
-      {data?.some((file) => file.name === "latest.json") && (
-        <Action
-          title="Delete Remote Grammar Backup Index"
-          style={Action.Style.Destructive}
-          onAction={async () => {
-            if (busy.current) return;
-            busy.current = true;
-            try {
-              if (
-                !(await confirmAlert({
-                  title: "Delete Remote Grammar Backup Index?",
-                  message:
-                    "Remove the latest restore point from WebDAV. Local notes and remote database and image files will stay. Automatic backup may publish a new restore point later.",
-                  primaryAction: { title: "Delete Backup Index" },
-                }))
-              )
-                return;
-              await deleteGrammarBackupIndex(webdavConfig());
-              await revalidate();
-              await showToast({
-                style: Toast.Style.Success,
-                title: "Grammar Backup Index Deleted",
-              });
-            } catch (error) {
-              await report(error);
-            } finally {
-              busy.current = false;
-            }
-          }}
-        />
-      )}
+      <Action title="Backup Grammar Library Now" onAction={run} />
       {current > 0 && (
         <Action title="Previous Page" onAction={() => setPage(current - 1)} />
       )}
@@ -222,9 +158,7 @@ export function RemoteGrammarBackups() {
                   text: backupSize(file.size),
                 },
               ]}
-              actions={actions(
-                file.kind === "retained" ? file.name : undefined,
-              )}
+              actions={actions()}
             />
           ))}
       </List.Section>

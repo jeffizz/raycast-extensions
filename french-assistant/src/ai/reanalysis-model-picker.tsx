@@ -23,11 +23,13 @@ export function ReanalysisModelPicker({
   active,
   onChoose,
   vision = false,
+  grammar = false,
   remembered,
 }: {
   active: AIConfig;
   onChoose: (config: AIConfig) => void;
   vision?: boolean;
+  grammar?: boolean;
   remembered?: ModelSelection;
 }) {
   const [provider, setProvider] = useState<Connection>(
@@ -92,6 +94,7 @@ export function ReanalysisModelPicker({
           rememberedModel ?? (switchedConnection ? "CLI default" : config.model)
         }
         vision={vision}
+        grammar={grammar}
         onChoose={onChoose}
         providerDropdown={dropdown}
       />
@@ -114,6 +117,7 @@ export function ReanalysisModelPicker({
       key={selected}
       config={rememberedModel ? { ...config, model: rememberedModel } : config}
       vision={vision}
+      grammar={grammar}
       onChoose={onChoose}
       providerDropdown={dropdown}
     />
@@ -121,7 +125,11 @@ export function ReanalysisModelPicker({
     <List
       isLoading={isLoading}
       navigationTitle={
-        vision ? "Choose Vision Model" : "Reanalyze Original Text"
+        vision
+          ? "Choose Vision Model"
+          : grammar
+            ? "Choose Grammar Model"
+            : "Reanalyze Original Text"
       }
       searchBarAccessory={dropdown}
     >
@@ -141,10 +149,12 @@ function ReanalysisCLI({
   onChoose,
   providerDropdown,
   vision,
+  grammar,
 }: {
   config: AIConfig;
   initialModel: string;
   vision: boolean;
+  grammar?: boolean;
   onChoose: (config: AIConfig) => void;
   providerDropdown?: List.Props["searchBarAccessory"];
 }) {
@@ -152,7 +162,9 @@ function ReanalysisCLI({
   const [custom, setCustom] = useState(false);
   const actionTitle = vision
     ? "Use This Model for Image"
-    : "Reanalyze with This Model";
+    : grammar
+      ? "Use This Model for Grammar"
+      : "Reanalyze with This Model";
   const submit = (model: string) => {
     pop();
     onChoose({ ...config, model });
@@ -254,8 +266,10 @@ function ReanalysisCatalog({
   onChoose,
   providerDropdown,
   vision,
+  grammar,
 }: {
   vision: boolean;
+  grammar?: boolean;
   config: AIConfig;
   onChoose: (config: AIConfig) => void;
   providerDropdown?: List.Props["searchBarAccessory"];
@@ -294,9 +308,13 @@ function ReanalysisCatalog({
       }
       provider={config.provider}
       initialModel={configured || undefined}
-      navigationTitle={`${vision ? "Choose Vision Model" : "Reanalyze Original Text"} · ${providers[config.provider]}`}
+      navigationTitle={`${vision ? "Choose Vision Model" : grammar ? "Choose Grammar Model" : "Reanalyze Original Text"} · ${providers[config.provider]}`}
       actionTitle={
-        vision ? "Use This Model for Image" : "Reanalyze with This Model"
+        vision
+          ? "Use This Model for Image"
+          : grammar
+            ? "Use This Model for Grammar"
+            : "Reanalyze with This Model"
       }
       isLoading={isLoading}
       searchBarAccessory={providerDropdown}

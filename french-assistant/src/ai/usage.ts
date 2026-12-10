@@ -95,6 +95,7 @@ export async function recordUsage(
           : task === "reading-grammar" ||
               task === "image-grammar" ||
               task === "grammar-placement" ||
+              task === "grammar-taxonomy" ||
               task === "grammar-revision"
             ? "grammar"
             : "basic";

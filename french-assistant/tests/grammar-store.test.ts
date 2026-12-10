@@ -350,3 +350,29 @@ test("one note has independent category order and one global search result", asy
   await db.removeEntryCategory(first, b);
   assert.equal((await db.search("", null))[0].id, first);
 });
+
+test("grammar lists report recursive distinct counts and source images, and restore update timestamps", async (t) => {
+  const db = await fixture(t);
+  const restored = await fixture(t);
+  const parent = await db.saveCategory("Parent", null);
+  const child = await db.saveCategory("Child", parent);
+  const id = await db.saveEntry({
+    ...note("Visible", parent),
+    image: "00000000-0000-4000-8000-000000000001.png",
+  });
+  await db.saveEntry(note("Nested", child));
+  await db.saveEntry({ ...note("Shared"), categories: [parent, child] });
+  assert.equal((await db.categories(null))[0].entryCount, 3);
+  assert.equal((await db.categories(parent))[0].entryCount, 2);
+  assert.equal(
+    (await db.search("", parent)).find((hit) => hit.id === id)?.hasImage,
+    1,
+  );
+  assert.equal((await db.search("Nested", undefined))[0].hasImage, 0);
+  const updated = (await db.entry(id)).updatedAt;
+  assert.ok(updated && Number.isFinite(Date.parse(updated)));
+  const snapshot = join(db.directory, "dated.sqlite");
+  await db.exportBackup(snapshot);
+  await restored.restoreBackup(snapshot);
+  assert.equal((await restored.entry(id)).updatedAt, updated);
+});

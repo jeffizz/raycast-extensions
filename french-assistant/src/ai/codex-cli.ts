@@ -84,7 +84,7 @@ export function codexArguments(
     directory,
     ...(model?.trim() ? ["--model", model.trim()] : []),
     ...(image ? [`--image=${image}`] : []),
-    ...(image && effort ? ["-c", `model_reasoning_effort="${effort}"`] : []),
+    ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []),
     ...config.flatMap((c) => ["-c", c]),
     "-",
   ];

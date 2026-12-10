@@ -523,29 +523,6 @@ function exclusive<T>(job: () => Promise<T>) {
   return result;
 }
 
-export function deleteGrammarBackupIndex(config: BackupConfig) {
-  return exclusive(async () => {
-    const current = await remoteIndex(config);
-    if (!current) throw Error("No remote grammar backup index exists.");
-    if (!current.etag)
-      throw Error(
-        "WebDAV did not supply a strong ETag. The backup was not deleted.",
-      );
-    const response = await requestWebDAV(config, folder + index, {
-      method: "DELETE",
-      headers: { "If-Match": current.etag },
-    });
-    await response.body?.cancel();
-    if (response.status === 412)
-      throw Error("The backup changed. Refresh and try again.");
-    if (!response.ok)
-      throw Error(
-        `Could not delete the grammar backup index (HTTP ${response.status}).`,
-      );
-    await LocalStorage.removeItem(trackingKey(config));
-  });
-}
-
 export function cleanLegacyGrammarSnapshots(config: BackupConfig) {
   return exclusive(() =>
     scoped(async (dir) => {
@@ -560,10 +537,15 @@ export function cleanLegacyGrammarSnapshots(config: BackupConfig) {
         (file) =>
           file.kind === "unindexed" &&
           file.name.endsWith(".sqlite") &&
-          !active.has(file.name) &&
-          Date.parse(file.modified ?? "") < fullAt,
+          !active.has(file.name),
       );
       const path = join(dir, "grammar.sqlite");
+      if (!candidates.length)
+        return {
+          removed: 0,
+          skipped: 0,
+          reason: "No unindexed SQLite files were found.",
+        };
       const currentBytes = await downloadDatabase(config, current.manifest);
       await writeFile(path, currentBytes, { mode: 0o600 });
       await verifyDatabase(path);
@@ -576,19 +558,36 @@ export function cleanLegacyGrammarSnapshots(config: BackupConfig) {
         await getBlob(config, sum + ".image", sum, imageLimit);
       let removed = 0;
       let skipped = 0;
+      const reasons = new Map<string, number>();
+      const skip = (reason: string) => {
+        skipped++;
+        reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+      };
       for (const file of candidates) {
         try {
           const sum = file.name.slice(0, 64);
           const response = await requestWebDAV(config, folder + file.name);
           const etag = response.headers.get("etag");
+          const modified = Date.parse(
+            response.headers.get("last-modified") ?? file.modified ?? "",
+          );
+          if (!Number.isFinite(modified) || modified >= fullAt) {
+            await response.body?.cancel();
+            skip("missing date or not older than baseline");
+            continue;
+          }
           if (!response.ok || !etag || !/^"[^"\\r\\n]*"$/.test(etag)) {
             await response.body?.cancel();
-            skipped++;
+            skip(
+              response.ok
+                ? "missing strong ETag"
+                : `WebDAV read HTTP ${response.status}`,
+            );
             continue;
           }
           const bytes = await limitedBody(response, dbLimit);
           if (hash(bytes) !== sum) {
-            skipped++;
+            skip("checksum mismatch");
             continue;
           }
           await writeFile(path, bytes, { mode: 0o600 });
@@ -601,12 +600,20 @@ export function cleanLegacyGrammarSnapshots(config: BackupConfig) {
           });
           await deleted.body?.cancel();
           if (deleted.ok) removed++;
-          else skipped++;
+          else skip(`WebDAV delete HTTP ${deleted.status}`);
         } catch {
-          skipped++;
+          skip("verification failed or active index changed");
         }
       }
-      return { removed, skipped };
+      return {
+        removed,
+        skipped,
+        reason: skipped
+          ? [...reasons]
+              .map(([reason, count]) => `${reason}: ${count}`)
+              .join("; ") + "."
+          : undefined,
+      };
     }),
   );
 }
@@ -644,23 +651,13 @@ export function scheduleGrammarBackup() {
   });
 }
 
-export function restoreGrammarBackup(config: BackupConfig, snapshot?: string) {
+export function restoreGrammarBackup(config: BackupConfig) {
   return exclusive(() =>
     scoped(async (dir) => {
       await grammarStore.requireEmptyForRestore();
       const remote = await remoteIndex(config);
       if (!remote) throw Error("No grammar backup is available to restore.");
-      const selected =
-        snapshot && remote.manifest.version === 2
-          ? remote.manifest.full.find(
-              (s) => s.database + ".sqlite" === snapshot,
-            )
-          : undefined;
-      if (snapshot && !selected)
-        throw Error("This snapshot is not in the retained backup index.");
-      const manifest: Manifest = selected
-        ? { version: 1, ...selected }
-        : remote.manifest;
+      const manifest = remote.manifest;
       const { images } = manifest;
       const path = join(dir, "grammar.sqlite");
       const bytes = await downloadDatabase(config, manifest);
@@ -721,10 +718,8 @@ export function restoreGrammarBackup(config: BackupConfig, snapshot?: string) {
       } finally {
         await rm(staging, { recursive: true, force: true }).catch(() => {});
       }
-      if (!snapshot) {
-        await LocalStorage.setItem(trackingKey(config), hash(remote.raw));
-        await cacheHead(config, bytes).catch(() => {});
-      }
+      await LocalStorage.setItem(trackingKey(config), hash(remote.raw));
+      await cacheHead(config, bytes).catch(() => {});
       return names.length;
     }),
   );

@@ -1,3 +1,4 @@
+import { imageParameters, type ImageSettings } from "../grammar/image-settings";
 import { LocalStorage, environment } from "@raycast/api";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile, readdir, stat, rm } from "node:fs/promises";
@@ -72,6 +73,7 @@ export async function generate(
   signal: AbortSignal,
   force = false,
   cacheOnly = false,
+  grammarSettings?: ImageSettings,
 ): Promise<AIResult> {
   if (
     config.connection !== "codex" &&
@@ -80,7 +82,7 @@ export async function generate(
     throw Error("API key and model are required.");
   if (
     input.length >
-    (task === "grammar-placement"
+    (task === "grammar-placement" || task === "grammar-taxonomy"
       ? 100000
       : task === "reading" || task === "grammar-revision"
         ? 26000
@@ -98,10 +100,21 @@ export async function generate(
     task !== "reading-grammar" &&
     task !== "image-grammar" &&
     task !== "grammar-placement" &&
+    task !== "grammar-taxonomy" &&
     task !== "grammar-revision" &&
     task !== "collocation-example" &&
     !quiz;
-  const tokens = quiz ? 192 : task === "reading" ? 6000 : 3000;
+  const tokens = quiz
+    ? 192
+    : task === "reading"
+      ? 6000
+      : task === "reading-grammar" || task === "grammar-taxonomy"
+        ? 8000
+        : 3000;
+  const params =
+    task === "reading-grammar" && grammarSettings
+      ? imageParameters(config, grammarSettings)
+      : undefined;
   const log = (
     provider: string,
     model: string,
@@ -177,6 +190,10 @@ export async function generate(
         signal,
         config.cliPath,
         config.model === "CLI default" ? undefined : config.model,
+        undefined,
+        (grammarSettings?.thinking === "default"
+          ? undefined
+          : grammarSettings?.thinking) as Parameters<typeof generateCodex>[6],
       );
     } catch (error) {
       await log("codex-cli", config.model);
@@ -224,6 +241,7 @@ export async function generate(
             generationConfig: {
               responseMimeType: "application/json",
               maxOutputTokens: tokens,
+              ...params,
             },
           }
         : {
@@ -233,13 +251,14 @@ export async function generate(
               { role: "user", content: input },
             ],
             response_format: { type: "json_object" },
-            ...vocabularyRequestOptions(config.provider),
+            ...(params ? {} : vocabularyRequestOptions(config.provider)),
             ...(config.provider === "openai"
               ? { max_completion_tokens: tokens }
               : { max_tokens: tokens }),
             ...(config.provider === "openrouter"
               ? { provider: { allow_fallbacks: false } }
               : {}),
+            ...params,
           },
     ),
   }).catch(async (error) => {

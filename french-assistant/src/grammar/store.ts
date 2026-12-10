@@ -5,7 +5,12 @@ import { sql, sqlite } from "../core/sqlite";
 
 import { outline, parseDocument, type GrammarDocument } from "./document";
 
-export type Category = { id: string; name: string; parent: string | null };
+export type Category = {
+  id: string;
+  name: string;
+  parent: string | null;
+  entryCount?: number;
+};
 export type Entry = {
   id: string;
   title: string;
@@ -18,7 +23,7 @@ export type NoteContent = {
   source: string;
   tags: string[];
 };
-export type GrammarNote = Entry & NoteContent;
+export type GrammarNote = Entry & NoteContent & { updatedAt?: string };
 type NoteWrite = NoteContent & {
   sourceHash?: string;
   sourceImageFile?: string;
@@ -28,6 +33,7 @@ export type Hit = {
   title: string;
   tags: string[];
   snippet: string | null;
+  hasImage?: number;
 };
 export type SourceMatch = Pick<Hit, "id" | "title" | "tags">;
 export const PAGE = 24;
@@ -96,6 +102,9 @@ CREATE TABLE IF NOT EXISTS entry(
  document TEXT NOT NULL CHECK(json_valid(document)),
  image TEXT NOT NULL, source TEXT NOT NULL, search_text TEXT NOT NULL, search_key TEXT NOT NULL,
  tags TEXT NOT NULL CHECK(json_valid(tags) AND json_type(tags)='array' AND json_array_length(tags)<=3)
+);
+CREATE TABLE IF NOT EXISTS entry_updated(
+ entry TEXT PRIMARY KEY REFERENCES entry(id) ON DELETE CASCADE, at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS grammar_order(
  kind TEXT NOT NULL, id TEXT NOT NULL, position INTEGER NOT NULL,
@@ -245,6 +254,11 @@ export class GrammarStore {
       throw Error("Restore requires an empty local grammar library.");
   }
   async restoreBackup(path: string) {
+    const timestamps = await sqlite(
+      path,
+      "SELECT 1 FROM sqlite_master WHERE name='entry_updated' AND type='table';",
+      true,
+    );
     const oldCategory = await sqlite(
       path,
       "SELECT 1 FROM pragma_table_info('entry') WHERE name='category';",
@@ -260,6 +274,7 @@ export class GrammarStore {
       INSERT INTO main.category(id,name,parent) SELECT id,name,parent FROM backup.category;
       INSERT INTO main.entry(id,title,aliases,key,document,image,source,search_text,search_key,tags)
         SELECT id,title,aliases,key,document,image,source,search_text,search_key,tags FROM backup.entry;
+      ${timestamps.trim() ? "INSERT INTO main.entry_updated(entry,at) SELECT entry,at FROM backup.entry_updated;" : ""}
       INSERT INTO main.grammar_order(kind,id,position) SELECT kind,id,position FROM backup.grammar_order;
       ${
         oldCategory.trim()
@@ -335,7 +350,7 @@ export class GrammarStore {
   }
   categories(parent: string | null, page = 0, signal?: AbortSignal) {
     return this.rows<Category>(
-      `SELECT n.* FROM category n ${joinOrder("category")} WHERE n.parent IS ${parent ? sql(parent) : "NULL"}
+      `SELECT n.*, (WITH RECURSIVE subtree(id) AS (SELECT n.id UNION SELECT c.id FROM category c JOIN subtree s ON c.parent=s.id) SELECT count(DISTINCT m.entry) FROM subtree s JOIN entry_category m ON m.category=s.id) AS entryCount FROM category n ${joinOrder("category")} WHERE n.parent IS ${parent ? sql(parent) : "NULL"}
       ORDER BY ${siblingOrder("category")} LIMIT ${PAGE + 1} OFFSET ${page * PAGE};`,
       signal,
     );
@@ -422,14 +437,14 @@ export class GrammarStore {
     return this.rows<Omit<Hit, "tags"> & { tags: string }>(
       key
         ? `
-      SELECT e.id,e.title,e.tags,
+      SELECT e.id,e.title,e.tags,e.image<>'' AS hasImage,
         CASE WHEN instr(e.key,${q})>0 THEN substr(e.aliases,1,320)
         ELSE substr(e.search_text,max(1,instr(e.search_key,${q})-25),240) END AS snippet
       FROM entry e WHERE ${where} AND (instr(e.key,${q})>0 OR instr(e.search_key,${q})>0)
       ORDER BY CASE WHEN instr(char(10)||e.key||char(10),char(10)||${q}||char(10))>0 THEN 0
         WHEN instr(e.key,${q})>0 THEN 1 ELSE 2 END,e.title,e.id ${limit};`
         : `
-      SELECT n.id,n.title,n.tags,NULL AS snippet FROM entry n ${scoped ? `JOIN entry_category o ON o.entry=n.id AND o.category=${sql(scope)}` : joinOrder("entry")}
+      SELECT n.id,n.title,n.tags,n.image<>'' AS hasImage,NULL AS snippet FROM entry n ${scoped ? `JOIN entry_category o ON o.entry=n.id AND o.category=${sql(scope)}` : joinOrder("entry")}
       WHERE ${scoped ? "1" : inScope("n", scope)}
       ORDER BY ${scope === undefined ? siblings.entry.fallback : siblingOrder("entry")} ${limit};`,
       signal,
@@ -443,7 +458,7 @@ export class GrammarStore {
         tags: string;
       }
     >(
-      `SELECT id,title,aliases,${memberships("n")} AS categories,image,source,document,tags FROM entry n WHERE id=${sql(id)};`,
+      `SELECT id,title,aliases,${memberships("n")} AS categories,image,source,document,tags,(SELECT at FROM entry_updated WHERE entry=n.id) AS updatedAt FROM entry n WHERE id=${sql(id)};`,
     );
     if (!row) throw Error("Grammar note not found.");
     return {
@@ -496,6 +511,7 @@ export class GrammarStore {
         key=excluded.key,document=excluded.document,image=excluded.image,source=excluded.source,
         search_text=excluded.search_text,search_key=excluded.search_key,tags=excluded.tags;
       ${updateMemberships(id, v.categories)}
+      INSERT INTO entry_updated VALUES(${sql(id)},${sql(new Date().toISOString())}) ON CONFLICT(entry) DO UPDATE SET at=excluded.at;
       ${v.sourceHash ? this.imageImportSQL(id, v.sourceHash, v.sourceImageFile ?? "") : ""} COMMIT;`);
     return id;
   }
