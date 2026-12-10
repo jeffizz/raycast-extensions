@@ -378,8 +378,7 @@ function GrammarLibrary({
           <List.Item
             key={c.id}
             id={"category:" + c.id}
-            title={c.name}
-            subtitle={`(${c.entryCount ?? 0})`}
+            title={`${c.name} (${c.entryCount ?? 0})`}
             icon={Icon.Folder}
             actions={
               <ActionPanel>
@@ -2007,7 +2006,7 @@ export function GenerateReadingGrammar({
 
 const grammarDetailShortcut: NonNullable<
   React.ComponentProps<typeof Action>["shortcut"]
-> = { modifiers: ["cmd"], key: "d" };
+> = { modifiers: ["cmd"], key: "h" };
 
 function ReturnToSplitView() {
   const { pop } = useNavigation();
