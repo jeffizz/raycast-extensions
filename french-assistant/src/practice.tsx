@@ -165,6 +165,9 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
             undefined,
           );
           const order = orders[m.mode] ?? "scheduled";
+          const orderTitle = recallOrders.find(
+            (option) => option.value === order,
+          )!.title;
           const usage = daily?.get(m.mode) ?? emptyDailyUsage(lib, m.mode);
           const ordered =
             m.mode === "copy" || order === "random"
@@ -176,7 +179,10 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
           const summary =
             m.mode === "copy"
               ? ""
-              : "\n\n" +
+              : (m.mode === "meaning"
+                  ? "\n\n**Practice Order:** " + orderTitle
+                  : "") +
+                "\n\n" +
                 dailySummary(usage) +
                 "\n\n**Due remaining in source:** " +
                 candidates.filter((q) => lib.cards.some((c) => c.id === q.id))
@@ -275,7 +281,7 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
                   />
                   {m.mode !== "copy" && (
                     <ActionPanel.Submenu
-                      title={`Practice Order: ${recallOrders.find((o) => o.value === order)!.title}`}
+                      title={`Practice Order: ${orderTitle}`}
                     >
                       {recallOrders.map((order) => (
                         <Action
