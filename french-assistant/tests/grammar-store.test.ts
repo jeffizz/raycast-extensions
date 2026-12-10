@@ -81,6 +81,17 @@ const oldData = `
  INSERT INTO grammar_image_import VALUES('s','${"a".repeat(64)}','');
 `;
 
+test("a cancelled grammar note read does not interfere with the next preview", async (t) => {
+  const db = await fixture(t);
+  await sqlite(db.path, legacy + oldData);
+  const controller = new AbortController();
+  const reason = new Error("Preview selection changed");
+  controller.abort(reason);
+
+  await assert.rejects(db.entry("e", controller.signal), reason);
+  assert.deepEqual((await db.entry("e")).document, content.document);
+});
+
 test("legacy single-section notes migrate in place with tags, images and reading links", async (t) => {
   const db = await fixture(t);
   await sqlite(

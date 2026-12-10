@@ -252,6 +252,7 @@ function GrammarLibrary({
 } = {}) {
   const imageBatch = useRef<BatchRow[] | undefined>(undefined);
   const [query, setQuery] = useState(initialSearch);
+  const [showPreview, setShowPreview] = useState(false);
   const [scope, setScope] = useState<Category[]>([]);
   const [page, setPage] = useState(0);
   const current = scope.at(-1);
@@ -273,10 +274,18 @@ function GrammarLibrary({
     [query, current?.id ?? null, page],
     { abortable, onError: report },
   );
-  const refresh: Refresh = () => {
-    void revalidate();
-  };
   const ordering = useGrammarOrdering(page, setPage, refresh);
+  const activeHit = showPreview
+    ? data?.hits
+        .slice(0, PAGE)
+        .find((hit) => "hit:" + hit.id === ordering.selected)
+    : undefined;
+  const preview = useGrammarEntry(activeHit?.id);
+
+  function refresh() {
+    void revalidate();
+    if (activeHit) void preview.revalidate();
+  }
   const move = (value: Category[]) => {
     ordering.setSelected(undefined);
     setPage(0);
@@ -334,6 +343,7 @@ function GrammarLibrary({
             ? "Search Grammar Library"
             : scope.map((c) => c.name).join(" › ") || "Grammar Library"
       }
+      isShowingDetail={showPreview}
       searchBarPlaceholder="Search titles, aliases, rules, or examples"
       searchText={query}
       selectedItemId={ordering.selected}
@@ -369,7 +379,7 @@ function GrammarLibrary({
             key={c.id}
             id={"category:" + c.id}
             title={c.name}
-            subtitle={String(c.entryCount ?? 0)}
+            subtitle={`(${c.entryCount ?? 0})`}
             icon={Icon.Folder}
             actions={
               <ActionPanel>
@@ -400,6 +410,14 @@ function GrammarLibrary({
           title={h.title}
           subtitle={subtitle(h.snippet)}
           icon={Icon.Document}
+          detail={
+            showPreview && activeHit?.id === h.id ? (
+              <List.Item.Detail
+                isLoading={preview.isLoading}
+                markdown={preview.markdown}
+              />
+            ) : undefined
+          }
           accessories={[
             ...h.tags.map((tag) => ({ tag })),
             ...(h.hasImage
@@ -415,9 +433,29 @@ function GrammarLibrary({
                 />
               ) : (
                 <>
+                  {!showPreview && (
+                    <Action
+                      title="Open Grammar Note"
+                      onAction={() => {
+                        ordering.setSelected("hit:" + h.id);
+                        setShowPreview(true);
+                      }}
+                    />
+                  )}
                   <Action.Push
-                    title="Open Grammar Note"
-                    target={<EntryView id={h.id} changed={refresh} />}
+                    title="Open Full Detail"
+                    shortcut={grammarDetailShortcut}
+                    target={
+                      <EntryView
+                        id={h.id}
+                        changed={refresh}
+                        returnToSplitView
+                      />
+                    }
+                    onPush={() => {
+                      ordering.setSelected("hit:" + h.id);
+                      setShowPreview(true);
+                    }}
                   />
                   <Action.Push
                     title="Manage Categories"
@@ -1078,15 +1116,8 @@ function useExampleVisibility() {
   };
 }
 
-function EntryView({
-  id,
-  changed,
-  returnToGrammarList,
-}: {
-  id: string;
-  changed: Refresh;
-  returnToGrammarList?: boolean;
-}) {
+function useGrammarEntry(id?: string) {
+  const abortable = useRef<AbortController | undefined>(undefined);
   const { value: showUpdated, setValue: setShowUpdated } = useLocalStorage(
     "grammar-show-updated-v1",
     false,
@@ -1097,19 +1128,23 @@ function EntryView({
   );
   const visibility = useExampleVisibility();
   const { data, isLoading, revalidate } = usePromise(
-    (key: string) => store.entry(key),
+    (key?: string) =>
+      key
+        ? store.entry(key, abortable.current?.signal)
+        : Promise.resolve(undefined),
     [id],
-    { onError: report },
+    { abortable, execute: Boolean(id), onError: report },
   );
-  const sourceURL = data?.image ? imageURL(data.image) : undefined;
+  const entry = data?.id === id ? data : undefined;
+  const sourceURL = entry?.image ? imageURL(entry.image) : undefined;
 
-  const markdown = data
+  const markdown = entry
     ? [
-        `# ${safe(data.title)}`,
+        `# ${safe(entry.title)}`,
         showUpdated &&
-          `Last updated: ${data.updatedAt ? new Date(data.updatedAt).toLocaleString("en-CA") : "Unknown"}`,
+          `Last updated: ${entry.updatedAt ? new Date(entry.updatedAt).toLocaleString("en-CA") : "Unknown"}`,
         displayExampleTranslations(
-          renderDocument(data.document, inline ?? true, visibility.display),
+          renderDocument(entry.document, inline ?? true, visibility.display),
           visibility.display.translations,
         ),
         sourceURL && `## Source Image\n\n![Source image](<${sourceURL}>)`,
@@ -1117,6 +1152,41 @@ function EntryView({
         .filter(Boolean)
         .join("\n\n")
     : "";
+  return {
+    data: entry,
+    sourceURL,
+    markdown,
+    isLoading,
+    revalidate,
+    inline,
+    setInline,
+    showUpdated,
+    setShowUpdated,
+    visibility,
+  };
+}
+
+function EntryView({
+  id,
+  changed,
+  returnToSplitView,
+}: {
+  id: string;
+  changed: Refresh;
+  returnToSplitView?: boolean;
+}) {
+  const {
+    data,
+    sourceURL,
+    markdown,
+    isLoading,
+    revalidate,
+    inline,
+    setInline,
+    showUpdated,
+    setShowUpdated,
+    visibility,
+  } = useGrammarEntry(id);
   return (
     <Detail
       navigationTitle={data?.title ?? "Grammar Note"}
@@ -1125,7 +1195,7 @@ function EntryView({
       actions={
         data && (
           <ActionPanel>
-            {returnToGrammarList && <BackToGrammarList />}
+            {returnToSplitView && <ReturnToSplitView />}
             {sourceURL && (
               <Action.Open
                 title="Open Source Image"
@@ -1806,16 +1876,33 @@ export function GenerateReadingGrammar({
     }
   });
   for (const id of saved.keys()) possible.delete(id);
+  const [selected, setSelected] = useState<string>();
+  const selectedNote = [...saved.keys(), ...possible.keys()].find(
+    (id) => "note:" + id === selected,
+  );
+  const note = useGrammarEntry(selectedNote);
+  const visibility = useExampleVisibility();
+  const noteDetail = (id: string) =>
+    id === selectedNote ? (
+      <List.Item.Detail isLoading={note.isLoading} markdown={note.markdown} />
+    ) : undefined;
+  const refreshNotes = () => {
+    void revalidate();
+    if (selectedNote) void note.revalidate();
+  };
   const openNote = (id: string) => (
     <Action.Push
       title="Open Full Detail"
       shortcut={grammarDetailShortcut}
-      target={<EntryView id={id} changed={revalidate} returnToGrammarList />}
+      target={<EntryView id={id} changed={refreshNotes} returnToSplitView />}
     />
   );
   return (
     <List
       navigationTitle="Grammar from Original Text"
+      isShowingDetail
+      selectedItemId={selected}
+      onSelectionChange={(id) => setSelected(id ?? undefined)}
       isLoading={busy || loadingCache}
       actions={<ActionPanel>{request}</ActionPanel>}
     >
@@ -1844,8 +1931,16 @@ export function GenerateReadingGrammar({
           return (
             <List.Item
               key={index}
+              id={"draft:" + index}
               title={draft.title}
               icon={Icon.Document}
+              detail={
+                (selected ?? "draft:0") === "draft:" + index ? (
+                  <List.Item.Detail
+                    markdown={readingDraftMarkdown(draft, visibility)}
+                  />
+                ) : undefined
+              }
               actions={
                 <ActionPanel>
                   <Action.Push
@@ -1856,6 +1951,7 @@ export function GenerateReadingGrammar({
                     }
                   />
                   {review}
+                  {visibility.actions}
                   {request}
                 </ActionPanel>
               }
@@ -1867,6 +1963,8 @@ export function GenerateReadingGrammar({
         {[...saved].map(([id, title]) => (
           <List.Item
             key={id}
+            id={"note:" + id}
+            detail={noteDetail(id)}
             title={title}
             icon={Icon.Document}
             actions={
@@ -1882,6 +1980,8 @@ export function GenerateReadingGrammar({
         {[...possible].map(([id, { title, topics }]) => (
           <List.Item
             key={id}
+            id={"note:" + id}
+            detail={noteDetail(id)}
             title={title}
             subtitle={subtitle([...topics].join(", "))}
             icon={Icon.MagnifyingGlass}
@@ -1909,14 +2009,24 @@ const grammarDetailShortcut: NonNullable<
   React.ComponentProps<typeof Action>["shortcut"]
 > = { modifiers: ["cmd"], key: "d" };
 
-function BackToGrammarList() {
+function ReturnToSplitView() {
   const { pop } = useNavigation();
   return (
     <Action
-      title="Back to Grammar List"
+      title="Return to Split View"
       shortcut={grammarDetailShortcut}
       onAction={pop}
     />
+  );
+}
+
+function readingDraftMarkdown(
+  draft: GrammarDraft,
+  visibility: ReturnType<typeof useExampleVisibility>,
+) {
+  return displayExampleTranslations(
+    renderDocument(draftDocument(draft), true, visibility.display),
+    visibility.display.translations,
   );
 }
 
@@ -1931,14 +2041,11 @@ function ReadingGrammarDetail({
   return (
     <Detail
       navigationTitle={draft.title}
-      markdown={displayExampleTranslations(
-        renderDocument(draftDocument(draft), true, visibility.display),
-        visibility.display.translations,
-      )}
+      markdown={readingDraftMarkdown(draft, visibility)}
       actions={
         <ActionPanel>
           {review}
-          <BackToGrammarList />
+          <ReturnToSplitView />
           {visibility.actions}
         </ActionPanel>
       }

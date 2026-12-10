@@ -87,6 +87,8 @@ Check implementation and tests rather than restoring an outdated README behaviou
 
 ## Grammar Library
 
+- Open a library entry into a split preview and show reading grammar draft results in split view by default. Use Command-D to switch between split and full detail while preserving the selected row. Preview only the selected note. Show category entry counts in parentheses.
+
 - Keep grammar independent of vocabulary and reading history; store notes, categories and retained sources under the extension support path, never in Git. Grammar backups follow the existing WebDAV automatic backup setting. Keep the remote namespace separate; verify snapshots and retained images before publishing the index or restoring into an empty library. Batch image checks are explicit and keep only paths and results in memory. Generate and review one image at a time; never stage or back up unsaved batch items.
 - Scope grammar to reusable rules and constructions; keep vocabulary-specific patterns in Collocations. Preserve entry IDs when editing or moving categories. Notes may belong to up to five nested categories, without a primary category. Taxonomy proposals are read-only; whole-library requests send metadata only, and focused requests may additionally include the selected note or draft after confirmation.
 - Keep reading analysis prompts and results separate from opt-in grammar drafting. Reading grammar drafting sends only the inspected original excerpt using an explicitly selected connection and model. Keep its local drafts and saved-note links separate from the original reading result; regenerate drafts only on explicit request. Remember image model choice separately from AI Settings; never silently switch the connection.

@@ -450,7 +450,7 @@ export class GrammarStore {
       signal,
     ).then((rows) => rows.map(readTags));
   }
-  async entry(id: string) {
+  async entry(id: string, signal?: AbortSignal) {
     const [row] = await this.rows<
       Omit<GrammarNote, "document" | "tags" | "categories"> & {
         categories: string;
@@ -459,6 +459,7 @@ export class GrammarStore {
       }
     >(
       `SELECT id,title,aliases,${memberships("n")} AS categories,image,source,document,tags,(SELECT at FROM entry_updated WHERE entry=n.id) AS updatedAt FROM entry n WHERE id=${sql(id)};`,
+      signal,
     );
     if (!row) throw Error("Grammar note not found.");
     return {
