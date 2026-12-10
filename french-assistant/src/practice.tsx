@@ -92,9 +92,69 @@ import {
 export default function Practice() {
   return <PracticeMenu />;
 }
+const familiarityRatingKey = "meaning-update-familiarity-from-rating";
+const familiarityRatingListeners = new Set<() => void>();
+let savingFamiliarityRating = false;
+
+function useFamiliarityRating() {
+  const {
+    data: enabled,
+    isLoading,
+    revalidate,
+  } = usePromise(
+    async () =>
+      (await LocalStorage.getItem<string>(familiarityRatingKey)) === "true",
+  );
+  useEffect(() => {
+    familiarityRatingListeners.add(revalidate);
+    return () => {
+      familiarityRatingListeners.delete(revalidate);
+    };
+  }, [revalidate]);
+
+  async function toggle() {
+    if (isLoading || enabled === undefined || savingFamiliarityRating) return;
+    savingFamiliarityRating = true;
+    try {
+      await LocalStorage.setItem(
+        familiarityRatingKey,
+        JSON.stringify(!enabled),
+      );
+      for (const listener of familiarityRatingListeners) listener();
+    } catch (error) {
+      await report(error);
+    } finally {
+      savingFamiliarityRating = false;
+    }
+  }
+
+  return { enabled, isLoading, toggle };
+}
+
+function FamiliarityRatingAction({
+  enabled,
+  onAction,
+}: {
+  enabled: boolean;
+  onAction: () => void | Promise<void>;
+}) {
+  return (
+    <Action
+      title={
+        enabled
+          ? "Disable Update Familiarity from Rating"
+          : "Enable Update Familiarity from Rating"
+      }
+      shortcut={{ modifiers: ["cmd", "shift"], key: "f" }}
+      onAction={onAction}
+    />
+  );
+}
+
 export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
   const { lib, daily, loading, refresh } = useLibrary(true, true),
     { push } = useNavigation();
+  const familiarityRating = useFamiliarityRating();
   const practiceWordIds = wordIds;
   const [all, setAll] = useState(false);
   const [orders, setOrders] = useState<Partial<Record<Mode, RecallOrder>>>({});
@@ -180,7 +240,7 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
             m.mode === "copy"
               ? ""
               : (m.mode === "meaning"
-                  ? "\n\n**Practice Order:** " + orderTitle
+                  ? `\n\n**Practice Order:** ${orderTitle}\n\n**Update Familiarity from Rating:** ${familiarityRating.enabled === undefined ? "—" : familiarityRating.enabled ? "On" : "Off"}`
                   : "") +
                 "\n\n" +
                 dailySummary(usage) +
@@ -247,6 +307,13 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
                       );
                     }}
                   />
+                  {m.mode === "meaning" &&
+                    familiarityRating.enabled !== undefined && (
+                      <FamiliarityRatingAction
+                        enabled={familiarityRating.enabled}
+                        onAction={familiarityRating.toggle}
+                      />
+                    )}
                   <Action
                     title="Manage Collections"
                     onAction={() =>
@@ -767,11 +834,10 @@ function ActivePracticeSession({
       });
   };
   const {
-    value: updateFamiliarityFromRating = false,
-    setValue: setUpdateFamiliarityFromRating,
+    enabled: updateFamiliarityFromRating = false,
     isLoading: familiaritySettingLoading,
-  } = useLocalStorage<boolean>("meaning-update-familiarity-from-rating", false);
-  const familiarityToggleLock = useRef(false);
+    toggle: toggleFamiliarityRating,
+  } = useFamiliarityRating();
   const reinforcement = useRef<ReinforcementState | undefined>(undefined);
   const [challenge, setChallenge] = useState<{
     word: Word;
@@ -1015,7 +1081,10 @@ function ActivePracticeSession({
       working.current ||
       ending.current ||
       (q.mode === "meaning" &&
-        (familiaritySettingLoading || loadingLegacyChoices || loadingChoices))
+        (familiaritySettingLoading ||
+          savingFamiliarityRating ||
+          loadingLegacyChoices ||
+          loadingChoices))
     )
       return;
     working.current = true;
@@ -1450,30 +1519,11 @@ function ActivePracticeSession({
         </ActionPanel.Section>
       )}
       {q.mode === "meaning" && (
-        <Action
-          title={
-            updateFamiliarityFromRating
-              ? "Disable Update Familiarity from Rating"
-              : "Enable Update Familiarity from Rating"
-          }
-          onAction={async () => {
-            if (
-              working.current ||
-              ending.current ||
-              familiaritySettingLoading ||
-              familiarityToggleLock.current
-            )
-              return;
-            familiarityToggleLock.current = true;
-            try {
-              await setUpdateFamiliarityFromRating(
-                !updateFamiliarityFromRating,
-              );
-            } catch (error) {
-              await report(error);
-            } finally {
-              familiarityToggleLock.current = false;
-            }
+        <FamiliarityRatingAction
+          enabled={updateFamiliarityFromRating}
+          onAction={() => {
+            if (!working.current && !ending.current)
+              return toggleFamiliarityRating();
           }}
         />
       )}
