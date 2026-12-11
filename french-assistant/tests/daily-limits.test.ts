@@ -2,7 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { emptyLibrary, validateLibrary } from "../src/core/model";
 import { applyImport } from "../src/core/importer";
-import { questions, recordAnswer } from "../src/core/learning";
+import {
+  practiceSourceQuestions,
+  questions,
+  recordAnswer,
+} from "../src/core/learning";
+import {
+  changeCollectionMembers,
+  createCollection,
+} from "../src/core/collections";
 import {
   dailySummary,
   dailyUsage,
@@ -49,6 +57,70 @@ test("daily limits default to ten new cards per mode without altering FSRS or so
     tomorrow.setDate(tomorrow.getDate() + 1);
     assert.equal(dailyUsage(lib, mode, tomorrow).newToday.size, 0);
   }
+});
+test("source totals include new, future and due cards independently of daily limits", () => {
+  const lib = library();
+  const [dueWord, futureWord, newWord, archivedWord, excludedWord] = lib.words;
+  archivedWord.archived = true;
+  excludedWord.practice = false;
+  newWord.senses.push({ ...newWord.senses[0], id: "second-noun-sense" });
+  const collectionId = createCollection(lib, "Source");
+  changeCollectionMembers(
+    lib,
+    collectionId,
+    lib.words.slice(0, 5).map((w) => w.id),
+    true,
+  );
+  const settings = {
+    autoSpeak: false,
+    scope: "default" as const,
+    wordIds: [],
+    dailyNew: 0,
+    dailyReview: 0,
+    sourceFilters: {
+      collectionId,
+      pos: "all" as const,
+      familiarity: "all" as const,
+    },
+  };
+  lib.settings!.practice = {
+    meaning: settings,
+    spelling: settings,
+    gender: settings,
+    copy: settings,
+  };
+
+  for (const mode of ["meaning", "spelling", "gender"] as const) {
+    const queue = questions(lib, mode, true);
+    for (const [word, due] of [
+      [dueWord, "2000-01-01T00:00:00Z"],
+      [futureWord, "2999-01-01T00:00:00Z"],
+    ] as const) {
+      recordAnswer(
+        lib,
+        queue.find((q) => q.word.id === word.id)!,
+        3,
+        "",
+        true,
+      );
+      lib.cards.at(-1)!.card.due = due;
+      lib.reviews.at(-1)!.at = "2000-01-01T00:00:00Z";
+    }
+    const source = practiceSourceQuestions(lib, mode);
+    const total = mode === "gender" ? 4 : 3;
+    assert.equal(source.dueCount, 1);
+    assert.equal(source.totalCount, total);
+    assert.equal(source.candidates.length, total - 1);
+    assert.equal(
+      practiceSourceQuestions(lib, mode, true).candidates.length,
+      total,
+    );
+    assert.equal(limitDailyQueue(lib, mode, source.candidates).length, 0);
+  }
+
+  const copy = practiceSourceQuestions(lib, "copy");
+  assert.equal(copy.dueCount, 0);
+  assert.equal(copy.totalCount, 3);
 });
 test("review-first order, independent caps, pause and repeated reviews", () => {
   const lib = library();
@@ -187,11 +259,11 @@ test("targeted grading preserves limits, schedules and history without loading t
     assert.deepEqual([...usage.reviews], [old.id]);
     assert.deepEqual([...usage.newToday], [fresh.id]);
     assert.equal(
-      dailySummary(usage, 2, "15m / 69h"),
+      dailySummary(usage, 2, 15, "15m / 69h"),
       [
-        "| New | Review | Due | Practice Time |",
+        "| New | Review | Due / Total | Practice Time |",
         "| ---: | ---: | ---: | ---: |",
-        "| 1 / 1 | 1 / 1 | 2 | 15m / 69h |",
+        "| 1 / 1 | 1 / 1 | 2 / 15 | 15m / 69h |",
       ].join("\n"),
     );
     const actual = await db.load();

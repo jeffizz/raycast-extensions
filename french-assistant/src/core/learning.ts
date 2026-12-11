@@ -28,7 +28,20 @@ export function questions(
   wordIds?: string[],
   scope?: ModeSettings["scope"],
 ): Question[] {
-  const result: Question[] = [];
+  return practiceSourceQuestions(lib, mode, all, wordIds, scope).candidates;
+}
+
+export function practiceSourceQuestions(
+  lib: Library,
+  mode: Mode,
+  all = false,
+  wordIds?: string[],
+  scope?: ModeSettings["scope"],
+) {
+  const candidates: Question[] = [];
+  const now = Date.now();
+  let dueCount = 0;
+  let totalCount = 0;
   for (const w of lib.words.filter(
     (w) =>
       !w.archived &&
@@ -48,8 +61,10 @@ export function questions(
       const id = `${w.id}:${mode}${mode === "gender" ? `:${s.id}` : ""}`;
       const c = lib.cards.find((c) => c.id === id);
       const due = c ? Date.parse(String(c.card.due)) : 0;
-      if (mode === "copy" || all || due <= Date.now())
-        result.push({
+      totalCount++;
+      if (mode !== "copy" && c && due <= now) dueCount++;
+      if (mode === "copy" || all || due <= now)
+        candidates.push({
           id,
           word: w,
           sense: s,
@@ -59,7 +74,7 @@ export function questions(
         });
     }
   }
-  return result.sort(
+  candidates.sort(
     (a, b) =>
       (mode === "copy"
         ? Number(a.word.familiarity === "known") -
@@ -68,6 +83,7 @@ export function questions(
       a.due - b.due ||
       a.word.word.localeCompare(b.word.word, "fr"),
   );
+  return { candidates, dueCount, totalCount };
 }
 export const newCardOrders = [
   { value: "import", title: "Order Added" },

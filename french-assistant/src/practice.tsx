@@ -68,7 +68,7 @@ import {
 import {
   checkAnswer,
   Question,
-  questions,
+  practiceSourceQuestions,
   newCardOrders,
   type NewCardOrder,
   recallIntervalPreview,
@@ -228,8 +228,6 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
       icon: Icon.TwoPeople,
     },
   ];
-  const cardIds = new Set(lib.cards.map((card) => card.id));
-  const now = Date.now();
   return (
     <List
       isLoading={loading || loadingNewCardPreferences}
@@ -256,7 +254,7 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
           const filters = practiceSourceFilters(modeSettings(lib, m.mode));
           const collectionId = filters.collectionId;
           const collectionLabel = collectionSelectionLabel(lib, collectionId);
-          const candidates = questions(
+          const { candidates, dueCount, totalCount } = practiceSourceQuestions(
             lib,
             m.mode,
             all,
@@ -311,13 +309,8 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
             : "—";
           const today =
             m.mode === "copy"
-              ? `| Practice Time |\n| ---: |\n| ${timeLabel} |`
-              : dailySummary(
-                  usage,
-                  candidates.filter((q) => q.due <= now && cardIds.has(q.id))
-                    .length,
-                  timeLabel,
-                );
+              ? `| Due / Total | Practice Time |\n| ---: | ---: |\n| — / ${totalCount} | ${timeLabel} |`
+              : dailySummary(usage, dueCount, totalCount, timeLabel);
           const source = [
             "| Collections | Part of speech | Familiarity |",
             "| --- | --- | --- |",

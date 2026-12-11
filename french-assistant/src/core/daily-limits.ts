@@ -105,14 +105,15 @@ export function limitDailyQueue(
 export function dailySummary(
   usage: ReturnType<typeof dailyUsage>,
   dueCount: number,
+  totalCount: number,
   practiceTime: string,
 ) {
   const reviewLimit = Number.isFinite(usage.reviewLimit)
     ? usage.reviewLimit
     : "Unlimited";
   return [
-    "| New | Review | Due | Practice Time |",
+    "| New | Review | Due / Total | Practice Time |",
     "| ---: | ---: | ---: | ---: |",
-    `| ${usage.newToday.size} / ${usage.newLimit} | ${usage.reviews.size} / ${reviewLimit} | ${dueCount} | ${practiceTime} |`,
+    `| ${usage.newToday.size} / ${usage.newLimit} | ${usage.reviews.size} / ${reviewLimit} | ${dueCount} / ${totalCount} | ${practiceTime} |`,
   ].join("\n");
 }
