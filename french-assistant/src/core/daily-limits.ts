@@ -1,5 +1,10 @@
 import type { Library, Mode } from "./model";
-import { orderNewCards, type NewCardOrder, type Question } from "./learning";
+import {
+  orderNewCards,
+  practiceSourceQuestions,
+  type NewCardOrder,
+  type Question,
+} from "./learning";
 export function localDay(date = new Date()) {
   return [date.getFullYear(), date.getMonth(), date.getDate()].join("-");
 }
@@ -102,6 +107,20 @@ export function limitDailyQueue(
   }
   return mixed;
 }
+export function countReadyDueCards(
+  lib: Library,
+  mode: Mode,
+  usage: ReturnType<typeof dailyUsage>,
+  wordIds?: string[],
+  extraPractice = false,
+) {
+  const { candidates } = practiceSourceQuestions(lib, mode, false, wordIds);
+  const cardIds = new Set(lib.cards.map(({ id }) => id));
+  const due = candidates.filter(({ id }) => cardIds.has(id));
+  return limitDailyQueue(lib, mode, due, undefined, usage, { extraPractice })
+    .length;
+}
+
 export function dailySummary(
   usage: ReturnType<typeof dailyUsage>,
   dueCount: number,
@@ -125,7 +144,7 @@ export function dailySummary(
   values.push(`${dueCount} / ${totalCount}`, practiceTime);
   return [
     `| ${labels.join(" | ")} |`,
-    `| ${labels.map(() => "---:").join(" | ")} |`,
+    `| ${labels.map(() => ":---:").join(" | ")} |`,
     `| ${values.join(" | ")} |`,
   ].join("\n");
 }

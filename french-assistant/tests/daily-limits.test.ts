@@ -12,6 +12,7 @@ import {
   createCollection,
 } from "../src/core/collections";
 import {
+  countReadyDueCards,
   dailySummary,
   dailyUsage,
   limitDailyQueue,
@@ -121,6 +122,35 @@ test("source totals include new, future and due cards independently of daily lim
   const copy = practiceSourceQuestions(lib, "copy");
   assert.equal(copy.dueCount, 0);
   assert.equal(copy.totalCount, 3);
+});
+test("due repeats remain ready when both daily quotas have been used", () => {
+  const lib = library();
+  const [newToday, oldToday, unused] = questions(lib, "meaning", true);
+  const usage = {
+    newToday: new Set([newToday.id]),
+    reviews: new Set([oldToday.id]),
+    newLimit: 1,
+    reviewLimit: 1,
+  };
+  for (const card of [newToday, oldToday]) {
+    recordAnswer(lib, card, 1, "", false);
+    lib.cards.at(-1)!.card.due = "2000-01-01T00:00:00Z";
+  }
+  const ready = limitDailyQueue(
+    lib,
+    "meaning",
+    [newToday, oldToday, unused],
+    undefined,
+    usage,
+  );
+  assert.deepEqual(
+    new Set(ready.map(({ id }) => id)),
+    new Set([newToday.id, oldToday.id]),
+  );
+  assert.equal(countReadyDueCards(lib, "meaning", usage), 2);
+  assert.equal(countReadyDueCards(lib, "meaning", usage, [unused.word.id]), 0);
+  lib.cards[0].card.due = "2999-01-01T00:00:00Z";
+  assert.equal(countReadyDueCards(lib, "meaning", usage), 1);
 });
 test("review-first order, independent caps, pause and repeated reviews", () => {
   const lib = library();
@@ -262,7 +292,7 @@ test("targeted grading preserves limits, schedules and history without loading t
       dailySummary(usage, 2, 15, "15m / 69h"),
       [
         "| New | Review | Due / Total | Practice Time |",
-        "| ---: | ---: | ---: | ---: |",
+        "| :---: | :---: | :---: | :---: |",
         "| 1 / 1 | 1 / 1 | 2 / 15 | 15m / 69h |",
       ].join("\n"),
     );
@@ -280,7 +310,7 @@ test("targeted grading preserves limits, schedules and history without loading t
       dailySummary(usage, 2, 15, "12h36m / 69h", pending),
       [
         "| New | Review | Mul-Choice | Due / Total | Practice Time |",
-        "| ---: | ---: | ---: | ---: | ---: |",
+        "| :---: | :---: | :---: | :---: | :---: |",
         "| 1 / 1 | 1 / 1 | 3 | 2 / 15 | 12h36m / 69h |",
       ].join("\n"),
     );

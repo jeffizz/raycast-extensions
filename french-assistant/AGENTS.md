@@ -195,7 +195,8 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
   first success on Unmarked gives Know; failure gives Fuzzy; Fuzzy needs two consecutive Good/Easy successes.
   Preserve the existing small streak/reset semantics and do not double-count saved answers.
 - New sessions select the first question; resumed sessions use explicit Return to Current Question navigation.
-  Do not reintroduce unreliable forced viewport restoration.
+  On an explicit Return to Current Question, remount the native list around that question to refresh row
+  actions. Do not force viewport restoration when the user returns from a child view.
 - Daily usage classifies cards by earlier same-mode ratings in SQLite. Keep review cards in due order.
   Due / Total uses eligible source cards before daily limits. Total includes new, due, and future cards.
   New Card Order selects and orders new cards before applying their quota (Order Added by default).

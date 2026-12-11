@@ -27,7 +27,11 @@ test("first-entry initialization does not replace the manual reinforcement retur
     source.indexOf("const returnToCurrentQuestion ="),
     source.indexOf("const actions ="),
   );
-  assert.ok(returnHandler.includes("setSelected(q.id)"));
+  assert.ok(returnHandler.includes("initialQuestionId.current = q.id"));
+  assert.ok(
+    returnHandler.includes("setQuestionListVersion((version) => version + 1)"),
+  );
+  assert.ok(source.includes("key={questionListVersion}"));
   assert.ok(!returnHandler.includes("setRevealed("));
   assert.ok(!returnHandler.includes("submit("));
 });

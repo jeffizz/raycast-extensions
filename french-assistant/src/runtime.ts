@@ -95,24 +95,38 @@ export function useLibrary(includeHistory = true, practiceUsage = false) {
       daily?: Awaited<ReturnType<Store["practiceDailyUsage"]>>;
     }>(() => ({ lib: emptyLibrary() })),
     [loading, setLoading] = useState(true);
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    try {
-      await loadIndicatorColors();
-      const lib = await store.load(
-        includeHistory,
-        practiceUsage ? false : undefined,
-      );
-      const daily = practiceUsage
-        ? await store.practiceDailyUsage(lib, ["meaning", "spelling", "gender"])
-        : undefined;
-      setSnapshot({ lib, daily });
-    } catch (e) {
-      await report(e);
-    } finally {
-      setLoading(false);
-    }
-  }, [includeHistory, practiceUsage]);
+  const refresh = useCallback(
+    async (
+      onLoaded?: (snapshot: {
+        lib: Library;
+        daily?: Awaited<ReturnType<Store["practiceDailyUsage"]>>;
+      }) => void,
+    ) => {
+      setLoading(true);
+      try {
+        await loadIndicatorColors();
+        const lib = await store.load(
+          includeHistory,
+          practiceUsage ? false : undefined,
+        );
+        const daily = practiceUsage
+          ? await store.practiceDailyUsage(lib, [
+              "meaning",
+              "spelling",
+              "gender",
+            ])
+          : undefined;
+        const snapshot = { lib, daily };
+        setSnapshot(snapshot);
+        onLoaded?.(snapshot);
+      } catch (e) {
+        await report(e);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [includeHistory, practiceUsage],
+  );
   useEffect(() => {
     void refresh().then(() => autoBackup());
   }, [refresh]);

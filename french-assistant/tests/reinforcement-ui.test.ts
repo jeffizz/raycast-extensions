@@ -143,7 +143,7 @@ test("reinforcement continuation restores pending question and rejects old list 
     practice.indexOf("const returnToCurrentQuestion ="),
     practice.indexOf("const actions ="),
   );
-  assert.ok(navigation.includes("setSelected(q.id)"));
+  assert.ok(navigation.includes("initialQuestionId.current = q.id"));
   assert.ok(navigation.includes("setReturnToQuestionPending(false)"));
   assert.ok(!navigation.includes("submit("));
   assert.ok(!navigation.includes("setRevealed("));

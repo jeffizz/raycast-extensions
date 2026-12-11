@@ -51,6 +51,7 @@ import {
 } from "./core/collections";
 import { useLocalStorage, usePromise } from "@raycast/utils";
 import {
+  countReadyDueCards,
   dailySummary,
   defaultNewCardPlacement,
   emptyDailyUsage,
@@ -330,7 +331,7 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
             : "—";
           const today =
             m.mode === "copy"
-              ? `| Due / Total | Practice Time |\n| ---: | ---: |\n| — / ${totalCount} | ${timeLabel} |`
+              ? `| Due / Total | Practice Time |\n| :---: | :---: |\n| — / ${totalCount} | ${timeLabel} |`
               : dailySummary(
                   usage,
                   dueCount,
@@ -342,10 +343,10 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
                 );
           const source = [
             "| Collections | Part of speech | Familiarity |",
-            "| --- | --- | --- |",
+            "| :---: | :---: | :---: |",
             `| ${escapeMD(collectionLabel.replace(/[\r\n]+/g, " "))} | ${partOfSpeech} | ${familiarity} |`,
           ].join("\n");
-          const settings = ["| Setting | Value |", "| --- | --- |"];
+          const settings = ["| Setting | Value |", "| :---: | :---: |"];
           if (m.mode !== "copy") {
             settings.push(
               "| Review order | Scheduled Order |",
@@ -376,7 +377,7 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
             details.push(
               [
                 "| Multiple Choice Settings | Again | Hard |",
-                "| --- | ---: | ---: |",
+                "| :---: | :---: | :---: |",
                 `| AI assistance: ${ai ? "On" : "Off"} | ${settings.again} | ${settings.hard} |`,
               ].join("\n"),
             );
@@ -386,7 +387,13 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
               key={m.mode}
               title={m.title}
               icon={m.icon}
-              accessories={[{ text: `${queue.length} cards` }]}
+              accessories={[
+                {
+                  text: `${queue.length} cards`,
+                  tooltip:
+                    "Cards eligible for a new session, including cards due again today",
+                },
+              ]}
               detail={<List.Item.Detail markdown={details.join("\n\n")} />}
               actions={
                 <ActionPanel>
@@ -433,7 +440,24 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
                           collectionId={collectionId}
                           mode={m.mode}
                           autoSpeak={modeSettings(lib, m.mode).autoSpeak}
-                          onFinished={refresh}
+                          onFinished={async (completed) => {
+                            if (!completed || m.mode === "copy")
+                              return refresh();
+                            let due: number | undefined;
+                            await refresh(({ lib: latest, daily }) => {
+                              const usage = daily?.get(m.mode);
+                              if (!usage || latest.libraryId !== lib.libraryId)
+                                return;
+                              due = countReadyDueCards(
+                                latest,
+                                m.mode,
+                                usage,
+                                practiceWordIds,
+                                all,
+                              );
+                            });
+                            return due;
+                          }}
                           onPracticeTimeSaved={refreshPracticeTime}
                         />,
                         () => {
@@ -580,7 +604,7 @@ type SessionProps = {
   queue: Question[];
   manageWords?: boolean;
   autoSpeak: boolean;
-  onFinished: () => Promise<void>;
+  onFinished: (completed?: boolean) => Promise<number | void>;
   onPracticeTimeSaved?: () => void;
 };
 export function PracticeSession(props: SessionProps) {
@@ -824,7 +848,7 @@ function ActivePracticeSession({
   initialAdvanceAfterCorrect: boolean;
   manageWords?: boolean;
   autoSpeak: boolean;
-  onFinished: () => Promise<void>;
+  onFinished: (completed?: boolean) => Promise<number | void>;
   onPracticeTimeSaved?: () => void;
 }) {
   const practiceTime = usePracticeTime(queue[0].mode, onPracticeTimeSaved);
@@ -836,6 +860,8 @@ function ActivePracticeSession({
       initialProgress?.results ?? [],
     ),
     [selected, setSelected] = useState<string>();
+  const [questionListVersion, setQuestionListVersion] = useState(0);
+  const [remainingDue, setRemainingDue] = useState<number>();
   const initialQuestionId = useRef(initialProgress ? undefined : queue[0]?.id);
   const initialSelectionPending = useRef(!!initialQuestionId.current);
   const [initialRowsPending, setInitialRowsPending] = useState(
@@ -843,7 +869,7 @@ function ActivePracticeSession({
   );
   useEffect(() => {
     if (initialQuestionId.current) setSelected(initialQuestionId.current);
-  }, []);
+  }, [questionListVersion]);
   const { value: savedListLayout = false, setValue: setListLayout } =
     useLocalStorage<boolean>(practiceLayoutKey(queue[0].mode), false);
   const [wordUpdates, setWordUpdates] = useState<Record<string, Word>>({});
@@ -1241,6 +1267,12 @@ function ActivePracticeSession({
       ending.current = false;
     }
   };
+  const completeSession = async () => {
+    await practiceTime.flush();
+    await autoBackup();
+    const due = await onFinished(true);
+    if (typeof due === "number") setRemainingDue(due);
+  };
   const submit = async (
     rating: Grade,
     explicitAnswer?: string,
@@ -1334,11 +1366,8 @@ function ActivePracticeSession({
       setAnswer("");
       setRevealed(false);
       stopSpeech();
-      if (nextIndex === queue.length && !presentedChoice) {
-        await practiceTime.flush();
-        await autoBackup();
-        await onFinished();
-      }
+      if (nextIndex === queue.length && !presentedChoice)
+        await completeSession();
     } catch (e) {
       pending.current = Promise.resolve();
       await report(e);
@@ -1414,11 +1443,7 @@ function ActivePracticeSession({
         openedChallenge.current = undefined;
         setChallenge(undefined);
         if (endSession) void finish();
-        else if (done)
-          void Promise.resolve(practiceTime.flush())
-            .then(autoBackup)
-            .then(onFinished)
-            .catch(report);
+        else if (done) void completeSession().catch(report);
       },
     );
   }, [challenge, busy]);
@@ -1431,7 +1456,16 @@ function ActivePracticeSession({
           icon={Icon.CheckCircle}
           detail={
             <List.Item.Detail
-              markdown={`# ✓ ${results.filter((r) => r.correct).length} / ${results.length}\n\nReinforcement Pending: ${pendingCount} words`}
+              markdown={[
+                `# ✓ ${results.filter((r) => r.correct).length} / ${results.length}`,
+                queue[0].mode !== "copy" &&
+                  `Again: ${results.filter((r) => r.rating === 1).length}`,
+                queue[0].mode !== "copy" &&
+                  `Due cards available to continue: ${remainingDue ?? "—"}`,
+                `Reinforcement Pending: ${pendingCount} words`,
+              ]
+                .filter(Boolean)
+                .join("\n\n")}
             />
           }
           actions={
@@ -1500,7 +1534,13 @@ function ActivePracticeSession({
   ) : null;
   const returnToCurrentQuestion = () => {
     practiceTime.record();
-    setSelected(q.id);
+    // Rebuild the native list after an explicit jump so its row actions follow focus.
+    selectionEpoch.current++;
+    initialQuestionId.current = q.id;
+    initialSelectionPending.current = true;
+    setInitialRowsPending(true);
+    setSelected(undefined);
+    setQuestionListVersion((version) => version + 1);
     setReturnToQuestionPending(false);
   };
   const actions = (example?: string) => (
@@ -1913,6 +1953,7 @@ function ActivePracticeSession({
   const questionActions = actions();
   return (
     <List
+      key={questionListVersion}
       isLoading={busy}
       filtering={false}
       isShowingDetail={!listLayout || showErrorDetail}

@@ -1,11 +1,4 @@
-import {
-  Action,
-  ActionPanel,
-  confirmAlert,
-  Detail,
-  Icon,
-  useNavigation,
-} from "@raycast/api";
+import { Action, ActionPanel, Detail, Icon, useNavigation } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
 import { useRef } from "react";
 import { inspectReadingInput } from "../ai/reading-analysis";
@@ -25,15 +18,7 @@ export function AnalyzePracticeExample({
     <Action
       title="Analyze French Text"
       icon={Icon.Stars}
-      onAction={async () => {
-        if (
-          !(await confirmAlert({
-            title: "Analyze This Example?",
-            message: text,
-            primaryAction: { title: "Analyze and Save as Temporary" },
-          }))
-        )
-          return;
+      onAction={() => {
         onOpen();
         push(<TemporaryExampleAnalysis text={text} />);
       }}
