@@ -151,6 +151,16 @@ test("due repeats remain ready when both daily quotas have been used", () => {
   assert.equal(countReadyDueCards(lib, "meaning", usage, [unused.word.id]), 0);
   lib.cards[0].card.due = "2999-01-01T00:00:00Z";
   assert.equal(countReadyDueCards(lib, "meaning", usage), 1);
+
+  recordAnswer(lib, unused, 3, "", true);
+  lib.cards.at(-1)!.card.due = "2000-01-01T00:00:00Z";
+  lib.reviews.at(-1)!.at = "2000-01-01T00:00:00Z";
+  assert.equal(countReadyDueCards(lib, "meaning", usage), 1);
+  assert.equal(
+    countReadyDueCards(lib, "meaning", { ...usage, reviewLimit: 2 }),
+    2,
+  );
+  assert.equal(countReadyDueCards(lib, "meaning", usage, undefined, true), 2);
 });
 test("review-first order, independent caps, pause and repeated reviews", () => {
   const lib = library();
@@ -301,17 +311,21 @@ test("targeted grading preserves limits, schedules and history without loading t
       tasks: [
         { wordId: old.word.id, remaining: 2, delay: 3 },
         { wordId: fresh.word.id, others: [] },
+        { wordId: old.word.id, remaining: 1, delay: 0 },
       ],
     });
     const pending = await db.pendingPracticeChoices(lib.libraryId);
-    assert.equal(pending, 3);
-    assert.equal(await db.pendingPracticeChoices("other-library"), 0);
+    assert.deepEqual(pending, { questions: 4, words: 2 });
+    assert.deepEqual(await db.pendingPracticeChoices("other-library"), {
+      questions: 0,
+      words: 0,
+    });
     assert.equal(
       dailySummary(usage, 2, 15, "12h36m / 69h", pending),
       [
         "| New | Review | Mul-Choice | Due / Total | Practice Time |",
         "| :---: | :---: | :---: | :---: | :---: |",
-        "| 1 / 1 | 1 / 1 | 3 | 2 / 15 | 12h36m / 69h |",
+        "| 1 / 1 | 1 / 1 | 4 (2) | 2 / 15 | 12h36m / 69h |",
       ].join("\n"),
     );
     const actual = await db.load();

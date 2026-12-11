@@ -126,7 +126,7 @@ export function dailySummary(
   dueCount: number,
   totalCount: number,
   practiceTime: string,
-  pendingChoices?: number | "—",
+  pendingChoices?: { questions: number; words: number } | "—",
 ) {
   const reviewLimit = Number.isFinite(usage.reviewLimit)
     ? usage.reviewLimit
@@ -138,7 +138,11 @@ export function dailySummary(
   ];
   if (pendingChoices !== undefined) {
     labels.push("Mul-Choice");
-    values.push(String(pendingChoices));
+    values.push(
+      pendingChoices === "—"
+        ? pendingChoices
+        : `${pendingChoices.questions} (${pendingChoices.words})`,
+    );
   }
   labels.push("Due / Total", "Practice Time");
   values.push(`${dueCount} / ${totalCount}`, practiceTime);

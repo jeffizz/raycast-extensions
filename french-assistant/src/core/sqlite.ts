@@ -1034,18 +1034,24 @@ export class Store {
     );
   }
 
-  async pendingPracticeChoices(libraryId: string): Promise<number> {
+  async pendingPracticeChoices(
+    libraryId: string,
+  ): Promise<{ questions: number; words: number }> {
     await this.init();
     const raw = await sqlite(
       this.path,
-      `SELECT COALESCE(SUM(CASE WHEN json_type(task.value, '$.others')='array' THEN 1
-          ELSE json_extract(task.value, '$.remaining') END), 0)
+      `WITH pending AS (
+        SELECT json_extract(task.value, '$.wordId') AS word_id,
+          CASE WHEN json_type(task.value, '$.others')='array' THEN 1
+            ELSE json_extract(task.value, '$.remaining') END AS remaining
         FROM meta, json_each(meta.value, '$.tasks') AS task
-        WHERE meta.key='meaning-reinforcement' AND json_extract(meta.value,'$.libraryId')=${sql(libraryId)};`,
+        WHERE meta.key='meaning-reinforcement' AND json_extract(meta.value,'$.libraryId')=${sql(libraryId)}
+      )
+      SELECT COALESCE(SUM(remaining), 0) AS questions, COUNT(DISTINCT word_id) AS words
+      FROM pending WHERE remaining > 0;`,
       true,
-      "list",
     );
-    return Number(raw);
+    return JSON.parse(raw)[0];
   }
 
   async getMeta<T>(key: string): Promise<T | undefined> {

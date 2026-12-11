@@ -184,7 +184,10 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
       return {
         settings,
         ai: ai === "true",
-        pending: settings.again || settings.hard ? pending : 0,
+        pending:
+          settings.again || settings.hard
+            ? pending
+            : { questions: 0, words: 0 },
       };
     },
     [lib.libraryId],
