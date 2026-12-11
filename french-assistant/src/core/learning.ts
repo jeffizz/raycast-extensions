@@ -69,36 +69,32 @@ export function questions(
       a.word.word.localeCompare(b.word.word, "fr"),
   );
 }
-export const recallOrders = [
-  { value: "scheduled", title: "Scheduled Order" },
+export const newCardOrders = [
   { value: "import", title: "Import Order" },
-  { value: "import-desc", title: "Import Order (Reverse)" },
   { value: "alphabetical", title: "A → Z" },
   { value: "random", title: "Random" },
 ] as const;
-export type RecallOrder = (typeof recallOrders)[number]["value"];
-export function orderRecallQuestions(
-  queue: Question[],
+export type NewCardOrder = (typeof newCardOrders)[number]["value"];
+
+export function orderNewCards(
+  cards: Question[],
   lib: Library,
-  order: RecallOrder,
+  order: NewCardOrder,
   random = Math.random,
 ): Question[] {
-  if (order === "scheduled") return [...queue];
+  if (cards.length < 2) return cards;
   if (order === "random") {
-    const result = [...queue];
-    for (let i = result.length - 1; i > 0; i--) {
+    for (let i = cards.length - 1; i > 0; i--) {
       const j = Math.floor(random() * (i + 1));
-      [result[i], result[j]] = [result[j], result[i]];
+      [cards[i], cards[j]] = [cards[j], cards[i]];
     }
-    return result;
+    return cards;
   }
-  const ranks = new Map(lib.words.map((w, i) => [w.id, i]));
-  return [...queue].sort((a, b) =>
-    order === "alphabetical"
-      ? a.word.word.localeCompare(b.word.word, "fr")
-      : (order === "import-desc" ? -1 : 1) *
-        ((ranks.get(a.word.id) ?? 0) - (ranks.get(b.word.id) ?? 0)),
-  );
+  if (order === "alphabetical") {
+    return cards.sort((a, b) => a.word.word.localeCompare(b.word.word, "fr"));
+  }
+  const ranks = new Map(lib.words.map((word, index) => [word.id, index]));
+  return cards.sort((a, b) => ranks.get(a.word.id)! - ranks.get(b.word.id)!);
 }
 export function copyQuestionsInOrder(lib: Library, words: Word[]): Question[] {
   const eligible = new Map(

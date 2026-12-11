@@ -2,11 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { emptyLibrary, validateLibrary } from "../src/core/model";
 import { applyImport } from "../src/core/importer";
-import {
-  orderRecallQuestions,
-  questions,
-  recordAnswer,
-} from "../src/core/learning";
+import { questions, recordAnswer } from "../src/core/learning";
 import {
   dailySummary,
   dailyUsage,
@@ -70,7 +66,9 @@ test("review-first order, independent caps, pause and repeated reviews", () => {
       },
     },
   };
-  let limited = limitDailyQueue(lib, "meaning", queue);
+  const limited = limitDailyQueue(lib, "meaning", queue, undefined, undefined, {
+    placement: "review-first",
+  });
   assert.equal(limited.length, 3);
   assert.equal(limited[0].id, queue[12].id);
   recordAnswer(lib, queue[12], 3, "", true);
@@ -84,31 +82,53 @@ test("review-first order, independent caps, pause and repeated reviews", () => {
     15,
   );
 });
-test("random order can present a new card before reviews without exceeding daily caps", () => {
+test("scheduled mixing spreads admitted new cards while preserving due and new order", () => {
   const lib = library();
   const queue = questions(lib, "meaning", true);
-  const [fresh, old] = queue;
-  recordAnswer(lib, old, 3, "", true);
-  lib.reviews[0].at = new Date(2000, 0, 1).toISOString();
-  const admitted = limitDailyQueue(lib, "meaning", queue);
-  assert.equal(admitted[0].id, old.id);
-  const shuffled = orderRecallQuestions(
-    [old, ...queue.filter((q) => q !== old)],
-    lib,
-    "random",
-    () => 0,
+  const reviews = queue.slice(0, 7);
+  for (const q of reviews) recordAnswer(lib, q, 3, "", true);
+  for (const review of lib.reviews) {
+    review.at = new Date(2000, 0, 1).toISOString();
+  }
+  lib.settings = {
+    practice: {
+      meaning: {
+        autoSpeak: false,
+        scope: "default",
+        wordIds: [],
+        dailyNew: 2,
+        dailyReview: 6,
+      },
+    },
+  };
+  const [firstNew, secondNew] = queue.slice(7);
+  const mixed = limitDailyQueue(lib, "meaning", queue, undefined, undefined, {
+    newOrder: "alphabetical",
+    placement: "mixed",
+  });
+  assert.deepEqual(mixed, [
+    ...reviews.slice(0, 2),
+    firstNew,
+    ...reviews.slice(2, 5),
+    secondNew,
+    reviews[5],
+  ]);
+  lib.settings.practice!.meaning!.dailyNew = 1;
+  assert.deepEqual(
+    limitDailyQueue(lib, "meaning", queue, undefined, undefined, {
+      newOrder: "alphabetical",
+      placement: "mixed",
+    }),
+    [...reviews.slice(0, 3), firstNew, ...reviews.slice(3, 6)],
   );
-  const mixed = limitDailyQueue(
-    lib,
-    "meaning",
-    shuffled,
-    undefined,
-    undefined,
-    false,
+  lib.settings.practice!.meaning!.dailyNew = 0;
+  assert.deepEqual(
+    limitDailyQueue(lib, "meaning", queue, undefined, undefined, {
+      newOrder: "alphabetical",
+      placement: "mixed",
+    }),
+    reviews.slice(0, 6),
   );
-  assert.equal(mixed[0].id, fresh.id);
-  assert.equal(mixed.length, admitted.length);
-  assert.equal(mixed.filter((q) => q === old).length, 1);
 });
 test("targeted grading preserves limits, schedules and history without loading the library", async () => {
   const lib = library();

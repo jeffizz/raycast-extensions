@@ -49,8 +49,11 @@ import {
 import { useLocalStorage, usePromise } from "@raycast/utils";
 import {
   dailySummary,
+  defaultNewCardPlacement,
   emptyDailyUsage,
   limitDailyQueue,
+  newCardPlacements,
+  type NewCardPlacement,
 } from "./core/daily-limits";
 import { DailyLimits } from "./components/daily-limits";
 import {
@@ -64,9 +67,8 @@ import {
   checkAnswer,
   Question,
   questions,
-  recallOrders,
-  RecallOrder,
-  orderRecallQuestions,
+  newCardOrders,
+  type NewCardOrder,
   recallIntervalPreview,
   formatReviewDelay,
   shouldAutoSubmit,
@@ -157,7 +159,38 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
   const familiarityRating = useFamiliarityRating();
   const practiceWordIds = wordIds;
   const [all, setAll] = useState(false);
-  const [orders, setOrders] = useState<Partial<Record<Mode, RecallOrder>>>({});
+  const {
+    value: newCardPreferences = {},
+    setValue: setNewCardPreferences,
+    isLoading: loadingNewCardPreferences,
+  } = useLocalStorage<
+    Partial<
+      Record<
+        Mode,
+        {
+          newOrder?: NewCardOrder;
+          placement?: NewCardPlacement;
+        }
+      >
+    >
+  >("practice-new-card-preferences", {});
+  const savingNewCardPreferences = useRef(false);
+
+  async function updateNewCardPreferences(
+    mode: Mode,
+    change: { newOrder?: NewCardOrder; placement?: NewCardPlacement },
+  ) {
+    if (loadingNewCardPreferences || savingNewCardPreferences.current) return;
+    savingNewCardPreferences.current = true;
+    try {
+      await setNewCardPreferences({
+        ...newCardPreferences,
+        [mode]: { ...newCardPreferences[mode], ...change },
+      });
+    } finally {
+      savingNewCardPreferences.current = false;
+    }
+  }
   const modes: {
     mode: Mode;
     title: string;
@@ -193,7 +226,7 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
   ];
   return (
     <List
-      isLoading={loading}
+      isLoading={loading || loadingNewCardPreferences}
       isShowingDetail
       navigationTitle="Practice Vocabulary"
       searchBarAccessory={
@@ -224,23 +257,33 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
             practiceWordIds,
             undefined,
           );
-          const order = orders[m.mode] ?? "scheduled";
-          const orderTitle = recallOrders.find(
-            (option) => option.value === order,
+          const newOrder = newCardPreferences[m.mode]?.newOrder ?? "import";
+          const placement =
+            newCardPreferences[m.mode]?.placement ?? defaultNewCardPlacement;
+          const newOrderTitle = newCardOrders.find(
+            (option) => option.value === newOrder,
+          )!.title;
+          const placementTitle = newCardPlacements.find(
+            (option) => option.value === placement,
           )!.title;
           const usage = daily?.get(m.mode) ?? emptyDailyUsage(lib, m.mode);
-          const ordered =
-            m.mode === "copy" || order === "random"
-              ? candidates
-              : orderRecallQuestions(candidates, lib, order);
-          const queue = all
-            ? ordered
-            : limitDailyQueue(lib, m.mode, ordered, undefined, usage);
+          const queue = limitDailyQueue(
+            lib,
+            m.mode,
+            candidates,
+            undefined,
+            usage,
+            {
+              newOrder: newOrder === "random" ? "import" : newOrder,
+              placement,
+              extraPractice: all,
+            },
+          );
           const summary =
             m.mode === "copy"
               ? ""
               : (m.mode === "meaning"
-                  ? `\n\n**Practice Order:** ${orderTitle}\n\n**Update Familiarity from Rating:** ${familiarityRating.enabled === undefined ? "—" : familiarityRating.enabled ? "On" : "Off"}`
+                  ? `\n\n**Review Order:** Scheduled Order\n\n**New Card Order:** ${newOrderTitle}\n\n**New Card Placement:** ${placementTitle}\n\n**Update Familiarity from Rating:** ${familiarityRating.enabled === undefined ? "—" : familiarityRating.enabled ? "On" : "Off"}`
                   : "") +
                 "\n\n" +
                 dailySummary(usage) +
@@ -267,6 +310,12 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
                     title="Start Practice"
                     icon={Icon.Play}
                     onAction={() => {
+                      if (
+                        m.mode !== "copy" &&
+                        (loadingNewCardPreferences ||
+                          savingNewCardPreferences.current)
+                      )
+                        return;
                       if (!queue.length && m.mode === "copy") {
                         void showToast({
                           style: Toast.Style.Failure,
@@ -276,24 +325,21 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
                         });
                         return;
                       }
-                      let sessionQueue = queue;
-                      if (order === "random") {
-                        const shuffled = orderRecallQuestions(
-                          candidates,
-                          lib,
-                          order,
-                        );
-                        sessionQueue = all
-                          ? shuffled
-                          : limitDailyQueue(
+                      const sessionQueue =
+                        newOrder === "random"
+                          ? limitDailyQueue(
                               lib,
                               m.mode,
-                              shuffled,
+                              candidates,
                               undefined,
                               usage,
-                              false,
-                            );
-                      }
+                              {
+                                newOrder,
+                                placement,
+                                extraPractice: all,
+                              },
+                            )
+                          : queue;
                       push(
                         <PracticeSession
                           queue={sessionQueue}
@@ -347,22 +393,38 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
                     }
                   />
                   {m.mode !== "copy" && (
-                    <ActionPanel.Submenu
-                      title={`Practice Order: ${orderTitle}`}
-                    >
-                      {recallOrders.map((order) => (
-                        <Action
-                          key={order.value}
-                          title={order.title}
-                          onAction={() =>
-                            setOrders((previous) => ({
-                              ...previous,
-                              [m.mode]: order.value,
-                            }))
-                          }
-                        />
-                      ))}
-                    </ActionPanel.Submenu>
+                    <>
+                      <ActionPanel.Submenu
+                        title={`New Card Order: ${newOrderTitle}`}
+                      >
+                        {newCardOrders.map((option) => (
+                          <Action
+                            key={option.value}
+                            title={option.title}
+                            onAction={() =>
+                              updateNewCardPreferences(m.mode, {
+                                newOrder: option.value,
+                              })
+                            }
+                          />
+                        ))}
+                      </ActionPanel.Submenu>
+                      <ActionPanel.Submenu
+                        title={`New Card Placement: ${placementTitle}`}
+                      >
+                        {newCardPlacements.map((option) => (
+                          <Action
+                            key={option.value}
+                            title={option.title}
+                            onAction={() =>
+                              updateNewCardPreferences(m.mode, {
+                                placement: option.value,
+                              })
+                            }
+                          />
+                        ))}
+                      </ActionPanel.Submenu>
+                    </>
                   )}
                   <Action
                     title={

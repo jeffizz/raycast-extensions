@@ -1,5 +1,5 @@
 import type { Library, Mode } from "./model";
-import type { Question } from "./learning";
+import { orderNewCards, type NewCardOrder, type Question } from "./learning";
 export function localDay(date = new Date()) {
   return [date.getFullYear(), date.getMonth(), date.getDate()].join("-");
 }
@@ -29,28 +29,69 @@ export function emptyDailyUsage(lib: Library, mode: Mode) {
     reviewLimit: lib.settings?.practice?.[mode]?.dailyReview ?? Infinity,
   };
 }
+export const newCardPlacements = [
+  { value: "review-first", title: "After Reviews" },
+  { value: "mixed", title: "Mix with Reviews" },
+  { value: "new-first", title: "Before Reviews" },
+] as const;
+export type NewCardPlacement = (typeof newCardPlacements)[number]["value"];
+export const defaultNewCardPlacement: NewCardPlacement = "mixed";
+
 export function limitDailyQueue(
   lib: Library,
   mode: Mode,
   queue: Question[],
   date = new Date(),
   precomputedUsage?: ReturnType<typeof dailyUsage>,
-  reviewFirst = true,
+  {
+    newOrder = "import",
+    placement = defaultNewCardPlacement,
+    random = Math.random,
+    extraPractice = false,
+  }: {
+    newOrder?: NewCardOrder;
+    placement?: NewCardPlacement;
+    random?: () => number;
+    extraPractice?: boolean;
+  } = {},
 ) {
   if (mode === "copy") return queue;
   const usage = precomputedUsage ?? dailyUsage(lib, mode, date);
   const cards = new Set(lib.cards.map((c) => c.id));
-  let newLeft = Math.max(0, usage.newLimit - usage.newToday.size);
-  let reviewLeft = Math.max(0, usage.reviewLimit - usage.reviews.size);
-  const fresh: Question[] = [];
-  const review: Question[] = reviewFirst ? [] : fresh;
+  let newLeft = extraPractice
+    ? Infinity
+    : Math.max(0, usage.newLimit - usage.newToday.size);
+  let reviewLeft = extraPractice
+    ? Infinity
+    : Math.max(0, usage.reviewLimit - usage.reviews.size);
+  const newCandidates: Question[] = [];
+  const review: Question[] = [];
+  // The input from questions() is already in due order.
   for (const q of queue) {
-    const isNew = !cards.has(q.id) || usage.newToday.has(q.id);
-    if (isNew) {
-      if (usage.newToday.has(q.id) || newLeft-- > 0) fresh.push(q);
-    } else if (usage.reviews.has(q.id) || reviewLeft-- > 0) review.push(q);
+    if (!cards.has(q.id) || usage.newToday.has(q.id)) {
+      if (newLeft > 0 || usage.newToday.has(q.id)) newCandidates.push(q);
+    } else if (usage.reviews.has(q.id) || reviewLeft-- > 0) {
+      review.push(q);
+    }
   }
-  return reviewFirst ? [...review, ...fresh] : fresh;
+  const fresh = orderNewCards(newCandidates, lib, newOrder, random).filter(
+    (q) => usage.newToday.has(q.id) || newLeft-- > 0,
+  );
+  if (placement === "review-first") return [...review, ...fresh];
+  if (placement === "new-first") return [...fresh, ...review];
+
+  const total = review.length + fresh.length;
+  const mixed: Question[] = [];
+  let newIndex = 0;
+  let reviewIndex = 0;
+  const midpoint = (total - 1) / 2;
+  for (let slot = 1; slot <= total; slot++) {
+    const newTarget = Math.floor((slot * fresh.length + midpoint) / total);
+    mixed.push(
+      newIndex < newTarget ? fresh[newIndex++] : review[reviewIndex++],
+    );
+  }
+  return mixed;
 }
 export function dailySummary(u: ReturnType<typeof dailyUsage>) {
   return (
