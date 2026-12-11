@@ -43,8 +43,8 @@ export function ReinforcementQuestion({
   }, []);
   useEffect(() => {
     // Select the hint only after the row has been added to the list.
-    if (showExample && !picked) setSelected("example");
-  }, [showExample, picked]);
+    if (showExample) setSelected("example");
+  }, [showExample]);
   const lock = useRef(false);
   const select = async (choice: Choice) => {
     if (lock.current || picked) return;
@@ -69,22 +69,31 @@ export function ReinforcementQuestion({
         "Use ⌘1–4, Actions, or move to an option and press Return. Moving selection alone does not answer.",
     });
   };
+  const revealExample = () => {
+    if (lock.current) return;
+    if (!example) {
+      void showToast({ title: "No saved example for the answer" });
+      return;
+    }
+    if (showExample) setSelected("example");
+    else setShowExample(true);
+  };
   const selectedChoice = choices.find((c) => "option-" + c.wordId === selected);
   const actions = (questionRow = false, exampleRow = false) => (
     <ActionPanel>
+      {exampleRow && example && (
+        <Action
+          title="Speak Example"
+          icon={Icon.SpeakerHigh}
+          onAction={() => speakTexts([example.french]).catch(report)}
+        />
+      )}
       {picked && <Action title="Continue" onAction={onContinue} />}
       {questionRow && (
         <Action
           title="Speak Word"
           icon={Icon.SpeakerHigh}
           onAction={() => onSpeak().catch(report)}
-        />
-      )}
-      {exampleRow && example && (
-        <Action
-          title="Speak Example"
-          icon={Icon.SpeakerHigh}
-          onAction={() => speakTexts([example.french]).catch(report)}
         />
       )}
       {!picked && (
@@ -97,13 +106,6 @@ export function ReinforcementQuestion({
               onAction={() =>
                 selectedChoice ? select(selectedChoice) : instructions()
               }
-            />
-          )}
-          {rowsReady && example && !showExample && (
-            <Action
-              title="Show Example Hint"
-              shortcut={{ modifiers: ["cmd"], key: "h" }}
-              onAction={() => setShowExample(true)}
             />
           )}
           <Action title="Answering Instructions" onAction={instructions} />
@@ -121,6 +123,13 @@ export function ReinforcementQuestion({
             ))}
           </ActionPanel.Section>
         </>
+      )}
+      {rowsReady && (picked || (example && !showExample)) && (
+        <Action
+          title={picked ? "Show Answer Example" : "Show Example Hint"}
+          shortcut={{ modifiers: ["cmd"], key: "h" }}
+          onAction={revealExample}
+        />
       )}
       <Action
         title="End Session"

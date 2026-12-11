@@ -174,10 +174,12 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
 - Recall dimensions have independent schedules. Copy Spelling/reinforcement must not create normal FSRS ratings.
 - Recall Meaning list hints sample one sentence from the earliest sense with saved examples, then fall back to unassigned examples.
   Allow Command-H before and after reveal until rating. Keep only the current hint and show its
-  translation after reveal. First generation writes one word only when it has no saved examples.
+  translation after reveal. Return on the hint row speaks the sentence. First generation writes one word
+  only when it has no saved examples.
   Multiple-choice hints use saved examples for the actual answer sense only and never generate examples.
   Hide them by default. On Command-H, show one French hint above option A and select its row.
-  Show the displayed hint's translation only after answering.
+  After answering, Command-H on the question or any choice shows or focuses the correct answer’s
+  example with its translation. Return on the example row speaks the sentence.
   Study This Word loads missing notes sequentially on open, preferring saved data and then the shared AI tool cache.
   Senses, Examples, Mnemonic, Collocations and Word Family each have a bounded local disk cache (90 days, 400 entries).
   AI generation cache hits refresh the last-used timestamp. Expiry and capacity eviction use that timestamp.

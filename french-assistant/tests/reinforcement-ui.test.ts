@@ -30,11 +30,11 @@ test("multiple-choice hints are opt-in and show the translation only after answe
   );
   assert.match(
     component,
-    /title="Show Example Hint"\s+shortcut=\{\{ modifiers: \["cmd"\], key: "h" \}\}\s+onAction=\{\(\) => setShowExample\(true\)\}/,
+    /title=\{picked \? "Show Answer Example" : "Show Example Hint"\}\s+shortcut=\{\{ modifiers: \["cmd"\], key: "h" \}\}\s+onAction=\{revealExample\}/,
   );
   assert.match(
     component,
-    /if \(showExample && !picked\) setSelected\("example"\);\s*\}, \[showExample, picked\]\);/,
+    /if \(showExample\) setSelected\("example"\);\s*\}, \[showExample\]\);/,
   );
   const hintStart = component.indexOf(
     "{rowsReady && showExample && example && (",
@@ -51,6 +51,40 @@ test("multiple-choice hints are opt-in and show the translation only after answe
   assert.ok(hint.includes("actions={actions(false, true)}"));
   assert.ok(
     hint.includes("subtitle={picked ? example.translation : undefined}"),
+  );
+});
+
+test("answer feedback exposes the shared example shortcut without replacing Return on question and option rows", () => {
+  assert.ok(
+    component.includes("rowsReady && (picked || (example && !showExample))"),
+  );
+  assert.match(
+    component,
+    /if \(showExample\) setSelected\("example"\);\s+else setShowExample\(true\);/,
+  );
+  const panel = component.slice(
+    component.indexOf("const actions ="),
+    component.indexOf('title="End Session"'),
+  );
+  assert.ok(
+    panel.indexOf('title="Speak Example"') < panel.indexOf('title="Continue"'),
+  );
+  assert.match(panel, /speakTexts\(\[example.french\]\)/);
+});
+
+test("Return on the normal practice hint row prioritizes sentence speech", () => {
+  const panel = practice.slice(
+    practice.indexOf("const actions = (example"),
+    practice.indexOf("const questionActions"),
+  );
+  assert.match(
+    panel,
+    /<ActionPanel>\s*\{example && \(\s*<Action\s+title="Speak Example"/,
+  );
+  assert.match(panel, /speakTexts\(\[example\]\)/);
+  assert.match(
+    practice,
+    /"example-hint"\]\)\}\s+title=\{hint.french\}[\s\S]*?actions=\{actions\(hint.french\)\}/,
   );
 });
 

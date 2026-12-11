@@ -1439,8 +1439,18 @@ function ActivePracticeSession({
     setSelected(q.id);
     setReturnToQuestionPending(false);
   };
-  const actions = (
+  const actions = (example?: string) => (
     <ActionPanel>
+      {example && (
+        <Action
+          title="Speak Example"
+          icon={Icon.SpeakerHigh}
+          onAction={() => {
+            practiceTime.record();
+            return speakTexts([example]).catch(report);
+          }}
+        />
+      )}
       {returnToQuestionPending && (
         <Action
           title="Return to Current Question"
@@ -1841,6 +1851,7 @@ function ActivePracticeSession({
       />
     </ActionPanel>
   );
+  const questionActions = actions();
   return (
     <List
       isLoading={busy}
@@ -1889,7 +1900,7 @@ function ActivePracticeSession({
         if (id) setSelected(id);
       }}
       navigationTitle={`${{ copy: "Copy Spelling", spelling: "Recall Spelling", meaning: "Recall Meaning", gender: "Noun Gender" }[q.mode]} · ${index + 1} / ${queue.length}`}
-      actions={actions}
+      actions={questionActions}
     >
       {queue
         .slice(window.start, window.end)
@@ -1967,7 +1978,7 @@ function ActivePracticeSession({
                 }
                 actions={
                   i === index ? (
-                    actions
+                    questionActions
                   ) : (
                     <ActionPanel>
                       <Action
@@ -1990,7 +2001,7 @@ function ActivePracticeSession({
                   title={hint.french}
                   subtitle={revealed ? hint.translation : undefined}
                   icon={Icon.Document}
-                  actions={actions}
+                  actions={actions(hint.french)}
                 />
               )}
               {listLayout &&
@@ -2004,14 +2015,14 @@ function ActivePracticeSession({
                       title={meaningSpelling.expected}
                       subtitle="Correct Spelling"
                       icon={Icon.CheckCircle}
-                      actions={actions}
+                      actions={questionActions}
                     />
                     <List.Item
                       id={JSON.stringify([q.id, "spelling-input"])}
                       title={meaningSpelling.answer}
                       subtitle="Your Input"
                       icon={Icon.XMarkCircle}
-                      actions={actions}
+                      actions={questionActions}
                     />
                   </>
                 )}
