@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { reorderedGroupName } from "./group-order";
-import { emptyDailyUsage, limitDailyQueue } from "./daily-limits";
+import { emptyDailyUsage, limitDailyQueue, localDay } from "./daily-limits";
 import { recordAnswer, type Question } from "./learning";
 import type { Grade } from "ts-fsrs";
+import type { PracticeTime } from "./practice-time";
 import {
   mkdir,
   chmod,
@@ -137,6 +138,12 @@ CREATE TABLE IF NOT EXISTS collocation_word_views(
   word_id TEXT PRIMARY KEY REFERENCES words(id) ON DELETE CASCADE,
   viewed_at TEXT NOT NULL,
   view_count INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS practice_time(
+  mode TEXT NOT NULL,
+  day TEXT NOT NULL,
+  elapsed_ms INTEGER NOT NULL CHECK(elapsed_ms > 0),
+  PRIMARY KEY(mode, day)
 );
 CREATE TABLE IF NOT EXISTS groups_data(id TEXT PRIMARY KEY,data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cards(id TEXT PRIMARY KEY,word_id TEXT NOT NULL REFERENCES words(id),data TEXT NOT NULL);
@@ -998,6 +1005,35 @@ export class Store {
     );
     return raw ? JSON.parse(raw) : undefined;
   }
+  async addPracticeTime(mode: Mode, days: ReadonlyMap<string, number>) {
+    if (!days.size) return;
+    await this.init();
+    const values = [...days].map(
+      ([day, ms]) => `(${sql(mode)},${sql(day)},${sql(String(ms))})`,
+    );
+    await sqlite(
+      this.path,
+      `INSERT INTO practice_time(mode,day,elapsed_ms) VALUES ${values.join(",")}
+      ON CONFLICT(mode,day) DO UPDATE SET elapsed_ms=practice_time.elapsed_ms+excluded.elapsed_ms;`,
+    );
+  }
+
+  async practiceTimeTotals(
+    date = new Date(),
+  ): Promise<Partial<Record<Mode, PracticeTime>>> {
+    await this.init();
+    const raw = await sqlite(
+      this.path,
+      `SELECT mode, SUM(CASE WHEN day=${sql(localDay(date))} THEN elapsed_ms ELSE 0 END) AS todayMs,
+         SUM(elapsed_ms) AS totalMs FROM practice_time GROUP BY mode;`,
+      true,
+    );
+    const rows: (PracticeTime & { mode: Mode })[] = JSON.parse(raw || "[]");
+    return Object.fromEntries(
+      rows.map(({ mode, todayMs, totalMs }) => [mode, { todayMs, totalMs }]),
+    );
+  }
+
   async getMeta<T>(key: string): Promise<T | undefined> {
     await this.init();
     // Metadata is already JSON. Avoid re-encoding a large JSON string in CLI JSON mode.
@@ -1044,7 +1080,7 @@ export class Store {
     // Backup status belongs to this computer, not to the portable library.
     await sqlite(
       path,
-      "DELETE FROM meta WHERE key <> 'header'; DROP TABLE IF EXISTS collocation_word_views; PRAGMA journal_mode=DELETE; VACUUM;",
+      "DELETE FROM meta WHERE key <> 'header'; DROP TABLE IF EXISTS collocation_word_views; DROP TABLE IF EXISTS practice_time; PRAGMA journal_mode=DELETE; VACUUM;",
     );
     return path;
   }

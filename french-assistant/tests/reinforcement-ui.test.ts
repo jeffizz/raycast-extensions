@@ -81,7 +81,10 @@ test("the question row speaks before answering and continues after answering", (
   assert.ok(
     panel.indexOf('title="Continue"') < panel.indexOf('title="Speak Word"'),
   );
-  assert.ok(practice.includes("onSpeak={() => speakWord(challenge.word)}"));
+  assert.match(
+    practice,
+    /onSpeak=\{\(\) => \{\s+practiceTime\.record\(\);\s+return speakWord\(challenge\.word\);\s+\}\}/,
+  );
 });
 
 test("reinforcement continuation restores pending question and rejects old list events", () => {

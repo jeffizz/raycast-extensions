@@ -200,6 +200,8 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
   Persist both selections locally and independently for each recall mode. Prioritize Individually Added New
   Cards defaults on per mode and ranks words without an import batch ID first within the current source,
   preserving New Card Order within each group. Keep review order and source eligibility independent.
+- Practice time is local and grouped by mode and local calendar day. Count intervals between practice
+  interactions, skipping gaps over two minutes. Keep elapsed time out of vocabulary backups.
 - Overview and daily statistics derive from stored records. Do not introduce separate counters that drift
   from authoritative data without an explicit design.
 

@@ -16,6 +16,8 @@ import {
   preparedChoices,
   readChoiceMaterial,
 } from "./ai/choice-preparation";
+import { formatPracticeTime } from "./core/practice-time";
+import { usePracticeTime } from "./use-practice-time";
 import { StudyWord, loadStudyExamples } from "./ai/study-examples";
 import { exampleHint } from "./core/example-hint";
 import { choiceSense } from "./core/reinforcement";
@@ -162,6 +164,9 @@ type NewCardPreferences = {
 export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
   const { lib, daily, loading, refresh } = useLibrary(true, true),
     { push } = useNavigation();
+  const { data: practiceTime, revalidate: refreshPracticeTime } = usePromise(
+    () => store.practiceTimeTotals(),
+  );
   const familiarityRating = useFamiliarityRating();
   const practiceWordIds = wordIds;
   const [all, setAll] = useState(false);
@@ -300,14 +305,18 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
             fuzzy: "Fuzzy",
             known: "Know",
           }[filters.familiarity];
+          const time = practiceTime?.[m.mode];
+          const timeLabel = practiceTime
+            ? `${formatPracticeTime(time?.todayMs ?? 0)} / ${formatPracticeTime(time?.totalMs ?? 0)}`
+            : "—";
           const today =
             m.mode === "copy"
-              ? `**In next session:** ${queue.length} cards`
+              ? `| Practice Time |\n| ---: |\n| ${timeLabel} |`
               : dailySummary(
                   usage,
-                  queue.length,
                   candidates.filter((q) => q.due <= now && cardIds.has(q.id))
                     .length,
+                  timeLabel,
                 );
           const source = [
             "| Collections | Part of speech | Familiarity |",
@@ -393,6 +402,7 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
                           mode={m.mode}
                           autoSpeak={modeSettings(lib, m.mode).autoSpeak}
                           onFinished={refresh}
+                          onPracticeTimeSaved={refreshPracticeTime}
                         />,
                       );
                     }}
@@ -499,7 +509,12 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
                       }
                     }}
                   />
-                  <Action title="Refresh" onAction={refresh} />
+                  <Action
+                    title="Refresh"
+                    onAction={async () => {
+                      await Promise.all([refresh(), refreshPracticeTime()]);
+                    }}
+                  />
                 </ActionPanel>
               }
             />
@@ -527,6 +542,7 @@ type SessionProps = {
   manageWords?: boolean;
   autoSpeak: boolean;
   onFinished: () => Promise<void>;
+  onPracticeTimeSaved?: () => void;
 };
 export function PracticeSession(props: SessionProps) {
   const mode = props.mode ?? props.queue[0]?.mode ?? "copy";
@@ -757,6 +773,7 @@ function ActivePracticeSession({
   initialSpeakAfterSubmit,
   initialAdvanceAfterCorrect,
   onFinished,
+  onPracticeTimeSaved,
 }: {
   queue: Question[];
   initialProgress?: CopyProgress;
@@ -769,7 +786,9 @@ function ActivePracticeSession({
   manageWords?: boolean;
   autoSpeak: boolean;
   onFinished: () => Promise<void>;
+  onPracticeTimeSaved?: () => void;
 }) {
+  const practiceTime = usePracticeTime(queue[0].mode, onPracticeTimeSaved);
   const [index, setIndex] = useState(initialProgress?.index ?? 0),
     [answer, setAnswer] = useState(initialProgress?.answer ?? ""),
     [revealed, setRevealed] = useState(initialProgress?.revealed ?? false),
@@ -1175,12 +1194,14 @@ function ActivePracticeSession({
   const finish = async () => {
     if (ending.current) return;
     ending.current = true;
+    if (!done || challenge) practiceTime.pause();
     preparation.current?.abort();
     submissionVersion.current++;
     stopSpeech();
     try {
       await pending.current;
       await progressWrites.current;
+      await practiceTime.flush();
       await autoBackup();
       await onFinished();
       pop();
@@ -1206,6 +1227,7 @@ function ActivePracticeSession({
           loadingChoices))
     )
       return;
+    practiceTime.record();
     working.current = true;
     setBusy(true);
     const version = ++submissionVersion.current;
@@ -1282,6 +1304,7 @@ function ActivePracticeSession({
       setRevealed(false);
       stopSpeech();
       if (nextIndex === queue.length && !presentedChoice) {
+        await practiceTime.flush();
         await autoBackup();
         await onFinished();
       }
@@ -1299,7 +1322,10 @@ function ActivePracticeSession({
     return (
       <ReinforcementQuestion
         word={challenge.word.word}
-        onSpeak={() => speakWord(challenge.word)}
+        onSpeak={() => {
+          practiceTime.record();
+          return speakWord(challenge.word);
+        }}
         example={(() => {
           const sense = choiceSense(
             challenge.word,
@@ -1316,6 +1342,7 @@ function ActivePracticeSession({
         onEnd={finish}
         choices={challenge.choices}
         onAnswer={async () => {
+          practiceTime.record();
           const state = reinforcement.current;
           if (!state) throw Error("Reinforcement state unavailable.");
           const next = reinforceAfterChoice(state, challenge.word.id);
@@ -1326,12 +1353,17 @@ function ActivePracticeSession({
           if (autoSpeak) void speakWord(challenge.word).catch(report);
         }}
         onContinue={() => {
+          practiceTime.record();
           stopSpeech();
           selectionEpoch.current++;
           setReturnToQuestionPending(!!queue[index]);
           setSelected(queue[window.start]?.id);
           setChallenge(undefined);
-          if (done) void autoBackup().then(onFinished).catch(report);
+          if (done)
+            void Promise.resolve(practiceTime.flush())
+              .then(autoBackup)
+              .then(onFinished)
+              .catch(report);
         }}
       />
     );
@@ -1411,6 +1443,7 @@ function ActivePracticeSession({
     />
   ) : null;
   const returnToCurrentQuestion = () => {
+    practiceTime.record();
     setSelected(q.id);
     setReturnToQuestionPending(false);
   };
@@ -1453,6 +1486,7 @@ function ActivePracticeSession({
           icon={Icon.Eye}
           onAction={() => {
             if (working.current || ending.current) return;
+            practiceTime.record();
             setRevealed(true);
             void persistProgress(index, answer, true).catch(report);
             if (
@@ -1513,14 +1547,16 @@ function ActivePracticeSession({
         }
         icon={Icon.SpeakerHigh}
         shortcut={{ modifiers: ["cmd"], key: "b" }}
-        onAction={() =>
-          speakTexts(practiceSpeechTexts(q, revealed)).catch(report)
-        }
+        onAction={() => {
+          practiceTime.record();
+          return speakTexts(practiceSpeechTexts(q, revealed)).catch(report);
+        }}
       />
       <Action
         title="Confusion Groups"
         icon={Icon.List}
         onAction={() => {
+          practiceTime.pause();
           stopSpeech();
           push(<RelatedConfusionGroups wordId={q.word.id} />);
         }}
@@ -1720,6 +1756,7 @@ function ActivePracticeSession({
             if (hintRequest.current || working.current || ending.current)
               return;
             const controller = new AbortController();
+            practiceTime.record();
             preparation.current?.abort();
             hintRequest.current = controller;
             try {
@@ -1753,6 +1790,7 @@ function ActivePracticeSession({
               void showToast({ title: "Example request in progress" });
               return;
             }
+            practiceTime.pause();
             preparation.current?.abort();
             push(
               <StudyWord
@@ -1824,6 +1862,7 @@ function ActivePracticeSession({
           !working.current &&
           !ending.current
         ) {
+          if (v !== answer) practiceTime.record();
           setAnswer(v);
           if (
             isInput &&
