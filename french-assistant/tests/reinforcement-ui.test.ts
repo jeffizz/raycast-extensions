@@ -66,7 +66,7 @@ test("Return on the normal practice hint row prioritizes sentence speech", () =>
   );
   assert.match(
     panel,
-    /<ActionPanel>\s*\{example && \(\s*<Action\s+title="Speak Example"/,
+    /<ActionPanel[^>]*>\s*\{example && \(\s*<Action\s+title="Speak Example"/,
   );
   assert.match(panel, /speakTexts\(\[example\]\)/);
   assert.match(
@@ -90,7 +90,7 @@ test("only a question built from prepared AI picks displays the AI Assisted mark
   );
   assert.match(
     practice,
-    /setChallenge\(\{\s*word,\s*choices,\s*aiAssisted: prepared !== undefined,?\s*\}\)/,
+    /return \{\s*word,\s*choices,\s*aiAssisted: prepared !== undefined,\s*nextIndex,?\s*\}/,
   );
   assert.ok(practice.includes("aiAssisted={challenge.aiAssisted}"));
   const row = component.slice(
@@ -131,8 +131,12 @@ test("the question row speaks before answering and continues after answering", (
 
 test("reinforcement continuation restores pending question and rejects old list events", () => {
   assert.ok(practice.includes("onContinue={pop}"));
-  assert.ok(practice.includes("setReturnToQuestionPending(!!queue[index])"));
-  assert.ok(practice.includes("setSelected(queue[window.start]?.id)"));
+  assert.match(
+    practice,
+    /if \(presentedChoice\) \{[\s\S]*?setChallenge\(presentedChoice\);\s*return;\s*\}\s*advanceQuestion\(nextIndex\);/,
+  );
+  assert.ok(practice.includes("advanceQuestion(challenge.nextIndex)"));
+  assert.ok(!practice.includes("setSelected(queue[window.start]?.id)"));
   assert.ok(practice.includes("onAction={returnToCurrentQuestion}"));
   assert.ok(
     practice.includes("renderedSelectionEpoch !== selectionEpoch.current"),
@@ -141,10 +145,9 @@ test("reinforcement continuation restores pending question and rejects old list 
   assert.ok(!practice.includes("restoreQuestionFocus"));
   const navigation = practice.slice(
     practice.indexOf("const returnToCurrentQuestion ="),
-    practice.indexOf("const actions ="),
+    practice.indexOf("const navigationActions ="),
   );
-  assert.ok(navigation.includes("initialQuestionId.current = q.id"));
-  assert.ok(navigation.includes("setReturnToQuestionPending(false)"));
+  assert.ok(navigation.includes("setSelected(q.id)"));
   assert.ok(!navigation.includes("submit("));
   assert.ok(!navigation.includes("setRevealed("));
   assert.ok(

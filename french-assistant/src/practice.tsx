@@ -863,7 +863,6 @@ function ActivePracticeSession({
       initialProgress?.results ?? [],
     ),
     [selected, setSelected] = useState<string>();
-  const [questionListVersion, setQuestionListVersion] = useState(0);
   const [remainingDue, setRemainingDue] = useState<number>();
   const initialQuestionId = useRef(initialProgress ? undefined : queue[0]?.id);
   const initialSelectionPending = useRef(!!initialQuestionId.current);
@@ -872,7 +871,7 @@ function ActivePracticeSession({
   );
   useEffect(() => {
     if (initialQuestionId.current) setSelected(initialQuestionId.current);
-  }, [questionListVersion]);
+  }, []);
   const { value: savedListLayout = false, setValue: setListLayout } =
     useLocalStorage<boolean>(practiceLayoutKey(queue[0].mode), false);
   const [wordUpdates, setWordUpdates] = useState<Record<string, Word>>({});
@@ -1049,11 +1048,10 @@ function ActivePracticeSession({
     word: Word;
     choices: Choice[];
     aiAssisted: boolean;
+    nextIndex: number;
   }>();
   const selectionEpoch = useRef(0);
   const renderedSelectionEpoch = selectionEpoch.current;
-  const [returnToQuestionPending, setReturnToQuestionPending] =
-    useState(!!initialProgress);
   const [pendingCount, setPendingCount] = useState(0);
   useEffect(() => {
     let active = true;
@@ -1072,7 +1070,11 @@ function ActivePracticeSession({
       active = false;
     };
   }, [sessionLibraryId, choicesEnabled]);
-  const updateReinforcement = async (wordId: string, grade: Grade) => {
+  const updateReinforcement = async (
+    wordId: string,
+    grade: Grade,
+    nextIndex: number,
+  ) => {
     if (!choicesEnabled) return;
     const previous = reinforcementState(
       { libraryId: sessionLibraryId },
@@ -1116,10 +1118,8 @@ function ActivePracticeSession({
         await store.setMeta("meaning-reinforcement", presented);
         reinforcement.current = presented;
         if (ending.current) return;
-        selectionEpoch.current++;
-        setChallenge({ word, choices, aiAssisted: prepared !== undefined });
         warmChoices(presented, english);
-        return true;
+        return { word, choices, aiAssisted: prepared !== undefined, nextIndex };
       }
     }
     if (eligible.some(({ delay }) => delay > 0))
@@ -1221,7 +1221,6 @@ function ActivePracticeSession({
         stopSpeech();
         setIndex(nextIndex);
         setSelected(queue[nextIndex]?.id);
-        setReturnToQuestionPending(false);
         setAnswer("");
         setRevealed(false);
       }
@@ -1276,6 +1275,13 @@ function ActivePracticeSession({
     const due = await onFinished(true);
     if (typeof due === "number") setRemainingDue(due);
   };
+  const advanceQuestion = (nextIndex: number) => {
+    setIndex(nextIndex);
+    setSelected(queue[nextIndex]?.id);
+    setAnswer("");
+    setRevealed(false);
+    stopSpeech();
+  };
   const submit = async (
     rating: Grade,
     explicitAnswer?: string,
@@ -1283,6 +1289,7 @@ function ActivePracticeSession({
   ) => {
     if (
       !q ||
+      challenge ||
       working.current ||
       ending.current ||
       (q.mode === "meaning" &&
@@ -1303,7 +1310,10 @@ function ActivePracticeSession({
     // Input errors cannot be scored Good/Easy, and copying never updates FSRS.
     const grade: Grade = q.mode !== "meaning" && !correct ? 1 : rating;
     try {
-      let presentedChoice = false;
+      const nextIndex = advance
+        ? nextPracticeIndex(queue, index + 1, wordUpdates)
+        : index;
+      let presentedChoice: Awaited<ReturnType<typeof updateReinforcement>>;
       if (!saved.current.has(q.id)) {
         const save = store.savePracticeAnswer(sessionLibraryId, q, {
           rating: grade,
@@ -1328,10 +1338,10 @@ function ActivePracticeSession({
         setResults(resultLog.current);
         if (q.mode === "meaning") {
           try {
-            const update = updateReinforcement(q.word.id, grade);
+            const update = updateReinforcement(q.word.id, grade, nextIndex);
             pending.current = update;
             try {
-              presentedChoice = (await update) === true;
+              presentedChoice = await update;
             } finally {
               pending.current = Promise.resolve();
             }
@@ -1340,11 +1350,7 @@ function ActivePracticeSession({
           }
         }
       }
-      await persistProgress(
-        advance ? nextPracticeIndex(queue, index + 1, wordUpdates) : index,
-        advance ? "" : value,
-        !advance,
-      );
+      await persistProgress(nextIndex, advance ? "" : value, !advance);
       if (
         autoSpeak &&
         speakAfterSubmit &&
@@ -1363,14 +1369,14 @@ function ActivePracticeSession({
       }
       if (version !== submissionVersion.current || ending.current) return;
       if (!advance) return;
-      const nextIndex = nextPracticeIndex(queue, index + 1, wordUpdates);
-      setIndex(nextIndex);
-      setSelected(queue[nextIndex]?.id);
-      setAnswer("");
-      setRevealed(false);
-      stopSpeech();
-      if (nextIndex === queue.length && !presentedChoice)
-        await completeSession();
+      if (presentedChoice) {
+        // Keep the parent on the row it actually displays until the child closes.
+        selectionEpoch.current++;
+        setChallenge(presentedChoice);
+        return;
+      }
+      advanceQuestion(nextIndex);
+      if (nextIndex === queue.length) await completeSession();
     } catch (e) {
       pending.current = Promise.resolve();
       await report(e);
@@ -1389,9 +1395,16 @@ function ActivePracticeSession({
       challenge.word,
       preferences().languageMode === "en-only",
     );
-    if (!sense) {
+    const resumeQuestion = () => {
+      selectionEpoch.current++;
       openedChallenge.current = undefined;
       setChallenge(undefined);
+      advanceQuestion(challenge.nextIndex);
+      if (challenge.nextIndex === queue.length)
+        void completeSession().catch(report);
+    };
+    if (!sense) {
+      resumeQuestion();
       return;
     }
     let endSession = false;
@@ -1426,7 +1439,6 @@ function ActivePracticeSession({
             await store.setMeta("meaning-reinforcement", next);
             reinforcement.current = next;
             setPendingCount(next.tasks.length);
-            await persistProgress(index, answer, revealed);
             if (autoSpeak) void speakWord(challenge.word).catch(report);
           })();
           pending.current = save;
@@ -1439,14 +1451,13 @@ function ActivePracticeSession({
       />,
       () => {
         practiceTime.record();
-        stopSpeech();
-        selectionEpoch.current++;
-        setReturnToQuestionPending(!!queue[index]);
-        setSelected(queue[window.start]?.id);
-        openedChallenge.current = undefined;
-        setChallenge(undefined);
-        if (endSession) void finish();
-        else if (done) void completeSession().catch(report);
+        if (endSession) {
+          openedChallenge.current = undefined;
+          setChallenge(undefined);
+          void finish();
+        } else {
+          resumeQuestion();
+        }
       },
     );
   }, [challenge, busy]);
@@ -1537,17 +1548,36 @@ function ActivePracticeSession({
   ) : null;
   const returnToCurrentQuestion = () => {
     practiceTime.record();
-    // Rebuild the native list after an explicit jump so its row actions follow focus.
-    selectionEpoch.current++;
-    initialQuestionId.current = q.id;
-    initialSelectionPending.current = true;
-    setInitialRowsPending(true);
-    setSelected(undefined);
-    setQuestionListVersion((version) => version + 1);
-    setReturnToQuestionPending(false);
+    setSelected(q.id);
   };
+  const selectedOutsideQuestion =
+    selected !== undefined &&
+    selected !== q.id &&
+    !["example-hint", "spelling-correct", "spelling-input"].some(
+      (id) => selected === JSON.stringify([q.id, id]),
+    ) &&
+    !(
+      listLayout &&
+      q.word.senses.some(({ id }) => selected === JSON.stringify([q.id, id]))
+    );
+  const navigationActions = (
+    <ActionPanel key={`navigate:${q.id}:${renderedSelectionEpoch}`}>
+      <Action
+        title="Return to Current Question"
+        onAction={returnToCurrentQuestion}
+      />
+      {layoutAction}
+      <Action
+        title="End Session"
+        shortcut={{ modifiers: ["cmd", "shift"], key: "e" }}
+        onAction={finish}
+      />
+    </ActionPanel>
+  );
   const actions = (example?: string) => (
-    <ActionPanel>
+    <ActionPanel
+      key={`answer:${q.id}:${renderedSelectionEpoch}:${revealed}:${example !== undefined}`}
+    >
       {example && (
         <Action
           title="Speak Example"
@@ -1565,12 +1595,6 @@ function ActivePracticeSession({
             practiceTime.pause();
             stopSpeech();
           }}
-        />
-      )}
-      {returnToQuestionPending && (
-        <Action
-          title="Return to Current Question"
-          onAction={returnToCurrentQuestion}
         />
       )}
       {!revealed && isInput && (
@@ -1953,10 +1977,10 @@ function ActivePracticeSession({
       />
     </ActionPanel>
   );
+  // Refresh the row panels on return without changing the native list or its selection.
   const questionActions = actions();
   return (
     <List
-      key={questionListVersion}
       isLoading={busy}
       filtering={false}
       isShowingDetail={!listLayout || showErrorDetail}
@@ -1980,7 +2004,7 @@ function ActivePracticeSession({
         }
       }}
       searchBarPlaceholder={
-        returnToQuestionPending
+        selectedOutsideQuestion
           ? "Press Return to locate the current question…"
           : isInput
             ? "Type spelling…"
@@ -1994,7 +2018,8 @@ function ActivePracticeSession({
       }
       selectedItemId={selected}
       onSelectionChange={(id) => {
-        if (renderedSelectionEpoch !== selectionEpoch.current) return;
+        if (challenge || renderedSelectionEpoch !== selectionEpoch.current)
+          return;
         if (initialSelectionPending.current) {
           if (id !== initialQuestionId.current) return;
           initialSelectionPending.current = false;
@@ -2003,7 +2028,6 @@ function ActivePracticeSession({
         if (id) setSelected(id);
       }}
       navigationTitle={`${{ copy: "Copy Spelling", spelling: "Recall Spelling", meaning: "Recall Meaning", gender: "Noun Gender" }[q.mode]} · ${index + 1} / ${queue.length}`}
-      actions={questionActions}
     >
       {queue
         .slice(window.start, window.end)
@@ -2079,24 +2103,7 @@ function ActivePracticeSession({
                     />
                   ) : undefined
                 }
-                actions={
-                  i === index ? (
-                    questionActions
-                  ) : (
-                    <ActionPanel>
-                      <Action
-                        title="Return to Current Question"
-                        onAction={returnToCurrentQuestion}
-                      />
-                      {layoutAction}
-                      <Action
-                        title="End Session"
-                        shortcut={{ modifiers: ["cmd", "shift"], key: "e" }}
-                        onAction={finish}
-                      />
-                    </ActionPanel>
-                  )
-                }
+                actions={i === index ? questionActions : navigationActions}
               />
               {listLayout &&
                 i === index &&

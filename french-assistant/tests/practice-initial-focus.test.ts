@@ -10,7 +10,6 @@ test("practice initial selection targets only new sessions; resume uses Return n
   assert.ok(
     source.includes("useRef(initialProgress ? undefined : queue[0]?.id)"),
   );
-  assert.ok(source.includes("useState(!!initialProgress)"));
   assert.ok(source.includes("setSelected(initialQuestionId.current)"));
   assert.ok(source.includes("if (id !== initialQuestionId.current) return"));
   assert.ok(
@@ -20,18 +19,27 @@ test("practice initial selection targets only new sessions; resume uses Return n
   );
   assert.ok(source.includes("setInitialRowsPending(false)"));
 });
-test("first-entry initialization does not replace the manual reinforcement return fallback", () => {
-  assert.ok(source.includes("setReturnToQuestionPending(!!queue[index])"));
-  assert.ok(source.includes("setSelected(queue[window.start]?.id)"));
+test("manual return changes selection without replacing the mounted list", () => {
   const returnHandler = source.slice(
     source.indexOf("const returnToCurrentQuestion ="),
-    source.indexOf("const actions ="),
+    source.indexOf("const navigationActions ="),
   );
-  assert.ok(returnHandler.includes("initialQuestionId.current = q.id"));
-  assert.ok(
-    returnHandler.includes("setQuestionListVersion((version) => version + 1)"),
-  );
-  assert.ok(source.includes("key={questionListVersion}"));
+  assert.ok(returnHandler.includes("setSelected(q.id)"));
+  assert.ok(!source.includes("questionListVersion"));
+  assert.ok(!source.includes("setSelected(queue[window.start]?.id)"));
   assert.ok(!returnHandler.includes("setRevealed("));
   assert.ok(!returnHandler.includes("submit("));
+  assert.ok(
+    source.includes(
+      "actions={i === index ? questionActions : navigationActions}",
+    ),
+  );
+  assert.ok(
+    source.includes("key={`navigate:${q.id}:${renderedSelectionEpoch}`}"),
+  );
+  assert.ok(
+    source.includes(
+      "key={`answer:${q.id}:${renderedSelectionEpoch}:${revealed}:${example !== undefined}`}",
+    ),
+  );
 });
