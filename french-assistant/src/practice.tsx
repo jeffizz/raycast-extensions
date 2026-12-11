@@ -149,7 +149,6 @@ function FamiliarityRatingAction({
           ? "Disable Update Familiarity from Rating"
           : "Enable Update Familiarity from Rating"
       }
-      shortcut={{ modifiers: ["cmd", "shift"], key: "f" }}
       onAction={onAction}
     />
   );
