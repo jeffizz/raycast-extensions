@@ -972,6 +972,7 @@ function ActivePracticeSession({
   const [challenge, setChallenge] = useState<{
     word: Word;
     choices: Choice[];
+    aiAssisted: boolean;
   }>();
   const selectionEpoch = useRef(0);
   const renderedSelectionEpoch = selectionEpoch.current;
@@ -1040,7 +1041,7 @@ function ActivePracticeSession({
         reinforcement.current = presented;
         if (ending.current) return;
         selectionEpoch.current++;
-        setChallenge({ word, choices });
+        setChallenge({ word, choices, aiAssisted: prepared !== undefined });
         warmChoices(presented, english);
         return true;
       }
@@ -1313,6 +1314,7 @@ function ActivePracticeSession({
   if (challenge)
     return (
       <ReinforcementQuestion
+        aiAssisted={challenge.aiAssisted}
         word={challenge.word.word}
         onSpeak={() => {
           practiceTime.record();

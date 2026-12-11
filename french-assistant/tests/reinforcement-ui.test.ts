@@ -90,10 +90,31 @@ test("Return on the normal practice hint row prioritizes sentence speech", () =>
 
 test("choice rows share safe actions and explicitly identify outcome and correct answer", () => {
   assert.ok(component.includes("actions={actions()}"));
-  assert.ok(component.includes('"Correct · Not Graded"'));
-  assert.ok(component.includes('"Incorrect · Not Graded"'));
+  assert.ok(component.includes('"Correct"'));
+  assert.ok(component.includes('"Incorrect"'));
+  assert.doesNotMatch(component, /not graded/i);
   assert.ok(component.includes('text: "Correct Answer"'));
   assert.ok(component.includes('text: "Your Answer"'));
+});
+test("only a question built from prepared AI picks displays the AI Assisted marker", () => {
+  assert.match(
+    practice,
+    /choicesFromPool\(word, prepared \?\? pool, english\)/,
+  );
+  assert.match(
+    practice,
+    /setChallenge\(\{\s*word,\s*choices,\s*aiAssisted: prepared !== undefined,?\s*\}\)/,
+  );
+  assert.ok(practice.includes("aiAssisted={challenge.aiAssisted}"));
+  const row = component.slice(
+    component.indexOf('id="question"'),
+    component.indexOf("actions={actions(true)}"),
+  );
+  assert.ok(
+    row.includes(
+      'accessories={aiAssisted ? [{ text: "AI Assisted" }] : undefined}',
+    ),
+  );
 });
 test("the question row speaks before answering and continues after answering", () => {
   const question = component.slice(

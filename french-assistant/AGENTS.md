@@ -35,7 +35,8 @@ Keep Verb Conjugation and its practice views independent of the personal vocabul
 - Browse offers AI vocabulary creation for screened searches without an exact headword, even if partial matches exist. Do not read the clipboard or send a request until generation is explicitly triggered.
 - Multiple-choice candidates use bounded SQLite pages. Reject overlapping glosses across all target senses.
   Optional background AI may choose existing sense IDs only, never supply option text. Do not block practice on AI.
-  Limit automatic requests per open session and report their usage separately.
+  Limit automatic requests per open session and report their usage separately. Show AI Assisted only
+  on the current question when it uses prepared AI picks, without storing that status in history.
   Keep at most 256 prepared-choice entries on disk. Valid reuse refreshes eviction order, not the 30-day pick or 90-day hint lifetime.
 - When a change introduces or supersedes a stable rule, update this guide and relevant documentation/tests.
   Do not accumulate transcripts, temporary status, commit hashes or exhaustive feature history here.

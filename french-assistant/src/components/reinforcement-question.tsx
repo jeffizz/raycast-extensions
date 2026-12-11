@@ -13,6 +13,7 @@ import { speakTexts } from "../speech";
 import { report } from "../runtime";
 
 export function ReinforcementQuestion({
+  aiAssisted,
   word,
   correctId,
   onEnd,
@@ -22,6 +23,7 @@ export function ReinforcementQuestion({
   onAnswer,
   onContinue,
 }: {
+  aiAssisted: boolean;
   word: string;
   correctId: string;
   onEnd: () => Promise<void>;
@@ -157,10 +159,10 @@ export function ReinforcementQuestion({
       }}
       searchBarPlaceholder={
         picked
-          ? "Press Return to continue · Not graded"
+          ? "Press Return to continue"
           : "Choose with ⌘1–4 or Actions, or select an option and press Return"
       }
-      navigationTitle="Multiple Choice · Not Graded"
+      navigationTitle="Multiple Choice"
       actions={actions()}
     >
       <List.Item
@@ -176,10 +178,11 @@ export function ReinforcementQuestion({
         subtitle={
           picked
             ? picked.wordId === correctId
-              ? "Correct · Not Graded"
-              : "Incorrect · Not Graded"
-            : "Multiple Choice · Not Graded"
+              ? "Correct"
+              : "Incorrect"
+            : undefined
         }
+        accessories={aiAssisted ? [{ text: "AI Assisted" }] : undefined}
         actions={actions(true)}
       />
       {rowsReady && showExample && example && (
