@@ -173,7 +173,8 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
 
 - Recall dimensions have independent schedules. Copy Spelling/reinforcement must not create normal FSRS ratings.
 - Recall Meaning list hints sample one sentence from the earliest sense with saved examples, then fall back to unassigned examples.
-  Keep only the current hint; show its translation after reveal. First generation writes one word only when it has no saved examples.
+  Allow Command-H before and after reveal until rating. Keep only the current hint and show its
+  translation after reveal. First generation writes one word only when it has no saved examples.
   Multiple-choice hints use saved examples for the actual answer sense only and never generate examples.
   Hide them by default. On Command-H, show one French hint above option A and select its row.
   Show the displayed hint's translation only after answering.

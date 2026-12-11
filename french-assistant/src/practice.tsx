@@ -1712,12 +1712,13 @@ function ActivePracticeSession({
         </ActionPanel.Submenu>
       )}
       {layoutAction}
-      {listLayout && !revealed && q.mode === "meaning" && !hint && (
+      {listLayout && q.mode === "meaning" && !hint && (
         <Action
           title="Show Example Hint"
           shortcut={{ modifiers: ["cmd"], key: "h" }}
           onAction={async () => {
-            if (hintRequest.current || ending.current) return;
+            if (hintRequest.current || working.current || ending.current)
+              return;
             const controller = new AbortController();
             preparation.current?.abort();
             hintRequest.current = controller;
