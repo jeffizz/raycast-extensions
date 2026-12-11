@@ -561,9 +561,11 @@ export function readingVocabularyDetail(item: ReadingWord) {
 export function ReadingResults({
   record: initialRecord,
   onChanged,
+  onBackToPractice,
 }: {
   record: ReadingRecord;
   onChanged?: () => void;
+  onBackToPractice?: () => void;
 }) {
   const { pop, push } = useNavigation();
   const choosingModel = useRef(false);
@@ -650,6 +652,7 @@ export function ReadingResults({
       onReanalyse={chooseReanalysisModel}
       onDelete={deleteAnalysis}
       onCancel={() => request.current?.abort()}
+      onBackToPractice={onBackToPractice}
     />
   );
 }
@@ -660,12 +663,14 @@ function ReadingResultView({
   onReanalyse,
   onCancel,
   onDelete,
+  onBackToPractice,
 }: {
   record: ReadingRecord;
   reanalysing: boolean;
   onReanalyse: () => Promise<void>;
   onCancel: () => void;
   onDelete: () => Promise<void>;
+  onBackToPractice?: () => void;
 }) {
   const { push } = useNavigation();
   const { analysis } = record;
@@ -788,6 +793,9 @@ function ReadingResultView({
     .filter(Boolean)
     .join("\n\n");
 
+  const backToPractice = onBackToPractice && (
+    <Action title="Back to Practice" onAction={onBackToPractice} />
+  );
   return (
     <List
       navigationTitle="French Reading Analysis"
@@ -838,6 +846,7 @@ function ReadingResultView({
                 }
               />
               {analysisActions}
+              {backToPractice}
               <Action.CopyToClipboard
                 title="Copy Translation"
                 content={analysis.translation}
@@ -901,6 +910,7 @@ function ReadingResultView({
                     {saveAction({ kind: "vocabulary", value: item })}
                     {refreshAction}
                     {analysisActions}
+                    {backToPractice}
                   </ActionPanel>
                 }
               />
@@ -957,6 +967,7 @@ function ReadingResultView({
                     {saveAction({ kind: "collocation", value: item })}
                     {refreshAction}
                     {analysisActions}
+                    {backToPractice}
                   </ActionPanel>
                 }
               />

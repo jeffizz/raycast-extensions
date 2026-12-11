@@ -47,7 +47,10 @@ export class PracticeClock {
 
 export function formatPracticeTime(ms: number) {
   const seconds = Math.floor(ms / 1000);
-  if (seconds >= 3600) return `${Math.floor(seconds / 3600)}h`;
+  if (seconds >= 3600) {
+    const minutes = Math.floor(seconds / 60) % 60;
+    return `${Math.floor(seconds / 3600)}h${minutes ? `${minutes}m` : ""}`;
+  }
   if (seconds >= 60) return `${Math.floor(seconds / 60)}m`;
   return `${seconds}s`;
 }

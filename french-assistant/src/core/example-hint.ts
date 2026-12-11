@@ -1,13 +1,17 @@
-import type { Word } from "./model";
+import type { Example, Word } from "./model";
 
-export function exampleHint(
-  word: Pick<Word, "senses" | "examples">,
-  random = Math.random,
-) {
-  for (const { id } of word.senses) {
-    const pool = word.examples.filter((example) => example.senseId === id);
-    if (pool.length) return pool[Math.floor(random() * pool.length)];
+export function nextExampleHint(
+  word: Pick<Word, "examples">,
+  senseId: string,
+  previousId?: string,
+): Example | undefined {
+  let first: Example | undefined;
+  let returnNext = false;
+  for (const example of word.examples) {
+    if (example.senseId !== senseId) continue;
+    first ??= example;
+    if (previousId === undefined || returnNext) return example;
+    if (example.id === previousId) returnNext = true;
   }
-  const unassigned = word.examples.filter((example) => !example.senseId);
-  return unassigned[Math.floor(random() * unassigned.length)];
+  return first;
 }

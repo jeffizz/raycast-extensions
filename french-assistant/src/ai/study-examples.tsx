@@ -21,6 +21,7 @@ export async function saveFirstExamples(
   word: Word,
   senseId: string,
   items: Candidate[],
+  scope: "word" | "sense" = "word",
 ) {
   const seen = new Set<string>();
   const examples: Example[] = [];
@@ -34,24 +35,30 @@ export async function saveFirstExamples(
   if (!examples.length) throw Error("No usable examples were returned.");
   const latest = await store.loadWordContent(word.id);
   if (latest.libraryId !== libraryId) throw Error("The library changed.");
-  if (latest.words[0].examples.length) return latest.words[0];
+  const hasExamples = (current: Word) =>
+    current.examples.some(
+      (example) => scope === "word" || example.senseId === senseId,
+    );
+  if (hasExamples(latest.words[0])) return latest.words[0];
   const originalSense = word.senses.find(({ id }) => id === senseId);
+  let savedExamples = latest.words[0].examples;
   await store.updateWord(
     word.id,
     (current) => {
       if (
-        current.examples.length ||
+        hasExamples(current) ||
         current.word !== word.word ||
         JSON.stringify(current.senses.find(({ id }) => id === senseId)) !==
           JSON.stringify(originalSense)
       )
         throw Error("The word changed. Try again.");
-      current.examples = examples;
+      current.examples.push(...examples);
+      savedExamples = current.examples;
     },
     libraryId,
   );
   void autoBackup();
-  return { ...latest.words[0], examples };
+  return { ...latest.words[0], examples: savedExamples };
 }
 
 export async function loadStudyExamples(
@@ -60,13 +67,23 @@ export async function loadStudyExamples(
   signal: AbortSignal,
   selectedSenseId?: string,
   generateIfEmpty = true,
+  scope: "word" | "sense" = "word",
 ) {
   const snapshot = await store.loadWordContent(wordId);
   if (snapshot.libraryId !== libraryId) throw Error("The library changed.");
   const word = snapshot.words[0];
-  if (word.examples.length || !generateIfEmpty) return word;
-  const sense = studySense(word, selectedSenseId);
-  if (!sense) return word;
+  const sense =
+    selectedSenseId && scope === "sense"
+      ? word.senses.find(({ id }) => id === selectedSenseId)
+      : studySense(word, selectedSenseId);
+  if (
+    !sense ||
+    !generateIfEmpty ||
+    word.examples.some(
+      (example) => scope === "word" || example.senseId === sense.id,
+    )
+  )
+    return word;
   const config = await getConfig();
   signal.throwIfAborted();
   const result = await generate(
@@ -76,7 +93,7 @@ export async function loadStudyExamples(
     signal,
   );
   signal.throwIfAborted();
-  return saveFirstExamples(libraryId, word, sense.id, result.items);
+  return saveFirstExamples(libraryId, word, sense.id, result.items, scope);
 }
 
 const studySense = (word: Word, senseId?: string) =>

@@ -38,6 +38,7 @@ test("practice time uses whole seconds, minutes, or hours at the unit boundaries
   assert.equal(formatPracticeTime(900_000), "15m");
   assert.equal(formatPracticeTime(3_599_999), "59m");
   assert.equal(formatPracticeTime(3_600_000), "1h");
+  assert.equal(formatPracticeTime((12 * 60 + 36) * 60_000), "12h36m");
   assert.equal(formatPracticeTime(69 * 3_600_000), "69h");
 });
 

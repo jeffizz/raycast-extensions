@@ -25,20 +25,12 @@ test("reinforcement always renders a full-width list with neutral initial focus"
   assert.ok(!component.includes("onAction={() => select(c)} />"));
 });
 test("multiple-choice hints are opt-in and show the translation only after answering", () => {
-  assert.ok(
-    component.includes("const [showExample, setShowExample] = useState(false)"),
-  );
+  assert.ok(component.includes("hints.next(correctId, senseId)"));
   assert.match(
     component,
-    /title=\{picked \? "Show Answer Example" : "Show Example Hint"\}\s+shortcut=\{\{ modifiers: \["cmd"\], key: "h" \}\}\s+onAction=\{revealExample\}/,
+    /shortcut=\{\{ modifiers: \["cmd"\], key: "h" \}\}\s+onAction=\{revealExample\}/,
   );
-  assert.match(
-    component,
-    /if \(showExample\) setSelected\("example"\);\s*\}, \[showExample\]\);/,
-  );
-  const hintStart = component.indexOf(
-    "{rowsReady && showExample && example && (",
-  );
+  const hintStart = component.indexOf("{rowsReady && example && (");
   const optionStart = component.indexOf(
     "{(rowsReady ? choices : []).map((c, i) => (\n        <List.Item",
   );
@@ -55,13 +47,8 @@ test("multiple-choice hints are opt-in and show the translation only after answe
 });
 
 test("answer feedback exposes the shared example shortcut without replacing Return on question and option rows", () => {
-  assert.ok(
-    component.includes("rowsReady && (picked || (example && !showExample))"),
-  );
-  assert.match(
-    component,
-    /if \(showExample\) setSelected\("example"\);\s+else setShowExample\(true\);/,
-  );
+  assert.ok(component.includes('"Next Example"'));
+  assert.ok(component.includes("<AnalyzePracticeExample"));
   const panel = component.slice(
     component.indexOf("const actions ="),
     component.indexOf('title="End Session"'),
@@ -143,6 +130,7 @@ test("the question row speaks before answering and continues after answering", (
 });
 
 test("reinforcement continuation restores pending question and rejects old list events", () => {
+  assert.ok(practice.includes("onContinue={pop}"));
   assert.ok(practice.includes("setReturnToQuestionPending(!!queue[index])"));
   assert.ok(practice.includes("setSelected(queue[window.start]?.id)"));
   assert.ok(practice.includes("onAction={returnToCurrentQuestion}"));

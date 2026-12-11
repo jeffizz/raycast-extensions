@@ -1034,6 +1034,20 @@ export class Store {
     );
   }
 
+  async pendingPracticeChoices(libraryId: string): Promise<number> {
+    await this.init();
+    const raw = await sqlite(
+      this.path,
+      `SELECT COALESCE(SUM(CASE WHEN json_type(task.value, '$.others')='array' THEN 1
+          ELSE json_extract(task.value, '$.remaining') END), 0)
+        FROM meta, json_each(meta.value, '$.tasks') AS task
+        WHERE meta.key='meaning-reinforcement' AND json_extract(meta.value,'$.libraryId')=${sql(libraryId)};`,
+      true,
+      "list",
+    );
+    return Number(raw);
+  }
+
   async getMeta<T>(key: string): Promise<T | undefined> {
     await this.init();
     // Metadata is already JSON. Avoid re-encoding a large JSON string in CLI JSON mode.

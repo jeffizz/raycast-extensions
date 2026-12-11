@@ -107,13 +107,25 @@ export function dailySummary(
   dueCount: number,
   totalCount: number,
   practiceTime: string,
+  pendingChoices?: number | "—",
 ) {
   const reviewLimit = Number.isFinite(usage.reviewLimit)
     ? usage.reviewLimit
     : "Unlimited";
+  const labels = ["New", "Review"];
+  const values = [
+    `${usage.newToday.size} / ${usage.newLimit}`,
+    `${usage.reviews.size} / ${reviewLimit}`,
+  ];
+  if (pendingChoices !== undefined) {
+    labels.push("Mul-Choice");
+    values.push(String(pendingChoices));
+  }
+  labels.push("Due / Total", "Practice Time");
+  values.push(`${dueCount} / ${totalCount}`, practiceTime);
   return [
-    "| New | Review | Due / Total | Practice Time |",
-    "| ---: | ---: | ---: | ---: |",
-    `| ${usage.newToday.size} / ${usage.newLimit} | ${usage.reviews.size} / ${reviewLimit} | ${dueCount} / ${totalCount} | ${practiceTime} |`,
+    `| ${labels.join(" | ")} |`,
+    `| ${labels.map(() => "---:").join(" | ")} |`,
+    `| ${values.join(" | ")} |`,
   ].join("\n");
 }

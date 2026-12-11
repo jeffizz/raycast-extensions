@@ -18,8 +18,9 @@ import {
 } from "./ai/choice-preparation";
 import { formatPracticeTime } from "./core/practice-time";
 import { usePracticeTime } from "./use-practice-time";
-import { StudyWord, loadStudyExamples } from "./ai/study-examples";
-import { exampleHint } from "./core/example-hint";
+import { StudyWord } from "./ai/study-examples";
+import { AnalyzePracticeExample } from "./components/analyze-practice-example";
+import { usePracticeExample } from "./use-practice-example";
 import { choiceSense } from "./core/reinforcement";
 import { AIWordActions } from "./ai/workflow";
 import { RelatedConfusionGroups } from "./components/related-confusion-groups";
@@ -166,6 +167,27 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
   const { data: practiceTime, revalidate: refreshPracticeTime } = usePromise(
     () => store.practiceTimeTotals(),
   );
+  const { data: choiceDetails, revalidate: refreshChoiceDetails } = usePromise(
+    async (libraryId: string) => {
+      const [saved, legacy, ai, pending] = await Promise.all([
+        LocalStorage.getItem<string>("meaning-multiple-choice-settings"),
+        LocalStorage.getItem<string>("meaning-mix-multiple-choice"),
+        LocalStorage.getItem<string>("meaning-ai-multiple-choice"),
+        store.pendingPracticeChoices(libraryId),
+      ]);
+      const settings: MultipleChoiceSettings = saved
+        ? JSON.parse(saved)
+        : legacy === "false"
+          ? { again: 0, hard: 0 }
+          : defaultMultipleChoiceSettings;
+      return {
+        settings,
+        ai: ai === "true",
+        pending: settings.again || settings.hard ? pending : 0,
+      };
+    },
+    [lib.libraryId],
+  );
   const familiarityRating = useFamiliarityRating();
   const practiceWordIds = wordIds;
   const [all, setAll] = useState(false);
@@ -309,7 +331,15 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
           const today =
             m.mode === "copy"
               ? `| Due / Total | Practice Time |\n| ---: | ---: |\n| — / ${totalCount} | ${timeLabel} |`
-              : dailySummary(usage, dueCount, totalCount, timeLabel);
+              : dailySummary(
+                  usage,
+                  dueCount,
+                  totalCount,
+                  timeLabel,
+                  m.mode === "meaning"
+                    ? (choiceDetails?.pending ?? "—")
+                    : undefined,
+                );
           const source = [
             "| Collections | Part of speech | Familiarity |",
             "| --- | --- | --- |",
@@ -341,6 +371,16 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
             );
           }
           details.push(source, settings.join("\n"));
+          if (m.mode === "meaning" && choiceDetails) {
+            const { settings, ai } = choiceDetails;
+            details.push(
+              [
+                "| Multiple Choice Settings | Again | Hard |",
+                "| --- | ---: | ---: |",
+                `| AI assistance: ${ai ? "On" : "Off"} | ${settings.again} | ${settings.hard} |`,
+              ].join("\n"),
+            );
+          }
           return (
             <List.Item
               key={m.mode}
@@ -396,6 +436,9 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
                           onFinished={refresh}
                           onPracticeTimeSaved={refreshPracticeTime}
                         />,
+                        () => {
+                          void refreshChoiceDetails();
+                        },
                       );
                     }}
                   />
@@ -504,7 +547,11 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
                   <Action
                     title="Refresh"
                     onAction={async () => {
-                      await Promise.all([refresh(), refreshPracticeTime()]);
+                      await Promise.all([
+                        refresh(),
+                        refreshPracticeTime(),
+                        refreshChoiceDetails(),
+                      ]);
                     }}
                   />
                 </ActionPanel>
@@ -1095,20 +1142,9 @@ function ActivePracticeSession({
   );
   const submissionVersion = useRef(0);
   const current = queue[index];
-  const [hintState, setHint] = useState<{
-    questionId: string;
-    french: string;
-    translation: string;
-  }>();
-  const hint = hintState?.questionId === current?.id ? hintState : undefined;
-  const hintRequest = useRef<AbortController | undefined>(undefined);
-  useEffect(() => {
-    setHint(undefined);
-    return () => {
-      hintRequest.current?.abort();
-      hintRequest.current = undefined;
-    };
-  }, [current?.id]);
+  const hints = usePracticeExample(current?.id, sessionLibraryId);
+  const hint = hints.current?.example;
+  const hintRequest = hints.request;
   const q =
     current && wordUpdates[current.word.id]
       ? { ...current, word: wordUpdates[current.word.id] }
@@ -1187,6 +1223,7 @@ function ActivePracticeSession({
   const finish = async () => {
     if (ending.current) return;
     ending.current = true;
+    hintRequest.current?.abort();
     if (!done || challenge) practiceTime.pause();
     preparation.current?.abort();
     submissionVersion.current++;
@@ -1221,6 +1258,7 @@ function ActivePracticeSession({
     )
       return;
     practiceTime.record();
+    hintRequest.current?.abort();
     working.current = true;
     setBusy(true);
     const version = ++submissionVersion.current;
@@ -1311,56 +1349,80 @@ function ActivePracticeSession({
       }
     }
   };
-  if (challenge)
-    return (
+  const openedChallenge = useRef<typeof challenge>(undefined);
+  useEffect(() => {
+    if (!challenge || busy || openedChallenge.current === challenge) return;
+    openedChallenge.current = challenge;
+    const sense = choiceSense(
+      challenge.word,
+      preferences().languageMode === "en-only",
+    );
+    if (!sense) {
+      openedChallenge.current = undefined;
+      setChallenge(undefined);
+      return;
+    }
+    let endSession = false;
+    push(
       <ReinforcementQuestion
         aiAssisted={challenge.aiAssisted}
         word={challenge.word.word}
+        libraryId={sessionLibraryId}
+        senseId={sense.id}
+        onExampleActivity={practiceTime.record}
+        onOpenAnalysis={() => {
+          practiceTime.pause();
+          stopSpeech();
+        }}
         onSpeak={() => {
           practiceTime.record();
           return speakWord(challenge.word);
         }}
-        example={(() => {
-          const sense = choiceSense(
-            challenge.word,
-            preferences().languageMode === "en-only",
-          );
-          return (
-            sense &&
-            challenge.word.examples.find(
-              (example) => example.senseId === sense.id,
-            )
-          );
-        })()}
         correctId={challenge.word.id}
-        onEnd={finish}
+        onEnd={async () => {
+          endSession = true;
+          pop();
+        }}
         choices={challenge.choices}
-        onAnswer={async () => {
+        onAnswer={() => {
           practiceTime.record();
-          const state = reinforcement.current;
-          if (!state) throw Error("Reinforcement state unavailable.");
-          const next = reinforceAfterChoice(state, challenge.word.id);
-          await store.setMeta("meaning-reinforcement", next);
-          reinforcement.current = next;
-          setPendingCount(next.tasks.length);
-          await persistProgress(index, answer, revealed);
-          if (autoSpeak) void speakWord(challenge.word).catch(report);
+          working.current = true;
+          const save = (async () => {
+            const state = reinforcement.current;
+            if (!state) throw Error("Reinforcement state unavailable.");
+            const next = reinforceAfterChoice(state, challenge.word.id);
+            await store.setMeta("meaning-reinforcement", next);
+            reinforcement.current = next;
+            setPendingCount(next.tasks.length);
+            await persistProgress(index, answer, revealed);
+            if (autoSpeak) void speakWord(challenge.word).catch(report);
+          })();
+          pending.current = save;
+          return save.finally(() => {
+            pending.current = Promise.resolve();
+            working.current = false;
+          });
         }}
-        onContinue={() => {
-          practiceTime.record();
-          stopSpeech();
-          selectionEpoch.current++;
-          setReturnToQuestionPending(!!queue[index]);
-          setSelected(queue[window.start]?.id);
-          setChallenge(undefined);
-          if (done)
-            void Promise.resolve(practiceTime.flush())
-              .then(autoBackup)
-              .then(onFinished)
-              .catch(report);
-        }}
-      />
+        onContinue={pop}
+      />,
+      () => {
+        practiceTime.record();
+        stopSpeech();
+        selectionEpoch.current++;
+        setReturnToQuestionPending(!!queue[index]);
+        setSelected(queue[window.start]?.id);
+        openedChallenge.current = undefined;
+        setChallenge(undefined);
+        if (endSession) void finish();
+        else if (done)
+          void Promise.resolve(practiceTime.flush())
+            .then(autoBackup)
+            .then(onFinished)
+            .catch(report);
+      },
     );
+  }, [challenge, busy]);
+
   if (done)
     return (
       <List navigationTitle="Practice Complete" isShowingDetail>
@@ -1450,6 +1512,15 @@ function ActivePracticeSession({
           onAction={() => {
             practiceTime.record();
             return speakTexts([example]).catch(report);
+          }}
+        />
+      )}
+      {example && (
+        <AnalyzePracticeExample
+          text={example}
+          onOpen={() => {
+            practiceTime.pause();
+            stopSpeech();
           }}
         />
       )}
@@ -1752,36 +1823,22 @@ function ActivePracticeSession({
         </ActionPanel.Submenu>
       )}
       {layoutAction}
-      {listLayout && q.mode === "meaning" && !hint && (
+      {listLayout && q.mode === "meaning" && (
         <Action
-          title="Show Example Hint"
+          title={hint ? "Next Example" : "Show Example Hint"}
           shortcut={{ modifiers: ["cmd"], key: "h" }}
           onAction={async () => {
             if (hintRequest.current || working.current || ending.current)
               return;
-            const controller = new AbortController();
+            const sense =
+              q.word.senses.find(
+                ({ id }, i) =>
+                  (i === 0 ? q.id : JSON.stringify([q.id, id])) === selected,
+              ) ?? q.word.senses[0];
+            if (!sense) return;
             practiceTime.record();
             preparation.current?.abort();
-            hintRequest.current = controller;
-            try {
-              const word = await loadStudyExamples(
-                q.word.id,
-                sessionLibraryId,
-                controller.signal,
-              );
-              const example = exampleHint(word);
-              if (!controller.signal.aborted && example)
-                setHint({
-                  questionId: q.id,
-                  french: example.french,
-                  translation: example.translation,
-                });
-            } catch (error) {
-              if (!controller.signal.aborted) await report(error);
-            } finally {
-              if (hintRequest.current === controller)
-                hintRequest.current = undefined;
-            }
+            await hints.next(q.word.id, sense.id);
           }}
         />
       )}
@@ -1997,15 +2054,18 @@ function ActivePracticeSession({
                   )
                 }
               />
-              {listLayout && i === index && hint && rowId === item.id && (
-                <List.Item
-                  id={JSON.stringify([q.id, "example-hint"])}
-                  title={hint.french}
-                  subtitle={revealed ? hint.translation : undefined}
-                  icon={Icon.Document}
-                  actions={actions(hint.french)}
-                />
-              )}
+              {listLayout &&
+                i === index &&
+                hint &&
+                hints.current?.senseId === sense.id && (
+                  <List.Item
+                    id={JSON.stringify([q.id, "example-hint"])}
+                    title={hint.french}
+                    subtitle={revealed ? hint.translation : undefined}
+                    icon={Icon.Document}
+                    actions={actions(hint.french)}
+                  />
+                )}
               {listLayout &&
                 i === index &&
                 meaningSpelling &&

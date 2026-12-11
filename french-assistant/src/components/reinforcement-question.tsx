@@ -8,7 +8,8 @@ import {
 } from "@raycast/api";
 import { useEffect, useRef, useState } from "react";
 import { Choice } from "../core/reinforcement";
-import type { Example } from "../core/model";
+import { usePracticeExample } from "../use-practice-example";
+import { AnalyzePracticeExample } from "./analyze-practice-example";
 import { speakTexts } from "../speech";
 import { report } from "../runtime";
 
@@ -18,7 +19,10 @@ export function ReinforcementQuestion({
   correctId,
   onEnd,
   onSpeak,
-  example,
+  libraryId,
+  senseId,
+  onExampleActivity,
+  onOpenAnalysis,
   choices,
   onAnswer,
   onContinue,
@@ -29,7 +33,10 @@ export function ReinforcementQuestion({
   onEnd: () => Promise<void>;
   onSpeak: () => Promise<void>;
   choices: Choice[];
-  example?: Example;
+  libraryId: string;
+  senseId: string;
+  onExampleActivity: () => void;
+  onOpenAnalysis: () => void;
   onAnswer: (choice: Choice) => Promise<void>;
   onContinue: () => void;
 }) {
@@ -37,16 +44,16 @@ export function ReinforcementQuestion({
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<string>();
   const [rowsReady, setRowsReady] = useState(false);
-  const [showExample, setShowExample] = useState(false);
+  const hints = usePracticeExample(correctId, libraryId);
+  const example = hints.current?.example;
   const awaitingHeader = useRef(true);
   useEffect(() => {
     // Send a selection update after the native list has mounted.
     setSelected("question");
   }, []);
   useEffect(() => {
-    // Select the hint only after the row has been added to the list.
-    if (showExample) setSelected("example");
-  }, [showExample]);
+    if (example) setSelected("example");
+  }, [example]);
   const lock = useRef(false);
   const select = async (choice: Choice) => {
     if (lock.current || picked) return;
@@ -71,14 +78,10 @@ export function ReinforcementQuestion({
         "Use ⌘1–4, Actions, or move to an option and press Return. Moving selection alone does not answer.",
     });
   };
-  const revealExample = () => {
-    if (lock.current) return;
-    if (!example) {
-      void showToast({ title: "No saved example for the answer" });
-      return;
-    }
-    if (showExample) setSelected("example");
-    else setShowExample(true);
+  const revealExample = async () => {
+    if (lock.current || hints.request.current) return;
+    onExampleActivity();
+    if (await hints.next(correctId, senseId)) setSelected("example");
   };
   const selectedChoice = choices.find((c) => "option-" + c.wordId === selected);
   const actions = (questionRow = false, exampleRow = false) => (
@@ -87,8 +90,14 @@ export function ReinforcementQuestion({
         <Action
           title="Speak Example"
           icon={Icon.SpeakerHigh}
-          onAction={() => speakTexts([example.french]).catch(report)}
+          onAction={() => {
+            onExampleActivity();
+            return speakTexts([example.french]).catch(report);
+          }}
         />
+      )}
+      {exampleRow && example && (
+        <AnalyzePracticeExample text={example.french} onOpen={onOpenAnalysis} />
       )}
       {picked && <Action title="Continue" onAction={onContinue} />}
       {questionRow && (
@@ -126,9 +135,15 @@ export function ReinforcementQuestion({
           </ActionPanel.Section>
         </>
       )}
-      {rowsReady && (picked || (example && !showExample)) && (
+      {rowsReady && (
         <Action
-          title={picked ? "Show Answer Example" : "Show Example Hint"}
+          title={
+            example
+              ? "Next Example"
+              : picked
+                ? "Show Answer Example"
+                : "Show Example Hint"
+          }
           shortcut={{ modifiers: ["cmd"], key: "h" }}
           onAction={revealExample}
         />
@@ -185,7 +200,7 @@ export function ReinforcementQuestion({
         accessories={aiAssisted ? [{ text: "AI Assisted" }] : undefined}
         actions={actions(true)}
       />
-      {rowsReady && showExample && example && (
+      {rowsReady && example && (
         <List.Item
           id="example"
           title={example.french}

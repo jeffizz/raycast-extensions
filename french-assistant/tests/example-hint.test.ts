@@ -1,11 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { exampleHint } from "../src/core/example-hint";
-import type { Word } from "../src/core/model";
+import { nextExampleHint } from "../src/core/example-hint";
 
-test("example hints prefer the earliest sense with saved content", () => {
-  const first = { id: "a" } as Word["senses"][number];
-  const second = { id: "b" } as Word["senses"][number];
+test("example hints start with the first stored sentence for the selected sense and wrap", () => {
   const make = (id: string, senseId?: string) => ({
     id,
     senseId,
@@ -15,13 +12,11 @@ test("example hints prefer the earliest sense with saved content", () => {
   const a = make("a1", "a");
   const b = make("a2", "a");
   const other = make("b1", "b");
-  const legacy = make("old");
-  const senses = [first, second];
-  assert.equal(
-    exampleHint({ senses, examples: [other, legacy, a, b] }, () => 0.9),
-    b,
-  );
-  assert.equal(exampleHint({ senses, examples: [legacy, other] }), other);
-  assert.equal(exampleHint({ senses, examples: [legacy] }), legacy);
-  assert.equal(exampleHint({ senses, examples: [] }), undefined);
+  const word = { examples: [other, make("legacy"), a, b] };
+  assert.equal(nextExampleHint(word, "a"), a);
+  assert.equal(nextExampleHint(word, "a", a.id), b);
+  assert.equal(nextExampleHint(word, "a", b.id), a);
+  assert.equal(nextExampleHint(word, "a", "removed"), a);
+  assert.equal(nextExampleHint(word, "b", other.id), other);
+  assert.equal(nextExampleHint(word, "missing"), undefined);
 });

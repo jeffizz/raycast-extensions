@@ -266,6 +266,24 @@ test("targeted grading preserves limits, schedules and history without loading t
         "| 1 / 1 | 1 / 1 | 2 / 15 | 15m / 69h |",
       ].join("\n"),
     );
+    await db.setMeta("meaning-reinforcement", {
+      libraryId: lib.libraryId,
+      tasks: [
+        { wordId: old.word.id, remaining: 2, delay: 3 },
+        { wordId: fresh.word.id, others: [] },
+      ],
+    });
+    const pending = await db.pendingPracticeChoices(lib.libraryId);
+    assert.equal(pending, 3);
+    assert.equal(await db.pendingPracticeChoices("other-library"), 0);
+    assert.equal(
+      dailySummary(usage, 2, 15, "12h36m / 69h", pending),
+      [
+        "| New | Review | Mul-Choice | Due / Total | Practice Time |",
+        "| ---: | ---: | ---: | ---: | ---: |",
+        "| 1 / 1 | 1 / 1 | 3 | 2 / 15 | 12h36m / 69h |",
+      ].join("\n"),
+    );
     const actual = await db.load();
     assert.deepEqual(
       actual.reviews.find((r) => r.id === historicalReview.id),
