@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { emptyLibrary, validateLibrary } from "../src/core/model";
+import { emptyLibrary, newWord, validateLibrary } from "../src/core/model";
 import { applyImport } from "../src/core/importer";
+import {
+  changeCollectionMembers,
+  createCollection,
+} from "../src/core/collections";
 import {
   limitDailyQueue,
   type NewCardPlacement,
@@ -116,4 +120,64 @@ test("new-card order controls admissions independently of placement and review d
     "rev-a",
   ]);
   assert.equal(JSON.stringify(lib), before);
+});
+
+test("individual additions fill new slots first within the selected source, with an opt-out", () => {
+  const lib = emptyLibrary();
+  applyImport(
+    lib,
+    [
+      ["a", "n.m.", "a"],
+      ["b", "n.m.", "b"],
+      ["r", "n.m.", "review"],
+    ],
+    ["word", "pos", "en"],
+  );
+  const sense = lib.words[0].senses[0];
+  lib.words.push(
+    newWord("z", sense),
+    newWord("y", sense),
+    newWord("outside", sense),
+  );
+  const collectionId = createCollection(lib, "Practice");
+  changeCollectionMembers(
+    lib,
+    collectionId,
+    lib.words.slice(0, -1).map((word) => word.id),
+    true,
+  );
+  lib.settings!.practice = {
+    meaning: {
+      autoSpeak: false,
+      scope: "default",
+      wordIds: [],
+      dailyNew: 3,
+      sourceFilters: { collectionId, pos: "all", familiarity: "all" },
+    },
+  };
+  const review = questions(lib, "meaning").find((q) => q.word.word === "r")!;
+  recordAnswer(lib, review, 3, "", true);
+  lib.reviews[0].at = "2000-01-01T00:00:00.000Z";
+  lib.cards[0].card.due = "2000-01-02T00:00:00.000Z";
+
+  const queue = questions(lib, "meaning");
+  const names = (
+    newOrder: NewCardOrder,
+    prioritizeIndividuallyAdded?: boolean,
+  ) =>
+    limitDailyQueue(lib, "meaning", queue, undefined, undefined, {
+      newOrder,
+      prioritizeIndividuallyAdded,
+      placement: "review-first",
+      random: () => 0,
+    }).map((q) => q.word.word);
+
+  assert.deepEqual(names("import"), ["r", "z", "y", "a"]);
+  assert.deepEqual(names("alphabetical"), ["r", "y", "z", "a"]);
+  assert.deepEqual(names("random"), ["r", "y", "z", "b"]);
+  assert.deepEqual(names("import", false), ["r", "a", "b", "z"]);
+  assert.deepEqual(names("alphabetical", false), ["r", "a", "b", "y"]);
+  lib.settings!.practice!.meaning!.dailyNew = 1;
+  assert.deepEqual(names("import"), ["r", "z"]);
+  assert.deepEqual(names("import", false), ["r", "a"]);
 });

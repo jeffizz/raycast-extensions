@@ -153,6 +153,12 @@ function FamiliarityRatingAction({
   );
 }
 
+type NewCardPreferences = {
+  newOrder?: NewCardOrder;
+  placement?: NewCardPlacement;
+  prioritizeIndividuallyAdded?: boolean;
+};
+
 export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
   const { lib, daily, loading, refresh } = useLibrary(true, true),
     { push } = useNavigation();
@@ -163,22 +169,15 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
     value: newCardPreferences = {},
     setValue: setNewCardPreferences,
     isLoading: loadingNewCardPreferences,
-  } = useLocalStorage<
-    Partial<
-      Record<
-        Mode,
-        {
-          newOrder?: NewCardOrder;
-          placement?: NewCardPlacement;
-        }
-      >
-    >
-  >("practice-new-card-preferences", {});
+  } = useLocalStorage<Partial<Record<Mode, NewCardPreferences>>>(
+    "practice-new-card-preferences",
+    {},
+  );
   const savingNewCardPreferences = useRef(false);
 
   async function updateNewCardPreferences(
     mode: Mode,
-    change: { newOrder?: NewCardOrder; placement?: NewCardPlacement },
+    change: NewCardPreferences,
   ) {
     if (loadingNewCardPreferences || savingNewCardPreferences.current) return;
     savingNewCardPreferences.current = true;
@@ -257,9 +256,12 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
             practiceWordIds,
             undefined,
           );
-          const newOrder = newCardPreferences[m.mode]?.newOrder ?? "import";
+          const modePreferences = newCardPreferences[m.mode];
+          const newOrder = modePreferences?.newOrder ?? "import";
+          const prioritizeIndividuallyAdded =
+            modePreferences?.prioritizeIndividuallyAdded ?? true;
           const placement =
-            newCardPreferences[m.mode]?.placement ?? defaultNewCardPlacement;
+            modePreferences?.placement ?? defaultNewCardPlacement;
           const newOrderTitle = newCardOrders.find(
             (option) => option.value === newOrder,
           )!.title;
@@ -277,13 +279,14 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
               newOrder: newOrder === "random" ? "import" : newOrder,
               placement,
               extraPractice: all,
+              prioritizeIndividuallyAdded,
             },
           );
           const summary =
             m.mode === "copy"
               ? ""
               : (m.mode === "meaning"
-                  ? `\n\n**Review Order:** Scheduled Order\n\n**New Card Order:** ${newOrderTitle}\n\n**New Card Placement:** ${placementTitle}\n\n**Update Familiarity from Rating:** ${familiarityRating.enabled === undefined ? "—" : familiarityRating.enabled ? "On" : "Off"}`
+                  ? `\n\n**Review Order:** Scheduled Order\n\n**New Card Order:** ${newOrderTitle}\n\n**New Card Placement:** ${placementTitle}\n\n**Prioritize Individually Added New Cards:** ${prioritizeIndividuallyAdded ? "On" : "Off"}\n\n**Update Familiarity from Rating:** ${familiarityRating.enabled === undefined ? "—" : familiarityRating.enabled ? "On" : "Off"}`
                   : "") +
                 "\n\n" +
                 dailySummary(usage) +
@@ -337,6 +340,7 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
                                 newOrder,
                                 placement,
                                 extraPractice: all,
+                                prioritizeIndividuallyAdded,
                               },
                             )
                           : queue;
@@ -409,6 +413,19 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
                           />
                         ))}
                       </ActionPanel.Submenu>
+                      <Action
+                        title={
+                          prioritizeIndividuallyAdded
+                            ? "Disable Priority for Individually Added New Cards"
+                            : "Enable Priority for Individually Added New Cards"
+                        }
+                        onAction={() =>
+                          updateNewCardPreferences(m.mode, {
+                            prioritizeIndividuallyAdded:
+                              !prioritizeIndividuallyAdded,
+                          })
+                        }
+                      />
                       <ActionPanel.Submenu
                         title={`New Card Placement: ${placementTitle}`}
                       >

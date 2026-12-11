@@ -70,7 +70,7 @@ export function questions(
   );
 }
 export const newCardOrders = [
-  { value: "import", title: "Import Order" },
+  { value: "import", title: "Order Added" },
   { value: "alphabetical", title: "A → Z" },
   { value: "random", title: "Random" },
 ] as const;

@@ -48,11 +48,13 @@ export function limitDailyQueue(
     placement = defaultNewCardPlacement,
     random = Math.random,
     extraPractice = false,
+    prioritizeIndividuallyAdded = true,
   }: {
     newOrder?: NewCardOrder;
     placement?: NewCardPlacement;
     random?: () => number;
     extraPractice?: boolean;
+    prioritizeIndividuallyAdded?: boolean;
   } = {},
 ) {
   if (mode === "copy") return queue;
@@ -74,7 +76,14 @@ export function limitDailyQueue(
       review.push(q);
     }
   }
-  const fresh = orderNewCards(newCandidates, lib, newOrder, random).filter(
+  const orderedNew = orderNewCards(newCandidates, lib, newOrder, random);
+  if (prioritizeIndividuallyAdded) {
+    // Stable partition: preserve the chosen new-card order within each group.
+    orderedNew.sort(
+      (a, b) => Number(!!a.word.batchId) - Number(!!b.word.batchId),
+    );
+  }
+  const fresh = orderedNew.filter(
     (q) => usage.newToday.has(q.id) || newLeft-- > 0,
   );
   if (placement === "review-first") return [...review, ...fresh];
