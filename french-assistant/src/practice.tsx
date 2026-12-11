@@ -223,6 +223,8 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
       icon: Icon.TwoPeople,
     },
   ];
+  const cardIds = new Set(lib.cards.map((card) => card.id));
+  const now = Date.now();
   return (
     <List
       isLoading={loading || loadingNewCardPreferences}
@@ -282,31 +284,69 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
               prioritizeIndividuallyAdded,
             },
           );
-          const summary =
+          const autoPronunciation = modeSettings(lib, m.mode).autoSpeak
+            ? "On"
+            : "Off";
+          const partOfSpeech = {
+            all: "All",
+            noun: "Nouns",
+            verb: "Verbs",
+            adjective: "Adjectives",
+            adverb: "Adverbs",
+          }[filters.pos];
+          const familiarity = {
+            all: "All",
+            unmarked: "No Status",
+            fuzzy: "Fuzzy",
+            known: "Know",
+          }[filters.familiarity];
+          const today =
             m.mode === "copy"
-              ? ""
-              : (m.mode === "meaning"
-                  ? `\n\n**Review Order:** Scheduled Order\n\n**New Card Order:** ${newOrderTitle}\n\n**New Card Placement:** ${placementTitle}\n\n**Prioritize Individually Added New Cards:** ${prioritizeIndividuallyAdded ? "On" : "Off"}\n\n**Update Familiarity from Rating:** ${familiarityRating.enabled === undefined ? "—" : familiarityRating.enabled ? "On" : "Off"}`
-                  : "") +
-                "\n\n" +
-                dailySummary(usage) +
-                "\n\n**Due remaining in source:** " +
-                candidates.filter((q) => lib.cards.some((c) => c.id === q.id))
-                  .length +
-                (all
-                  ? "\n\nExtra practice: daily limits and due dates are bypassed; answers still update FSRS."
-                  : "");
+              ? `**In next session:** ${queue.length} cards`
+              : dailySummary(
+                  usage,
+                  queue.length,
+                  candidates.filter((q) => q.due <= now && cardIds.has(q.id))
+                    .length,
+                );
+          const source = [
+            "| Collections | Part of speech | Familiarity |",
+            "| --- | --- | --- |",
+            `| ${escapeMD(collectionLabel.replace(/[\r\n]+/g, " "))} | ${partOfSpeech} | ${familiarity} |`,
+          ].join("\n");
+          const settings = ["| Setting | Value |", "| --- | --- |"];
+          if (m.mode !== "copy") {
+            settings.push(
+              "| Review order | Scheduled Order |",
+              `| New card order | ${newOrderTitle} |`,
+              `| New card placement | ${placementTitle} |`,
+              `| Prioritize individually added new cards | ${prioritizeIndividuallyAdded ? "On" : "Off"} |`,
+            );
+          }
+          settings.push(`| Auto pronunciation | ${autoPronunciation} |`);
+          if (m.mode === "meaning") {
+            const status =
+              familiarityRating.enabled === undefined
+                ? "—"
+                : familiarityRating.enabled
+                  ? "On"
+                  : "Off";
+            settings.push(`| Update familiarity from rating | ${status} |`);
+          }
+          const details = [`# ${m.title}`, m.description, today];
+          if (all && m.mode !== "copy") {
+            details.push(
+              "Extra practice includes all cards in scope. Daily limits and due dates are bypassed. Answers still update FSRS.",
+            );
+          }
+          details.push(source, settings.join("\n"));
           return (
             <List.Item
               key={m.mode}
               title={m.title}
               icon={m.icon}
               accessories={[{ text: `${queue.length} cards` }]}
-              detail={
-                <List.Item.Detail
-                  markdown={`# ${m.title}\n\n${m.description}\n\n${queue.length} cards\n\n**Auto pronunciation:** ${modeSettings(lib, m.mode).autoSpeak ? "On" : "Off"}${summary}\n\n**Collection:** ${collectionLabel}\n\n**Part of speech:** ${filters.pos}\n\n**Familiarity:** ${{ all: "All", unmarked: "No Status", fuzzy: "Fuzzy", known: "Know" }[filters.familiarity]}`}
-                />
-              }
+              detail={<List.Item.Detail markdown={details.join("\n\n")} />}
               actions={
                 <ActionPanel>
                   <Action

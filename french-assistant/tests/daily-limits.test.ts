@@ -187,8 +187,12 @@ test("targeted grading preserves limits, schedules and history without loading t
     assert.deepEqual([...usage.reviews], [old.id]);
     assert.deepEqual([...usage.newToday], [fresh.id]);
     assert.equal(
-      dailySummary(usage),
-      "**Today**\n\nNew: 1 / 1\n\nReview: 1 / 1",
+      dailySummary(usage, 3, 2),
+      [
+        "| New | Review | Due in source | Next session |",
+        "| ---: | ---: | ---: | ---: |",
+        "| 1 / 1 | 1 / 1 | 2 | 3 |",
+      ].join("\n"),
     );
     const actual = await db.load();
     assert.deepEqual(

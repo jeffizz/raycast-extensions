@@ -102,15 +102,17 @@ export function limitDailyQueue(
   }
   return mixed;
 }
-export function dailySummary(u: ReturnType<typeof dailyUsage>) {
-  return (
-    "**Today**\n\nNew: " +
-    u.newToday.size +
-    " / " +
-    u.newLimit +
-    "\n\nReview: " +
-    u.reviews.size +
-    " / " +
-    (Number.isFinite(u.reviewLimit) ? u.reviewLimit : "Unlimited")
-  );
+export function dailySummary(
+  usage: ReturnType<typeof dailyUsage>,
+  queueCount: number,
+  dueCount: number,
+) {
+  const reviewLimit = Number.isFinite(usage.reviewLimit)
+    ? usage.reviewLimit
+    : "Unlimited";
+  return [
+    "| New | Review | Due in source | Next session |",
+    "| ---: | ---: | ---: | ---: |",
+    `| ${usage.newToday.size} / ${usage.newLimit} | ${usage.reviews.size} / ${reviewLimit} | ${dueCount} | ${queueCount} |`,
+  ].join("\n");
 }
