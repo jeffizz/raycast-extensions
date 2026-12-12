@@ -1,3 +1,7 @@
+import {
+  reviewActions,
+  overviewTitles,
+} from "../src/ai/collection-review-actions";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { collectionReviewMarkdown } from "../src/ai/collection-review-markdown";
@@ -60,4 +64,24 @@ test("collection review escapes pipes and keeps each table entry on one line", (
         : "| mot \\| expression | 释义 说明 |",
     );
   }
+});
+
+test("collection review occupies the secondary action slot with or without a selected analysis", () => {
+  for (const id of ["inbox", "custom"]) {
+    assert.deepEqual(reviewActions(id, true), [
+      "texts",
+      "collocations",
+      "vocabulary",
+      "images",
+    ]);
+    assert.deepEqual(reviewActions(id, false), [
+      "images",
+      "texts",
+      "collocations",
+      "vocabulary",
+    ]);
+  }
+  assert.equal(overviewTitles.texts, "Analyses");
+  assert.deepEqual(reviewActions("all", true), []);
+  assert.deepEqual(reviewActions("temporary", true), []);
 });

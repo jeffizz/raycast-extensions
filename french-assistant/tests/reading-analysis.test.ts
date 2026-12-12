@@ -1,5 +1,10 @@
 import { importCollectionImage } from "../src/ai/reading-image-import";
-import { imageFormat, imageLimit } from "../src/ai/reading-images";
+import {
+  imageFormat,
+  imageLimit,
+  moveImage,
+  previewOrder,
+} from "../src/ai/reading-images";
 import assert from "node:assert/strict";
 import { mkdtemp, rename, rm, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -769,16 +774,31 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
         /^[a-f0-9]{64}\.json$/.test(item.name),
       ),
     );
+    const second = await fresh.images.store(await readFile("assets/icon.png"));
+    await fresh.images.set(pictures.id, [file, second], [file]);
+    const ordered = moveImage([file, second], second, -1)!;
+    await fresh.images.set(pictures.id, ordered, [file, second]);
+    assert.deepEqual((await fresh.images.get(pictures.id))?.files, [
+      second,
+      file,
+    ]);
+    assert.equal((await backupReadings(fresh, config)).uploaded, 1);
     const restored = new ReadingHistory(join(root, "image-restore"));
     assert.equal((await restoreReadings(restored, config)).failed, 0);
     assert.deepEqual((await restored.read(record.id)).grammarDrafts, [draft]);
     assert.deepEqual(await restored.chatTurns(record.id), [turn, freshTurn]);
-    assert.deepEqual((await restored.images.get(pictures.id))?.files, [file]);
+    assert.deepEqual((await restored.images.get(pictures.id))?.files, [
+      second,
+      file,
+    ]);
     assert.deepEqual(await restored.images.bytes(file), bytes);
-    await fresh.images.set(pictures.id, [], [file]);
+    await fresh.images.set(pictures.id, [], ordered);
     assert.equal((await backupReadings(fresh, config)).uploaded, 1);
     await restoreReadings(restored, config);
-    assert.deepEqual((await restored.images.get(pictures.id))?.files, [file]);
+    assert.deepEqual((await restored.images.get(pictures.id))?.files, [
+      second,
+      file,
+    ]);
     const empty = new ReadingHistory(join(root, "empty-restore"));
     await restoreReadings(empty, config);
     assert.deepEqual((await empty.images.get(pictures.id))?.files, []);
@@ -988,3 +1008,48 @@ test(
     );
   },
 );
+
+test("Quick Look starts at the selected image and image moves stop at the boundaries", () => {
+  const files = ["a", "b", "c"];
+  assert.deepEqual(previewOrder(files, "b"), ["b", "c", "a"]);
+  assert.deepEqual(previewOrder(["a"], "a"), ["a"]);
+  assert.throws(() => previewOrder(files, "d"));
+  assert.deepEqual(moveImage(files, "b", -1), ["b", "a", "c"]);
+  assert.deepEqual(moveImage(files, "b", 1), ["a", "c", "b"]);
+  assert.equal(moveImage(files, "a", -1), undefined);
+  assert.equal(moveImage(files, "c", 1), undefined);
+  assert.equal(moveImage(files, "d", 1), undefined);
+  assert.deepEqual(files, ["a", "b", "c"]);
+});
+
+test("repeated moves keep the same image and persist its position after reopening", async () => {
+  const root = await mkdtemp(join(tmpdir(), "reading-order-"));
+  try {
+    const images = new ReadingHistory(root).images;
+    const files = ["a", "b", "c", "d", "e"].map(
+      (letter) => letter.repeat(64) + ".png",
+    );
+    const selected = files[3];
+    await images.set("inbox", files);
+    let current = files;
+    for (const step of [-1, -1, 1] as const) {
+      const next = moveImage(current, selected, step)!;
+      await images.set("inbox", next, current);
+      current = (await images.get("inbox"))!.files;
+    }
+    const reopened = await new ReadingHistory(root).images.get("inbox");
+    assert.deepEqual(reopened?.files, [
+      files[0],
+      files[1],
+      selected,
+      files[2],
+      files[4],
+    ]);
+    await assert.rejects(
+      images.set("inbox", files, files),
+      /Collection changed/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

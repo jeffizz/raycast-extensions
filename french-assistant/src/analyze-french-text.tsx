@@ -1,3 +1,4 @@
+import { overviewTitles, reviewActions } from "./ai/collection-review-actions";
 import { CollectionImages } from "./ai/reading-images-view";
 import {
   Action,
@@ -5,7 +6,6 @@ import {
   Detail,
   Form,
   Icon,
-  Keyboard,
   List,
   Toast,
   showToast,
@@ -115,12 +115,6 @@ function NewCollection({
     </Form>
   );
 }
-
-const overviewTitles: Record<CollectionContent, string> = {
-  texts: "All Originals and Translations",
-  collocations: "All Collocations",
-  vocabulary: "All Recommended Vocabulary",
-};
 
 const overviewIcons: Record<CollectionContent, Icon> = {
   texts: Icon.TextDocument,
@@ -353,7 +347,7 @@ function CollectionOverviewPage({
     <List
       navigationTitle={title}
       searchBarPlaceholder={
-        range ?? (isLoading ? "Loading Collection…" : "Collection Review")
+        range ?? (isLoading ? "Loading Collection…" : overviewTitles[kind])
       }
       isLoading={isLoading}
       isShowingDetail
@@ -579,28 +573,37 @@ function RenameCollection({
 
 function CollectionReviewActions({
   collection,
+  empty = false,
 }: {
   collection: AnalysisCollection;
+  empty?: boolean;
 }) {
-  if ([ALL_ANALYSES, TEMPORARY_ANALYSES].includes(collection.id)) return null;
+  const actions = reviewActions(collection.id, !empty);
+  if (!actions.length) return null;
   return (
-    <ActionPanel.Section title="Collection Review">
-      {(Object.keys(overviewTitles) as CollectionContent[]).map((kind) => (
-        <Action.Push
-          key={kind}
-          title={overviewTitles[kind]}
-          icon={overviewIcons[kind]}
-          shortcut={
-            kind === "texts" ? Keyboard.Shortcut.Common.Refresh : undefined
-          }
-          target={<CollectionOverview collection={collection} kind={kind} />}
-        />
-      ))}
-      <Action.Push
-        title="Collection Images"
-        icon={Icon.Image}
-        target={<CollectionImages id={collection.id} />}
-      />
+    <ActionPanel.Section title="Collection">
+      {actions.map((kind) =>
+        kind === "images" ? (
+          <Action.Push
+            key={kind}
+            title="Images"
+            icon={Icon.Image}
+            target={<CollectionImages id={collection.id} />}
+          />
+        ) : (
+          <Action.Push
+            key={kind}
+            title={overviewTitles[kind]}
+            icon={overviewIcons[kind]}
+            shortcut={
+              kind === "texts"
+                ? { modifiers: ["cmd"], key: "return" }
+                : undefined
+            }
+            target={<CollectionOverview collection={collection} kind={kind} />}
+          />
+        ),
+      )}
     </ActionPanel.Section>
   );
 }
@@ -912,22 +915,21 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
   };
 
   const searchSettled = ready && !!current && !isLoading && !error;
-  const queryActions = busy ? (
-    <Action title="Cancel Analysis" onAction={() => request.current?.abort()} />
-  ) : query.trim() && searchSettled ? (
+  const hasInput = !!query.trim() && searchSettled;
+  const analyzeInput = hasInput && !current.rows.length && page === 0 && (
+    <Action title="Analyze Text" icon={Icon.Stars} onAction={() => analyze()} />
+  );
+  const queryActions = hasInput && (
     <>
-      {!current.rows.length && page === 0 && (
-        <Action
-          title="Analyze Text"
-          icon={Icon.Stars}
-          onAction={() => analyze()}
-        />
-      )}
       {!temporary && (
         <Action
           title="Analyze Temporarily"
           icon={Icon.Clock}
-          shortcut={{ modifiers: ["cmd"], key: "return" }}
+          shortcut={
+            activeId === ALL_ANALYSES
+              ? { modifiers: ["cmd"], key: "return" }
+              : undefined
+          }
           onAction={() => analyze(TEMPORARY_ANALYSES)}
         />
       )}
@@ -939,21 +941,80 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
         />
       )}
     </>
-  ) : null;
+  );
   const refreshCollectionName = (renamed: AnalysisCollection) => {
     if (renamed.id === activeId) setSelectedScope(renamed);
     void reloadRecent();
   };
-  const settings = !busy && (
-    <>
+  const historyActions = (
+    <ActionPanel.Section title="History">
       {!temporary && (
-        <>
-          {collection && <CollectionReviewActions collection={collection} />}
+        <Action.Push
+          title="Temporary Analyses"
+          icon={Icon.Clock}
+          target={<AnalysisHistory temporary />}
+          onPop={() => revalidate()}
+        />
+      )}
+      <ActionPanel.Submenu title="Sort History" icon={Icon.NumberList}>
+        {(["recent", "oldest"] as const).map((value) => (
+          <Action
+            key={value}
+            title={value === "recent" ? "Newest First" : "Oldest First"}
+            icon={value === order ? Icon.Checkmark : undefined}
+            onAction={() => {
+              setOrder(value);
+              setPage(0);
+            }}
+          />
+        ))}
+      </ActionPanel.Submenu>
+    </ActionPanel.Section>
+  );
+  function settings(rowId?: string) {
+    if (busy)
+      return (
+        <Action
+          title="Cancel Analysis"
+          onAction={() => request.current?.abort()}
+        />
+      );
+    const move = rowId && (
+      <Action.Push
+        title={temporary ? "Keep in Collection" : "Move to Collection"}
+        icon={Icon.Folder}
+        target={
+          <CollectionPicker
+            moving
+            onChoose={async ({ id }) => {
+              await history.move(rowId, id);
+              void autoBackupReading(rowId).catch(() => {});
+              setPage(0);
+              void revalidate();
+            }}
+          />
+        }
+      />
+    );
+    const reviewing = collection && !temporary && activeId !== ALL_ANALYSES;
+    return (
+      <>
+        {!rowId && analyzeInput}
+        {reviewing && (
+          <CollectionReviewActions
+            collection={collection}
+            empty={!rowId && !analyzeInput}
+          />
+        )}
+        {queryActions}
+        {temporary && move}
+        {!reviewing && historyActions}
+        {!temporary && (
           <ActionPanel.Section title="Manage Collections">
+            {move}
             <Action.Push
               title="Switch Collection"
               icon={Icon.Switch}
-              shortcut={{ modifiers: ["cmd"], key: "g" }}
               target={
                 <CollectionPicker
                   onChoose={switchCollection}
@@ -973,33 +1034,11 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
               />
             )}
           </ActionPanel.Section>
-        </>
-      )}
-      <ActionPanel.Section title="History">
-        {!temporary && (
-          <Action.Push
-            title="Temporary Analyses"
-            icon={Icon.Clock}
-            target={<AnalysisHistory temporary />}
-            onPop={() => revalidate()}
-          />
         )}
-        <ActionPanel.Submenu title="Sort History" icon={Icon.NumberList}>
-          {(["recent", "oldest"] as const).map((value) => (
-            <Action
-              key={value}
-              title={value === "recent" ? "Newest First" : "Oldest First"}
-              icon={value === order ? Icon.Checkmark : undefined}
-              onAction={() => {
-                setOrder(value);
-                setPage(0);
-              }}
-            />
-          ))}
-        </ActionPanel.Submenu>
-      </ActionPanel.Section>
-    </>
-  );
+        {reviewing && historyActions}
+      </>
+    );
+  }
   const pages = (
     <ActionPanel.Section title="Pages">
       {page > 0 && (
@@ -1059,8 +1098,7 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
       }}
       actions={
         <ActionPanel>
-          {queryActions}
-          {settings}
+          {settings()}
           {pages}
         </ActionPanel>
       }
@@ -1077,8 +1115,7 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
           icon={Icon.Clock}
           actions={
             <ActionPanel>
-              {queryActions}
-              {settings}
+              {settings()}
               {pages}
             </ActionPanel>
           }
@@ -1093,44 +1130,23 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
           accessories={[{ date: new Date(row.at) }]}
           actions={
             <ActionPanel>
-              {busy && queryActions}
               {!busy && (
-                <>
-                  <Action
-                    title="Open Saved Analysis"
-                    icon={Icon.TextDocument}
-                    onAction={() =>
-                      push(
-                        <OpenReading
-                          id={row.id}
-                          onChanged={() => {
-                            void revalidate();
-                          }}
-                        />,
-                      )
-                    }
-                  />
-                  {queryActions}
-                  <Action.Push
-                    title={
-                      temporary ? "Keep in Collection" : "Move to Collection"
-                    }
-                    icon={Icon.Folder}
-                    target={
-                      <CollectionPicker
-                        moving
-                        onChoose={async ({ id }) => {
-                          await history.move(row.id, id);
-                          void autoBackupReading(row.id).catch(() => {});
-                          setPage(0);
+                <Action
+                  title="Open Saved Analysis"
+                  icon={Icon.TextDocument}
+                  onAction={() =>
+                    push(
+                      <OpenReading
+                        id={row.id}
+                        onChanged={() => {
                           void revalidate();
                         }}
-                      />
-                    }
-                  />
-                </>
+                      />,
+                    )
+                  }
+                />
               )}
-              {settings}
+              {settings(row.id)}
               {pages}
             </ActionPanel>
           }

@@ -35,6 +35,25 @@ export function validateImages(files: unknown): asserts files is string[] {
   )
     throw Error("Choose up to five distinct PNG, JPEG or WebP images.");
 }
+export function previewOrder(files: readonly string[], selected: string) {
+  const index = files.indexOf(selected);
+  if (index < 0) throw Error("Select an image in this collection.");
+  return [...files.slice(index), ...files.slice(0, index)];
+}
+
+export function moveImage(
+  files: readonly string[],
+  selected: string,
+  delta: -1 | 1,
+) {
+  const index = files.indexOf(selected);
+  const target = index + delta;
+  if (index < 0 || target < 0 || target >= files.length) return;
+  const next = [...files];
+  [next[index], next[target]] = [next[target], next[index]];
+  return next;
+}
+
 export type ImageSet = {
   files: string[];
   destination?: string;

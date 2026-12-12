@@ -1,13 +1,16 @@
+import { previewImages } from "./reading-quick-look";
+import { moveImage, previewOrder } from "./reading-images";
 import { pastedImage } from "./reading-image-paste";
 import {
   Action,
   ActionPanel,
-  Detail,
   Form,
   environment,
   Icon,
   List,
   confirmAlert,
+  showToast,
+  Toast,
   useNavigation,
 } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
@@ -112,21 +115,39 @@ export function CollectionImages({ id }: { id: string }) {
       if (!controller.signal.aborted) setPasting(false);
     }
   }
-  async function save(next: string[]) {
+  const moving = useRef(false);
+  async function move(file: string, delta: -1 | 1) {
+    if (moving.current || isLoading || job.current) return;
+    const next = moveImage(files, file, delta);
+    if (!next) return;
+    moving.current = true;
+    try {
+      await save(next, file);
+      await showToast({
+        style: Toast.Style.Success,
+        title: `Moved to position ${next.indexOf(file) + 1} of ${next.length}`,
+      });
+    } catch (error) {
+      await report(error);
+    } finally {
+      moving.current = false;
+    }
+  }
+  function preview(file: string) {
+    // Use an independent preview even for one image so Raycast can regain focus.
+    const paths = previewOrder(files, file).map((name) => images.file(name));
+    return previewImages(paths).catch(report);
+  }
+  async function save(next: string[], selection = next.at(-1)) {
     await images.set(id, next, data?.files);
     void autoBackupReading().catch(() => {});
     await revalidate();
-    setSelected(next.at(-1));
+    setSelected(selection);
   }
   const add =
     files.length < 5 && !isLoading && !pasting && !error ? (
-      <>
-        <Action
-          title="Paste Image"
-          icon={Icon.Clipboard}
-          shortcut={{ modifiers: ["cmd", "shift"], key: "v" }}
-          onAction={paste}
-        />
+      <ActionPanel.Submenu title="Add Image" icon={Icon.Plus}>
+        <Action title="Paste Image" icon={Icon.Clipboard} onAction={paste} />
         <Action.Push
           title="Choose Image Files"
           icon={Icon.Plus}
@@ -137,11 +158,13 @@ export function CollectionImages({ id }: { id: string }) {
             />
           }
         />
-      </>
+      </ActionPanel.Submenu>
     ) : null;
   return (
     <List
-      navigationTitle="Collection Images"
+      navigationTitle="Images"
+      filtering={false}
+      searchBarPlaceholder="Move image with ⌥⇧↑ or ⌥⇧↓"
       isLoading={isLoading || pasting}
       isShowingDetail={!!files.length}
       selectedItemId={selected}
@@ -149,7 +172,7 @@ export function CollectionImages({ id }: { id: string }) {
     >
       <List.EmptyView
         title={error ? "Could Not Load Images" : "No Collection Images"}
-        description="Press Return to paste a copied image. Add up to five images. Automatic WebDAV backup applies."
+        description="Use Add Image to paste an image or choose files. Add up to five images. Automatic WebDAV backup applies."
         actions={
           <ActionPanel>
             {error ? (
@@ -166,7 +189,7 @@ export function CollectionImages({ id }: { id: string }) {
           <List.Item
             key={file}
             id={file}
-            icon={Icon.Image}
+            icon={{ source: pathToFileURL(images.file(file)).href }}
             title={`Image ${index + 1}`}
             detail={
               (selected ?? files[0]) === file ? (
@@ -175,11 +198,28 @@ export function CollectionImages({ id }: { id: string }) {
             }
             actions={
               <ActionPanel>
-                {add}
-                <Action.Push
-                  title="View Full Image"
-                  target={<Detail markdown={markdown} />}
+                <Action
+                  title="View in Quick Look"
+                  icon={Icon.Eye}
+                  onAction={() => preview(file)}
                 />
+                {add}
+                {index > 0 && (
+                  <Action
+                    title="Move Image Earlier"
+                    icon={Icon.ArrowUp}
+                    shortcut={{ modifiers: ["opt", "shift"], key: "arrowUp" }}
+                    onAction={() => move(file, -1)}
+                  />
+                )}
+                {index < files.length - 1 && (
+                  <Action
+                    title="Move Image Later"
+                    icon={Icon.ArrowDown}
+                    shortcut={{ modifiers: ["opt", "shift"], key: "arrowDown" }}
+                    onAction={() => move(file, 1)}
+                  />
+                )}
                 <Action
                   title="Remove from Collection"
                   style={Action.Style.Destructive}
