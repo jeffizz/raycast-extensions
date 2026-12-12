@@ -113,6 +113,7 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
   page and one inline preview or detail row; cancel superseded queries and never append pages to the heap.
   Record one local per-word view on explicit inline expansion or speech from the detail pane, not per
   selection or replay from the expanded row; exclude view stats from backups.
+- Keep Analyze French Text as the shortcut launcher for the Analysis History view so global hotkey recall can resume the view.
 - Analyze French Text rejects new excerpts over 1,000 characters. Original-text speech is explicit and
   uses ElevenLabs only for 176–250 characters and rejects longer text; up to 175 uses the existing provider preference.
   Send only the explicitly confirmed excerpt through the configured AI transport.

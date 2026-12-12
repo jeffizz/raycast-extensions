@@ -43,6 +43,12 @@
       "name": "analyze-french-text",
       "title": "Analyze French Text",
       "description": "Preview and analyze a French excerpt, then review vocabulary and collocations",
+      "mode": "no-view"
+    },
+    {
+      "name": "analysis-history",
+      "title": "Analysis History",
+      "description": "Browse saved French analyses and collections or analyze a new excerpt",
       "mode": "view"
     },
     {
