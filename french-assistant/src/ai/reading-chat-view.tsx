@@ -199,7 +199,11 @@ export function ReadingChatView({
       isLoading={busy || isLoading}
       searchText={draft}
       onSearchTextChange={setDraft}
-      searchBarPlaceholder="Ask a follow-up, then press Return"
+      searchBarPlaceholder={
+        record.temporary || !record.id
+          ? "Ask a follow-up, then press Return… (No WebDAV backup)"
+          : "Ask a follow-up, then press Return…"
+      }
       selectedItemId={active?.id}
       onSelectionChange={(id) => {
         if (id) setSelected(id);

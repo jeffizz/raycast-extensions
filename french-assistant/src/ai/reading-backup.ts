@@ -1,3 +1,5 @@
+import { imageLimit, imageName, validateImages } from "./reading-images";
+import { storedReadingDrafts } from "../grammar/draft-model";
 import { createHash } from "node:crypto";
 import {
   limitedBody,
@@ -90,6 +92,9 @@ export function decodeReadingBackup(raw: string, name: string) {
       /^[a-z0-9-]{1,100}$/i.test(record.revision)
         ? { revision: record.revision }
         : {}),
+      ...(record.grammarDrafts === undefined
+        ? {}
+        : { grammarDrafts: storedReadingDrafts(record.grammarDrafts) }),
       provider: record.provider,
       model: record.model,
       ...(record.collection
@@ -178,6 +183,27 @@ export async function listRemoteReadings(
   config: BackupConfig,
   signal?: AbortSignal,
 ) {
+  return (await listFiles(config, signal)).filter(({ name }) =>
+    validName(name),
+  );
+}
+export function backupSize(bytes?: number) {
+  if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0)
+    return "Size unknown";
+  return bytes >= 1024 * 1024
+    ? (bytes / (1024 * 1024)).toFixed(1) + " MB"
+    : (bytes / 1024).toFixed(1) + " KB";
+}
+export async function listRemoteImages(
+  config: BackupConfig,
+  signal?: AbortSignal,
+) {
+  return (await listFiles(config, signal)).filter(({ name }) =>
+    imageFile.test(name),
+  );
+}
+const imageFile = /^[a-f0-9]{64}\.(png|jpg)$/;
+async function listFiles(config: BackupConfig, signal?: AbortSignal) {
   const response = await requestWebDAV(config, folder, {
     method: "PROPFIND",
     signal,
@@ -193,13 +219,7 @@ export async function listRemoteReadings(
     (await limitedBody(response, 4 * maxFile)).toString("utf8"),
     target(config) + folder,
   );
-  return [
-    ...new Map(
-      files
-        .filter(({ name }) => validName(name))
-        .map((file) => [file.name, file]),
-    ).values(),
-  ].sort(
+  return [...new Map(files.map((file) => [file.name, file])).values()].sort(
     (a, b) =>
       (Date.parse(b.modified ?? "") || 0) -
         (Date.parse(a.modified ?? "") || 0) || a.name.localeCompare(b.name),
@@ -328,7 +348,94 @@ export async function backupReadings(
       result.failed++;
     }
   }
+  if (!only)
+    for (const { id } of await db.images.ids()) {
+      try {
+        const collection = await db.collection(id);
+        const state = await db.images.get(id);
+        if (!collection || !state) continue;
+        const body = JSON.stringify({
+          version: 1,
+          collection,
+          files: state.files,
+        });
+        const digest = hash(body);
+        const previous =
+          state.destination === destination ? state.etag : undefined;
+        if (previous && digest === state.digest) {
+          result.unchanged++;
+          continue;
+        }
+        if (!ready) {
+          await ensureFolder(config);
+          ready = true;
+        }
+        for (const file of state.files) {
+          const data = await db.images.bytes(file);
+          const put = await requestWebDAV(config, folder + file, {
+            method: "PUT",
+            headers: {
+              "If-None-Match": "*",
+              "Content-Type": file.endsWith(".png")
+                ? "image/png"
+                : "image/jpeg",
+            },
+            body: new Uint8Array(data),
+          });
+          await put.body?.cancel();
+          if (!put.ok && put.status !== 412)
+            throw Error("Cannot upload image.");
+          await remoteImage(config, file);
+        }
+        const name = imageIndex(id);
+        const put = await requestWebDAV(config, folder + name, {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            ...(previous ? { "If-Match": previous } : { "If-None-Match": "*" }),
+          },
+          body,
+        });
+        await put.body?.cancel();
+        if (!put.ok && put.status !== 412)
+          throw Error("Cannot upload image index.");
+        const check = await readIndex(config, name);
+        if (check.raw !== body)
+          throw Error("Remote collection images changed.");
+        await db.images.mark(id, destination, check.etag, digest);
+        result.uploaded++;
+      } catch {
+        result.failed++;
+      }
+    }
   return result;
+}
+
+const imageIndex = (id: string) => "images-" + hash(id) + ".json";
+export async function remoteImage(
+  config: BackupConfig,
+  file: string,
+  signal?: AbortSignal,
+) {
+  if (!imageFile.test(file)) throw Error("Invalid image filename.");
+  const response = await requestWebDAV(config, folder + file, { signal });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw Error("Missing collection image.");
+  }
+  const bytes = await limitedBody(response, imageLimit);
+  if (imageName(bytes) !== file)
+    throw Error("Collection image checksum mismatch.");
+  return bytes;
+}
+async function readIndex(config: BackupConfig, name: string) {
+  const response = await requestWebDAV(config, folder + name, {});
+  const etag = strongTag(response.headers.get("etag"));
+  if (!response.ok || !etag) {
+    await response.body?.cancel();
+    throw Error("Cannot verify collection images.");
+  }
+  return { etag, raw: (await limitedBody(response, 4096)).toString("utf8") };
 }
 
 export async function restoreReadings(
@@ -337,7 +444,8 @@ export async function restoreReadings(
 ) {
   const destination = destinationKey(config);
   const result = { restored: 0, skipped: 0, failed: 0 };
-  for (const { name } of await listRemoteReadings(config)) {
+  const files = await listFiles(config);
+  for (const { name } of files.filter((file) => validName(file.name))) {
     try {
       const { raw, etag } = await remote(config, name);
       const snapshot = decodeReadingBackup(raw, name);
@@ -351,6 +459,46 @@ export async function restoreReadings(
           });
         result.restored++;
       } else result.skipped++;
+    } catch {
+      result.failed++;
+    }
+  }
+  for (const { name } of files) {
+    if (!/^images-[a-f0-9]{64}\.json$/.test(name)) continue;
+    try {
+      const { raw, etag } = await readIndex(config, name);
+      const data = JSON.parse(raw);
+      const collection = data.collection;
+      if (
+        data.version !== 1 ||
+        typeof collection?.id !== "string" ||
+        !/^[a-z0-9-]{1,100}$/i.test(collection.id) ||
+        ["all", "temporary"].includes(collection.id) ||
+        imageIndex(collection.id) !== name ||
+        typeof collection.name !== "string" ||
+        !collection.name.trim() ||
+        collection.name.length > 120 ||
+        /[\r\n\0]/.test(collection.name)
+      )
+        throw Error("Invalid collection image index.");
+      validateImages(data.files);
+      if (await db.images.get(collection.id)) {
+        result.skipped++;
+        continue;
+      }
+      for (const file of data.files)
+        await db.images.store(await remoteImage(config, file), file);
+      if (
+        await db.images.restore(
+          collection,
+          data.files,
+          destination,
+          etag,
+          hash(raw),
+        )
+      )
+        result.restored++;
+      else result.skipped++;
     } catch {
       result.failed++;
     }

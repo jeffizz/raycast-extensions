@@ -1,3 +1,8 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { inspectSource } from "../grammar/draft";
 import { Action, ActionPanel, Detail, Icon, List } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -7,6 +12,9 @@ import { report, webdavConfig } from "../runtime";
 import {
   ANALYSIS_BACKUP_PAGE_SIZE,
   listRemoteReadings,
+  listRemoteImages,
+  remoteImage,
+  backupSize,
   readRemoteReading,
   remoteAnalysisTitles,
 } from "./reading-backup";
@@ -23,13 +31,11 @@ function RemoteReading({ file }: { file: RemoteFile }) {
     ? [
         md(data.record.text),
         md(data.record.analysis.translation),
-        `Saved: ${new Date(data.record.at).toLocaleString()} · ${data.turns.length} chat turns`,
+        `Saved: ${new Date(data.record.at).toLocaleString()} · ${data.turns.length} chat turns · ${data.record.grammarDrafts?.length ?? 0} grammar drafts`,
         file.modified
           ? `Remote update: ${new Date(file.modified).toLocaleString()}`
           : "",
-        file.size === undefined
-          ? ""
-          : `File size: ${(file.size / 1024).toFixed(1)} KB`,
+        file.size === undefined ? "" : `File size: ${backupSize(file.size)}`,
         `File: \`${file.name}\``,
       ]
         .filter(Boolean)
@@ -53,17 +59,90 @@ function RemoteReading({ file }: { file: RemoteFile }) {
   );
 }
 
+function RemoteImage({ file }: { file: RemoteFile }) {
+  const [revision, retry] = useState(0);
+  const [markdown, setMarkdown] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const job = new AbortController();
+    let directory: string | undefined;
+    async function load() {
+      setFailed(false);
+      const bytes = await remoteImage(webdavConfig(), file.name, job.signal);
+      job.signal.throwIfAborted();
+      directory = await mkdtemp(join(tmpdir(), "analysis-preview-"));
+      const path = join(directory, file.name);
+      await writeFile(path, bytes, { mode: 0o600 });
+      await inspectSource(path, job.signal);
+      job.signal.throwIfAborted();
+      setMarkdown(
+        [
+          `![Collection image](<${pathToFileURL(path).href}>)`,
+          backupSize(bytes.length),
+          file.modified
+            ? `Updated ${new Date(file.modified).toLocaleString()}`
+            : "",
+          file.name,
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+      );
+    }
+    const done = load().catch(() => {
+      if (!job.signal.aborted) setFailed(true);
+    });
+    return () => {
+      job.abort();
+      void done
+        .then(() =>
+          directory
+            ? rm(directory, { recursive: true, force: true })
+            : undefined,
+        )
+        .catch(() => {});
+    };
+  }, [file.name, file.modified, revision]);
+  return (
+    <Detail
+      navigationTitle="Remote Collection Image"
+      isLoading={!markdown && !failed}
+      markdown={
+        failed ? "Could not load or verify this image." : (markdown ?? "")
+      }
+      actions={
+        failed ? (
+          <ActionPanel>
+            <Action title="Retry" onAction={() => retry((n) => n + 1)} />
+          </ActionPanel>
+        ) : undefined
+      }
+    />
+  );
+}
+
 const windowSize = 5 * ANALYSIS_BACKUP_PAGE_SIZE;
 type Row = Awaited<ReturnType<typeof remoteAnalysisTitles>>[number];
 
-function AnalysisBackupList({ refresh }: { refresh: () => void }) {
+function AnalysisBackupList({
+  refresh,
+  images,
+  toggle,
+}: {
+  refresh: () => void;
+  images: boolean;
+  toggle: () => void;
+}) {
   const abortable = useRef<AbortController>(null);
   const {
     data: files,
     error,
     isLoading,
   } = usePromise(
-    () => listRemoteReadings(webdavConfig(), abortable.current?.signal),
+    () =>
+      (images ? listRemoteImages : listRemoteReadings)(
+        webdavConfig(),
+        abortable.current?.signal,
+      ),
     [],
     { abortable },
   );
@@ -81,12 +160,19 @@ function AnalysisBackupList({ refresh }: { refresh: () => void }) {
       request.current = controller;
       setLoadingPage(true);
       try {
-        const batch = await remoteAnalysisTitles(
-          webdavConfig(),
-          files,
-          offset,
-          controller.signal,
-        );
+        const batch = images
+          ? files
+              .slice(offset, offset + ANALYSIS_BACKUP_PAGE_SIZE)
+              .map(({ name }) => ({
+                name,
+                title: name.endsWith(".png") ? "PNG" : "JPEG",
+              }))
+          : await remoteAnalysisTitles(
+              webdavConfig(),
+              files,
+              offset,
+              controller.signal,
+            );
         controller.signal.throwIfAborted();
         setResult((previous) => {
           const append =
@@ -103,7 +189,7 @@ function AnalysisBackupList({ refresh }: { refresh: () => void }) {
         if (!controller.signal.aborted) setLoadingPage(false);
       }
     },
-    [files],
+    [files, images],
   );
   useEffect(() => {
     void load(0);
@@ -112,9 +198,16 @@ function AnalysisBackupList({ refresh }: { refresh: () => void }) {
   const end = result.start + result.rows.length;
   const actions = (
     <ActionPanel.Section>
+      <Action
+        title={
+          images ? "Browse Analysis Backups" : "Browse Collection Image Backups"
+        }
+        icon={images ? Icon.Document : Icon.Image}
+        onAction={toggle}
+      />
       {result.start > 0 && (
         <Action
-          title="Show Newer Analysis Backups"
+          title="Show Newer Backups"
           icon={Icon.ArrowUp}
           onAction={() => load(Math.max(0, result.start - windowSize))}
         />
@@ -128,7 +221,7 @@ function AnalysisBackupList({ refresh }: { refresh: () => void }) {
   );
   return (
     <List
-      navigationTitle={`Remote Analysis Backups · ${total}`}
+      navigationTitle={`Remote ${images ? "Collection Images" : "Analysis Backups"} · ${total}`}
       isLoading={isLoading || loadingPage}
       filtering={false}
       pagination={{
@@ -141,10 +234,12 @@ function AnalysisBackupList({ refresh }: { refresh: () => void }) {
       <List.EmptyView
         title={
           error
-            ? "Could Not List Analysis Backups"
+            ? "Could Not List Backups"
             : total
-              ? "Load Analysis Backups"
-              : "No Remote Analysis Backups"
+              ? "Load Backups"
+              : images
+                ? "No Remote Collection Images"
+                : "No Remote Analysis Backups"
         }
         actions={<ActionPanel>{actions}</ActionPanel>}
       />
@@ -155,12 +250,33 @@ function AnalysisBackupList({ refresh }: { refresh: () => void }) {
           <List.Item
             key={name}
             id={name}
-            title={title ?? "Could Not Read Analysis Backup"}
+            title={
+              images
+                ? `${title} · ${name.slice(0, 12)}`
+                : (title ?? "Could Not Read Analysis Backup")
+            }
+            icon={images ? Icon.Image : Icon.Document}
+            accessories={[
+              ...(file.modified && Number.isFinite(Date.parse(file.modified))
+                ? [{ date: new Date(file.modified), tooltip: "Last Modified" }]
+                : []),
+              { text: backupSize(file.size), tooltip: name },
+            ]}
             actions={
               <ActionPanel>
                 <Action.Push
-                  title="Preview Analysis Backup"
-                  target={<RemoteReading file={file} />}
+                  title={
+                    images
+                      ? "Preview Collection Image"
+                      : "Preview Analysis Backup"
+                  }
+                  target={
+                    images ? (
+                      <RemoteImage file={file} />
+                    ) : (
+                      <RemoteReading file={file} />
+                    )
+                  }
                 />
                 {actions}
               </ActionPanel>
@@ -173,10 +289,13 @@ function AnalysisBackupList({ refresh }: { refresh: () => void }) {
 }
 
 export function RemoteReadingBackups() {
+  const [images, setImages] = useState(false);
   const [revision, setRevision] = useState(0);
   return (
     <AnalysisBackupList
-      key={revision}
+      key={String(images) + revision}
+      images={images}
+      toggle={() => setImages((value) => !value)}
       refresh={() => setRevision((value) => value + 1)}
     />
   );

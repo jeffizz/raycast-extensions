@@ -1,4 +1,4 @@
-import { confirmAlert, environment } from "@raycast/api";
+import { confirmAlert, environment, LocalStorage } from "@raycast/api";
 import { generate, getConfig, type AIConfig } from "./client";
 import { providers } from "./core";
 import { inspectReadingInput } from "./reading-analysis";
@@ -87,12 +87,21 @@ export async function autoBackupReading(id?: string) {
   }
 }
 
+async function migrateDrafts() {
+  const key = "analysis-drafts-migrated-v1";
+  if (await LocalStorage.getItem<boolean>(key)) return;
+  await readingHistory.migrateDrafts((key) =>
+    LocalStorage.getItem<string>(key),
+  );
+  await LocalStorage.setItem(key, true);
+}
 async function drainBackups() {
   try {
     while (!deleting && enabled() && (sweep || pending.size)) {
       const ids = sweep ? undefined : [...pending];
       sweep = false;
       pending.clear();
+      if (!ids) await migrateDrafts().catch(() => {});
       await backupReadings(readingHistory, webdavConfig(), ids);
     }
   } finally {

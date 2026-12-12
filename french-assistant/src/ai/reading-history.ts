@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { ReadingImages } from "./reading-images";
+import { storedReadingDrafts, type GrammarDraft } from "../grammar/draft-model";
 import { chmod, link, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { now, uid } from "../core/model";
@@ -25,6 +28,7 @@ export type ReadingRecord = {
   text: string;
   analysis: ReadingAnalysis;
   revision?: string;
+  grammarDrafts?: GrammarDraft[];
   collection?: AnalysisCollection;
   temporary?: true;
   provider: string;
@@ -57,11 +61,18 @@ function collectionName(value: string) {
 
 export type CollectionContent = "texts" | "collocations" | "vocabulary";
 
+export function readingDraftScope(id: string, text: string) {
+  return createHash("sha256")
+    .update(JSON.stringify([id, text]))
+    .digest("hex");
+}
 export class ReadingHistory {
+  readonly images: ReadingImages;
   private ready?: Promise<void>;
   private path: string;
   constructor(private readonly root: string) {
     this.path = join(root, ANALYSIS_HISTORY_FILENAME);
+    this.images = new ReadingImages(root, this.path, () => this.init());
   }
 
   private async migrateLegacy() {
@@ -101,6 +112,7 @@ export class ReadingHistory {
         this.path,
         `PRAGMA secure_delete=ON;
         CREATE TABLE IF NOT EXISTS readings(id TEXT PRIMARY KEY, at TEXT NOT NULL, excerpt TEXT NOT NULL, translation TEXT NOT NULL, search TEXT NOT NULL, data TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS analysis_images(id TEXT PRIMARY KEY,files TEXT NOT NULL,destination TEXT,etag TEXT,digest TEXT);
         CREATE TABLE IF NOT EXISTS analysis_collections(id TEXT PRIMARY KEY, name TEXT NOT NULL, search TEXT NOT NULL, used TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS analysis_collections_name ON analysis_collections(search, id);
         CREATE INDEX IF NOT EXISTS analysis_collections_used ON analysis_collections(used DESC, id);
@@ -347,6 +359,57 @@ export class ReadingHistory {
     );
   }
 
+  async migrateDrafts(lookup: (key: string) => Promise<string | undefined>) {
+    await this.init();
+    let cursor = "";
+    for (;;) {
+      const raw = await sqlite(
+        this.path,
+        `SELECT id,data ->> '$.text' AS text FROM readings WHERE ${permanent} AND id>${sql(cursor)} AND json_type(data,'$.grammarDrafts') IS NULL ORDER BY id LIMIT 10`,
+        true,
+        "json",
+        { maxBytes: 256000 },
+      );
+      const rows = JSON.parse(raw || "[]") as { id: string; text: string }[];
+      if (!rows.length) return;
+      for (const { id, text } of rows) {
+        cursor = id;
+        const legacy = await lookup(
+          "reading-grammar-drafts-v1:" + readingDraftScope(id, text),
+        );
+        if (!legacy) continue;
+        let items: GrammarDraft[];
+        try {
+          items = storedReadingDrafts(JSON.parse(legacy));
+        } catch {
+          continue;
+        }
+        await this.saveGrammarDrafts(id, text, items, true);
+      }
+    }
+  }
+  async saveGrammarDrafts(
+    id: string,
+    text: string,
+    drafts: GrammarDraft[],
+    missingOnly = false,
+  ) {
+    await this.init();
+    const value = JSON.stringify(storedReadingDrafts(drafts));
+    if (Buffer.byteLength(value) > 320000)
+      throw Error("Grammar drafts are too large.");
+    const changed = await sqlite(
+      this.path,
+      `UPDATE readings SET data=json_set(data,'$.grammarDrafts',json(${sql(value)}),'$.revision',${sql(uid())})
+      WHERE id=${sql(id)} AND data ->> '$.text'=${sql(text)} ${missingOnly ? "AND json_type(data,'$.grammarDrafts') IS NULL" : ""};
+      SELECT changes();`,
+      false,
+      "list",
+    );
+    if (!missingOnly && changed.trim() !== "1")
+      throw Error("This analysis is no longer available.");
+  }
+
   async replaceAnalysis(
     id: string,
     value: Pick<ReadingRecord, "text" | "analysis" | "provider" | "model">,
@@ -367,7 +430,7 @@ export class ReadingHistory {
     `,
       false,
       "list",
-      { maxBytes: 120000 },
+      { maxBytes: 1024 * 1024 },
     );
     const [, raw] = output.split("\n", 2);
     if (!raw) throw Error("This reading is no longer in history.");
@@ -588,7 +651,7 @@ export class ReadingHistory {
       `SELECT data FROM readings WHERE id=${sql(id)};`,
       true,
       "list",
-      { signal, maxBytes: 120000 },
+      { signal, maxBytes: 1024 * 1024 },
     );
     if (!raw) throw Error("This reading is no longer in history.");
     return JSON.parse(raw) as ReadingRecord;

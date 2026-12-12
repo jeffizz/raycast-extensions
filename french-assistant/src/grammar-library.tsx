@@ -1,3 +1,6 @@
+import { readingDraftScope } from "./ai/reading-history";
+import { readingHistory, autoBackupReading } from "./ai/reading-runtime";
+import { storedReadingDrafts } from "./grammar/draft-model";
 import {
   Action,
   ActionPanel,
@@ -29,6 +32,7 @@ import { pathToFileURL } from "node:url";
 import {
   generate,
   getCodexConfig,
+  getAPIConfig,
   getConfig,
   type AIConfig,
 } from "./ai/client";
@@ -1746,16 +1750,43 @@ function ImageForm({
   );
 }
 
+const readingModelKey = "reading-grammar-model-v1";
+async function readingModel() {
+  const raw = await LocalStorage.getItem<string>(readingModelKey);
+  return raw ? (JSON.parse(raw) as ModelSelection) : undefined;
+}
+function readingParameters(config: AIConfig) {
+  return (
+    "reading-grammar-parameters-v1:" +
+    JSON.stringify([imageConnection(config), config.model])
+  );
+}
+async function rememberedConfig({ connection, model }: ModelSelection) {
+  if (connection === "codex") return { ...(await getCodexConfig()), model };
+  const active = await getAPIConfig().catch(() => undefined);
+  const configs = JSON.parse(
+    (await LocalStorage.getItem<string>("vocabulary-ai-providers-v1")) ?? "{}",
+  ) as Record<string, AIConfig>;
+  const config = active?.provider === connection ? active : configs[connection];
+  if (
+    !config?.key?.trim() ||
+    config.provider !== connection ||
+    config.connection === "codex"
+  )
+    throw Error("Choose a model again. The saved connection is unavailable.");
+  return { ...config, model };
+}
+
 export function GenerateReadingGrammar({
   text,
   recordId,
+  temporary,
 }: {
   text: string;
   recordId?: string;
+  temporary?: boolean;
 }) {
-  const scope = createHash("sha256")
-    .update(JSON.stringify([recordId ?? "", text]))
-    .digest("hex");
+  const scope = readingDraftScope(temporary ? "" : (recordId ?? ""), text);
   const cacheKey = "reading-grammar-drafts-v1:" + scope;
   const linkKey = (title: string) =>
     "reading-grammar:" +
@@ -1764,11 +1795,15 @@ export function GenerateReadingGrammar({
         JSON.stringify([scope, title.normalize("NFKC").trim().toLowerCase()]),
       )
       .digest("hex");
-  const {
-    value: drafts,
-    setValue: setDrafts,
-    isLoading: loadingCache,
-  } = useLocalStorage<GrammarDraft[]>(cacheKey);
+  const [drafts, setDrafts] = useState<GrammarDraft[]>();
+  const [loadingCache, setLoadingCache] = useState(true);
+  async function persist(items: GrammarDraft[]) {
+    if (recordId) {
+      await readingHistory.saveGrammarDrafts(recordId, text, items);
+      if (!temporary) void autoBackupReading(recordId).catch(() => {});
+    } else await LocalStorage.setItem(cacheKey, JSON.stringify(items));
+    setDrafts(items);
+  }
   const { push } = useNavigation();
   const [busy, setBusy] = useState(false);
   const controller = useRef<AbortController | undefined>(undefined);
@@ -1809,7 +1844,7 @@ export function GenerateReadingGrammar({
     try {
       const items = await draftFromReading(text, job.signal, config, settings);
       job.signal.throwIfAborted();
-      if (items) await setDrafts(items);
+      if (items) await persist(items);
     } catch (e) {
       if (!job.signal.aborted) await report(e);
     } finally {
@@ -1818,18 +1853,17 @@ export function GenerateReadingGrammar({
     }
   }
   async function choose() {
-    if (controller.current || loadingCache) return;
+    if (controller.current) return;
     try {
       const active = await getConfig().catch(getCodexConfig);
       push(
         <ReanalysisModelPicker
+          remembered={await readingModel()}
           grammar
           active={active}
           onChoose={async (config) => {
             try {
-              const key =
-                "reading-grammar-parameters-v1:" +
-                JSON.stringify([imageConnection(config), config.model]);
+              const key = readingParameters(config);
               const raw = await LocalStorage.getItem<string>(key);
               const saved = imagePreferences(
                 config,
@@ -1840,9 +1874,16 @@ export function GenerateReadingGrammar({
                   navigationTitle="Reading Grammar Parameters"
                   config={config}
                   saved={saved}
-                  save={(settings) =>
-                    LocalStorage.setItem(key, JSON.stringify(settings))
-                  }
+                  save={async (settings) => {
+                    await LocalStorage.setItem(key, JSON.stringify(settings));
+                    await LocalStorage.setItem(
+                      readingModelKey,
+                      JSON.stringify({
+                        connection: imageConnection(config),
+                        model: config.model,
+                      }),
+                    );
+                  }}
                   generate={(settings) => void generateDrafts(config, settings)}
                 />,
               );
@@ -1856,13 +1897,68 @@ export function GenerateReadingGrammar({
       await report(error);
     }
   }
-  const request = (
-    <Action
-      title={drafts ? "Regenerate Grammar Drafts" : "Choose Model and Generate"}
-      icon={Icon.Stars}
-      onAction={choose}
-    />
-  );
+
+  async function regenerate(signal?: AbortSignal) {
+    try {
+      const model = await readingModel();
+      if (signal?.aborted) return;
+      if (!model) return choose();
+      const config = await rememberedConfig(model);
+      const raw = await LocalStorage.getItem<string>(readingParameters(config));
+      if (!signal?.aborted)
+        await generateDrafts(
+          config,
+          imagePreferences(config, raw ? JSON.parse(raw) : undefined),
+        );
+    } catch (error) {
+      await report(error);
+    }
+  }
+  useEffect(() => {
+    const job = new AbortController();
+    async function load() {
+      const saved = recordId
+        ? (await readingHistory.read(recordId)).grammarDrafts
+        : undefined;
+      const legacy =
+        saved === undefined
+          ? await LocalStorage.getItem<string>(cacheKey)
+          : undefined;
+      if (job.signal.aborted) return;
+      if (saved) setDrafts(saved);
+      else if (legacy) await persist(storedReadingDrafts(JSON.parse(legacy)));
+      else await regenerate(job.signal);
+    }
+    void load()
+      .catch(report)
+      .finally(() => {
+        if (!job.signal.aborted) setLoadingCache(false);
+      });
+    return () => job.abort();
+  }, []);
+  const request =
+    busy || loadingCache ? null : (
+      <>
+        <Action
+          title={
+            drafts
+              ? "Regenerate with Saved Settings"
+              : "Generate Related Grammar"
+          }
+          icon={Icon.Stars}
+          onAction={() => regenerate()}
+        />
+        <Action
+          title={
+            drafts
+              ? "Regenerate with Another Model or Parameters"
+              : "Choose Model and Parameters"
+          }
+          icon={Icon.Gear}
+          onAction={choose}
+        />
+      </>
+    );
   const possible = new Map<string, { title: string; topics: Set<string> }>();
   const saved = new Map<string, string>();
   drafts?.forEach((draft, index) => {
@@ -1898,7 +1994,7 @@ export function GenerateReadingGrammar({
   );
   return (
     <List
-      navigationTitle="Grammar from Original Text"
+      navigationTitle="Related Grammar"
       isShowingDetail
       selectedItemId={selected}
       onSelectionChange={(id) => setSelected(id ?? undefined)}
@@ -1995,7 +2091,7 @@ export function GenerateReadingGrammar({
       </List.Section>
       <List.EmptyView
         title={
-          drafts ? "No Grammar Drafts Returned" : "Generate Grammar Drafts"
+          drafts ? "No Grammar Drafts Returned" : "Explore Related Grammar"
         }
         description="Analyze the original excerpt separately. The existing reading analysis will not change."
         actions={<ActionPanel>{request}</ActionPanel>}

@@ -18,6 +18,9 @@ import {
   backupReadings,
   deleteReadingBackup,
   listRemoteReadings,
+  listRemoteImages,
+  remoteImage,
+  backupSize,
   readingBackupName,
   readRemoteReading,
   remoteAnalysisTitles,
@@ -499,7 +502,7 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
     username: "test",
     password: "fixture",
   };
-  const files = new Map<string, { body: string; etag: string }>();
+  const files = new Map<string, { body: string | Uint8Array; etag: string }>();
   let version = 0;
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     assert.equal(init.redirect, "error");
@@ -518,7 +521,10 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
         ? headers.get("If-Match") === etag
         : headers.get("If-None-Match") === "*";
       if (!allowed) return new Response(null, { status: 412 });
-      const next = { body: String(init.body), etag: `"v${++version}"` };
+      const next = {
+        body: init.body instanceof Uint8Array ? init.body : String(init.body),
+        etag: `"v${++version}"`,
+      };
       files.set(path, next);
       return new Response(null, { status: 201, headers: { etag: next.etag } });
     }
@@ -718,6 +724,57 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
       failed: 0,
     });
     assert.deepEqual(await local.chatTurns(record.id), [turn, localTurn]);
+
+    const draft = {
+      title: "Pronouns",
+      heading: "Pronouns",
+      aliases: "en",
+      body: "An explanation",
+      notes: "",
+      examples: "",
+    };
+    await fresh.migrateDrafts(async () => JSON.stringify([draft]));
+    assert.deepEqual((await fresh.read(record.id)).grammarDrafts, [draft]);
+    await fresh.migrateDrafts(async () => JSON.stringify([]));
+    assert.deepEqual((await fresh.read(record.id)).grammarDrafts, [draft]);
+    await fresh.saveGrammarDrafts(record.id, original, [draft]);
+    await assert.rejects(fresh.saveGrammarDrafts(record.id, "different", []));
+    await assert.rejects(
+      fresh.saveGrammarDrafts(record.id, original, Array(4).fill(draft)),
+    );
+    const pictures = await fresh.createCollection("Pictures");
+    const bytes = Buffer.from("89504e470d0a1a0a", "hex");
+    const file = await fresh.images.store(bytes);
+    await assert.rejects(fresh.images.set(pictures.id, [file, file]));
+    await assert.rejects(fresh.images.set(pictures.id, Array(6).fill(file)));
+    await fresh.images.set(pictures.id, [file]);
+    await assert.rejects(fresh.images.set(pictures.id, [], []));
+    assert.equal((await backupReadings(fresh, config)).uploaded, 2);
+    assert.equal((await backupReadings(fresh, config)).uploaded, 0);
+    assert.deepEqual(
+      (await listRemoteImages(config)).map((item) => item.name),
+      [file],
+    );
+    assert.deepEqual(await remoteImage(config, file), bytes);
+    await assert.rejects(remoteImage(config, "../" + file));
+    assert.ok(
+      (await listRemoteReadings(config)).every((item) =>
+        /^[a-f0-9]{64}\.json$/.test(item.name),
+      ),
+    );
+    const restored = new ReadingHistory(join(root, "image-restore"));
+    assert.equal((await restoreReadings(restored, config)).failed, 0);
+    assert.deepEqual((await restored.read(record.id)).grammarDrafts, [draft]);
+    assert.deepEqual(await restored.chatTurns(record.id), [turn, freshTurn]);
+    assert.deepEqual((await restored.images.get(pictures.id))?.files, [file]);
+    assert.deepEqual(await restored.images.bytes(file), bytes);
+    await fresh.images.set(pictures.id, [], [file]);
+    assert.equal((await backupReadings(fresh, config)).uploaded, 1);
+    await restoreReadings(restored, config);
+    assert.deepEqual((await restored.images.get(pictures.id))?.files, [file]);
+    const empty = new ReadingHistory(join(root, "empty-restore"));
+    await restoreReadings(empty, config);
+    assert.deepEqual((await empty.images.get(pictures.id))?.files, []);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -887,4 +944,11 @@ test("reading saves match the contextual sense, guard archives, and preserve col
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("analysis backup sizes switch units at one megabyte", () => {
+  assert.equal(backupSize(1536), "1.5 KB");
+  assert.equal(backupSize(1024 * 1024), "1.0 MB");
+  assert.equal(backupSize(2.5 * 1024 * 1024), "2.5 MB");
+  assert.equal(backupSize(undefined), "Size unknown");
 });

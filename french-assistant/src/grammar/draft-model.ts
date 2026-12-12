@@ -185,3 +185,13 @@ export function parseReadingGrammarDrafts(raw: string) {
     parseGrammarFields(item, true),
   ) as GrammarDraft[];
 }
+
+export function storedReadingDrafts(items: unknown): GrammarDraft[] {
+  if (
+    !Array.isArray(items) ||
+    items.length > 3 ||
+    Buffer.byteLength(JSON.stringify(items)) > 320000
+  )
+    throw Error("Invalid saved reading drafts.");
+  return items.map((item) => parseGrammarFields(item));
+}

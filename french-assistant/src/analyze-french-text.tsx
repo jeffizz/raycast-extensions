@@ -1,3 +1,4 @@
+import { CollectionImages } from "./ai/reading-images-view";
 import {
   Action,
   ActionPanel,
@@ -35,6 +36,8 @@ import {
   openReadingSave,
   readingVocabularyDetail,
   ReadingResults,
+  readingResultMarkdown,
+  RelatedGrammarAction,
   type Item,
 } from "./ai/reading-review";
 import { lookupReadingWords, readingWordStatus } from "./ai/reading-lexicon";
@@ -238,10 +241,9 @@ function CollectionOverviewPage({
   const rowId = (row: { id: string; position: number }) =>
     JSON.stringify([row.id, row.position]);
   const selectedId = selected ?? (current?.rows[0] && rowId(current.rows[0]));
-  const sourceRow =
-    kind !== "texts" && !markdownLayout
-      ? current?.rows.find((row) => rowId(row) === selectedId)
-      : undefined;
+  const sourceRow = !markdownLayout
+    ? current?.rows.find((row) => rowId(row) === selectedId)
+    : undefined;
   const sourceAbort = useRef<AbortController>(null);
   const source = usePromise(
     async (
@@ -251,6 +253,13 @@ function CollectionOverviewPage({
       view: CollectionContent,
     ) => {
       const record = await history.read(id, sourceAbort.current?.signal);
+      if (view === "texts")
+        return {
+          key: rowId({ id, position }),
+          record,
+          french: record.text,
+          translation: record.analysis.translation,
+        };
       const item =
         view === "collocations"
           ? record.analysis.collocations[position]
@@ -425,31 +434,33 @@ function CollectionOverviewPage({
         const detail =
           id !== selectedId
             ? ""
-            : item
-              ? [
-                  item.kind === "vocabulary"
-                    ? readingVocabularyDetail(item.value)
-                    : [row.title, row.gloss]
-                        .filter(Boolean)
-                        .map(md)
-                        .join("\n\n"),
-                  "---",
-                  ...(source.data?.key === id
-                    ? [md(source.data.french), md(source.data.translation)]
-                    : [
-                        source.error
-                          ? "Could Not Load Source"
-                          : "Loading Source…",
-                      ]),
-                ].join("\n\n")
-              : [
-                  row.title,
-                  row.gloss,
-                  ...(kind === "texts" ? [] : [row.source]),
-                ]
-                  .filter(Boolean)
-                  .map(md)
-                  .join("\n\n");
+            : kind === "texts"
+              ? source.data?.key === id && source.data.record
+                ? readingResultMarkdown(source.data.record)
+                : source.error
+                  ? "Could Not Load Source"
+                  : "Loading Source…"
+              : item
+                ? [
+                    item.kind === "vocabulary"
+                      ? readingVocabularyDetail(item.value)
+                      : [row.title, row.gloss]
+                          .filter(Boolean)
+                          .map(md)
+                          .join("\n\n"),
+                    "---",
+                    ...(source.data?.key === id
+                      ? [md(source.data.french), md(source.data.translation)]
+                      : [
+                          source.error
+                            ? "Could Not Load Source"
+                            : "Loading Source…",
+                        ]),
+                  ].join("\n\n")
+                : [row.title, row.gloss, row.source]
+                    .filter(Boolean)
+                    .map(md)
+                    .join("\n\n");
         return (
           <List.Item
             key={id}
@@ -492,6 +503,11 @@ function CollectionOverviewPage({
                     />
                   }
                 />
+                {kind === "texts" &&
+                  source.data?.key === id &&
+                  source.data.record && (
+                    <RelatedGrammarAction record={source.data.record} />
+                  )}
                 {switchViewAction}
                 {layoutAction}
                 {pages}
@@ -565,6 +581,11 @@ function CollectionActions({
         icon={Icon.Folder}
         shortcut={Keyboard.Shortcut.Common.Refresh}
       >
+        <Action.Push
+          title="Collection Images"
+          icon={Icon.Image}
+          target={<CollectionImages id={collection.id} />}
+        />
         {(Object.keys(overviewTitles) as CollectionContent[]).map((kind) => (
           <Action.Push
             key={kind}

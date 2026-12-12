@@ -772,27 +772,7 @@ function ReadingResultView({
           data.limited,
         ) !== "Saved Sense"),
   );
-  const grammar = analysis.grammar.filter((item) =>
-    readingQuoteOccurs(record.text, item.quote),
-  );
-  const resultText = [
-    md(record.text),
-    md(analysis.translation),
-    grammar.length
-      ? grammar
-          .map(
-            (item) =>
-              `- **${md(item.quote)}** — ${md(item.label)}：${md(item.explanation.replace(/\s+/g, " "))}` +
-              (item.referent
-                ? ` *(${md(item.referent.replace(/\s+/g, " "))})*`
-                : ""),
-          )
-          .join("\n")
-      : "",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-
+  const resultText = readingResultMarkdown(record);
   const backToPractice = onBackToPractice && (
     <Action title="Back to Practice" onAction={onBackToPractice} />
   );
@@ -835,16 +815,7 @@ function ReadingResultView({
                 icon={Icon.Message}
                 onAction={openChat}
               />
-              <Action.Push
-                title="Generate Grammar Drafts"
-                icon={Icon.Stars}
-                target={
-                  <GenerateReadingGrammar
-                    text={record.text}
-                    recordId={record.temporary ? undefined : record.id}
-                  />
-                }
-              />
+              <RelatedGrammarAction record={record} />
               {analysisActions}
               {backToPractice}
               <Action.CopyToClipboard
@@ -976,5 +947,44 @@ function ReadingResultView({
         </List.Section>
       )}
     </List>
+  );
+}
+
+export function readingResultMarkdown(record: ReadingRecord) {
+  const { analysis } = record;
+  const grammar = analysis.grammar.filter((item) =>
+    readingQuoteOccurs(record.text, item.quote),
+  );
+  return [
+    md(record.text),
+    md(analysis.translation),
+    grammar.length
+      ? grammar
+          .map(
+            (item) =>
+              `- **${md(item.quote)}** — ${md(item.label)}：${md(item.explanation.replace(/\s+/g, " "))}` +
+              (item.referent
+                ? ` *(${md(item.referent.replace(/\s+/g, " "))})*`
+                : ""),
+          )
+          .join("\n")
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+export function RelatedGrammarAction({ record }: { record: ReadingRecord }) {
+  return (
+    <Action.Push
+      title="Explore Related Grammar"
+      icon={Icon.Stars}
+      target={
+        <GenerateReadingGrammar
+          text={record.text}
+          recordId={record.id}
+          temporary={record.temporary}
+        />
+      }
+    />
   );
 }
