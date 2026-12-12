@@ -1,3 +1,5 @@
+import { stat } from "node:fs/promises";
+import { backupSize } from "./reading-backup";
 import { previewImages } from "./reading-quick-look";
 import { moveImage, previewOrder } from "./reading-images";
 import { pastedImage } from "./reading-image-paste";
@@ -13,18 +15,26 @@ import {
   Toast,
   useNavigation,
 } from "@raycast/api";
-import { usePromise } from "@raycast/utils";
+import { usePromise, useLocalStorage } from "@raycast/utils";
 import { pathToFileURL } from "node:url";
-import { importCollectionImage } from "./reading-image-import";
+import {
+  importCollectionImage,
+  imageQuality,
+  imageQualities,
+  qualityLabel,
+  type ImageQuality,
+} from "./reading-image-import";
 import { report } from "../runtime";
 import { readingHistory, autoBackupReading } from "./reading-runtime";
 import { useState, useRef, useEffect } from "react";
 const images = readingHistory.images;
 function AddImages({
   remaining,
+  quality,
   save,
 }: {
   remaining: number;
+  quality: ImageQuality;
   save: (names: string[]) => Promise<void>;
 }) {
   const { pop } = useNavigation();
@@ -52,6 +62,7 @@ function AddImages({
                     path,
                     controller.signal,
                     environment.assetsPath,
+                    quality,
                   );
                   names.push(await images.store(bytes));
                 }
@@ -76,7 +87,7 @@ function AddImages({
         canChooseDirectories={false}
       />
       <Form.Description
-        text={`Choose up to ${remaining} PNG, JPEG or WebP files up to 16 MiB and 25 megapixels each. PNG screenshots are compressed losslessly when possible. Images follow automatic WebDAV backup settings.`}
+        text={`Choose up to ${remaining} PNG, JPEG or WebP files up to 16 MiB and 25 megapixels each. PNG compression: ${qualityLabel(quality)}. JPEG and WebP files stay unchanged. Images follow automatic WebDAV backup settings.`}
       />
     </Form>
   );
@@ -88,6 +99,53 @@ export function CollectionImages({ id }: { id: string }) {
     { onError: report },
   );
   const files = data?.files ?? [];
+  const {
+    value,
+    setValue,
+    isLoading: loadingQuality,
+  } = useLocalStorage<number>("reading-image-quality-v1", 100);
+  const quality = imageQuality(value);
+  const compression = !loadingQuality && (
+    <ActionPanel.Submenu
+      title={`Image Compression · ${qualityLabel(quality)}`}
+      icon={Icon.Gear}
+    >
+      {imageQualities.map((option) => (
+        <Action
+          key={option}
+          title={qualityLabel(option)}
+          icon={option === quality ? Icon.Checkmark : undefined}
+          onAction={async () => {
+            await setValue(option);
+            await showToast({
+              style: Toast.Style.Success,
+              title: qualityLabel(option),
+              message:
+                "Applies to new PNG images in all collections on this Mac.",
+            });
+          }}
+        />
+      ))}
+    </ActionPanel.Submenu>
+  );
+  const { data: sizes } = usePromise(
+    async (names: string[]) =>
+      Object.fromEntries(
+        await Promise.all(
+          names.map(
+            async (name) =>
+              [
+                name,
+                await stat(images.file(name))
+                  .then((info) => info.size)
+                  .catch(() => undefined),
+              ] as const,
+          ),
+        ),
+      ),
+    [files],
+  );
+
   const [selected, setSelected] = useState<string>();
   const job = useRef<AbortController | null>(null);
   const [pasting, setPasting] = useState(false);
@@ -101,6 +159,7 @@ export function CollectionImages({ id }: { id: string }) {
       const bytes = await pastedImage(
         controller.signal,
         environment.assetsPath,
+        quality,
       );
       controller.signal.throwIfAborted();
       const name = await images.store(bytes);
@@ -145,7 +204,7 @@ export function CollectionImages({ id }: { id: string }) {
     setSelected(selection);
   }
   const add =
-    files.length < 5 && !isLoading && !pasting && !error ? (
+    files.length < 5 && !loadingQuality && !isLoading && !pasting && !error ? (
       <ActionPanel.Submenu title="Add Image" icon={Icon.Plus}>
         <Action title="Paste Image" icon={Icon.Clipboard} onAction={paste} />
         <Action.Push
@@ -154,6 +213,7 @@ export function CollectionImages({ id }: { id: string }) {
           target={
             <AddImages
               remaining={5 - files.length}
+              quality={quality}
               save={(names) => save([...files, ...names])}
             />
           }
@@ -165,7 +225,7 @@ export function CollectionImages({ id }: { id: string }) {
       navigationTitle="Images"
       filtering={false}
       searchBarPlaceholder="Move image with ⌥⇧↑ or ⌥⇧↓"
-      isLoading={isLoading || pasting}
+      isLoading={isLoading || loadingQuality || pasting}
       isShowingDetail={!!files.length}
       selectedItemId={selected}
       onSelectionChange={(value) => setSelected(value ?? undefined)}
@@ -178,7 +238,10 @@ export function CollectionImages({ id }: { id: string }) {
             {error ? (
               <Action title="Retry" onAction={() => void revalidate()} />
             ) : (
-              add
+              <>
+                {add}
+                {compression}
+              </>
             )}
           </ActionPanel>
         }
@@ -191,6 +254,11 @@ export function CollectionImages({ id }: { id: string }) {
             id={file}
             icon={{ source: pathToFileURL(images.file(file)).href }}
             title={`Image ${index + 1}`}
+            accessories={
+              sizes?.[file] !== undefined
+                ? [{ text: backupSize(sizes[file]) }]
+                : undefined
+            }
             detail={
               (selected ?? files[0]) === file ? (
                 <List.Item.Detail markdown={markdown} />
@@ -204,6 +272,7 @@ export function CollectionImages({ id }: { id: string }) {
                   onAction={() => preview(file)}
                 />
                 {add}
+                {compression}
                 {index > 0 && (
                   <Action
                     title="Move Image Earlier"

@@ -6,6 +6,15 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { imageLimit, imageFormat } from "./reading-images";
 
+export const imageQualities = [100, 90, 80] as const;
+export type ImageQuality = (typeof imageQualities)[number];
+export function imageQuality(value: unknown): ImageQuality {
+  return value === 80 || value === 90 ? value : 100;
+}
+export function qualityLabel(quality: ImageQuality) {
+  return quality === 100 ? "Lossless (100%)" : `Quality ${quality}`;
+}
+
 const run = promisify(execFile);
 // Keep decoded pixels and WASM memory out of the long-lived command.
 async function encodePNG(
@@ -13,10 +22,11 @@ async function encodePNG(
   source: string,
   output: string,
   signal: AbortSignal,
+  quality: ImageQuality,
 ) {
   signal.throwIfAborted();
   const worker = new Worker(join(assets, "reading-webp", "worker.mjs"), {
-    workerData: { source, output },
+    workerData: { source, output, quality },
     execArgv: [],
     resourceLimits: { maxOldGenerationSizeMb: 64 },
   });
@@ -68,6 +78,7 @@ export async function importCollectionImage(
   path: string,
   signal: AbortSignal,
   assets: string,
+  quality: ImageQuality = 100,
 ) {
   signal.throwIfAborted();
   const handle = await open(path, "r");
@@ -95,7 +106,7 @@ export async function importCollectionImage(
       return bytes;
     const output = join(dir, "output.webp");
     try {
-      await encodePNG(assets, source, output, signal);
+      await encodePNG(assets, source, output, signal, quality);
       if ((await stat(output)).size >= bytes.length) return bytes;
       const compressed = await readFile(output, { signal });
       if (imageFormat(compressed) !== "webp") return bytes;

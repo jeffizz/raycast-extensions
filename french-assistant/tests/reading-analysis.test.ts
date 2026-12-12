@@ -1,4 +1,7 @@
-import { importCollectionImage } from "../src/ai/reading-image-import";
+import {
+  imageQuality,
+  importCollectionImage,
+} from "../src/ai/reading-image-import";
 import {
   imageFormat,
   imageLimit,
@@ -6,7 +9,14 @@ import {
   previewOrder,
 } from "../src/ai/reading-images";
 import assert from "node:assert/strict";
-import { mkdtemp, rename, rm, readdir, readFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  rename,
+  rm,
+  readdir,
+  readFile,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -992,6 +1002,10 @@ test(
     const original = await readFile(path);
     assert.ok(bytes.length < original.length);
     assert.deepEqual(
+      await importCollectionImage(path, signal, assets, 80),
+      bytes,
+    );
+    assert.deepEqual(
       await importCollectionImage(path, signal, join(assets, "missing")),
       original,
     );
@@ -1053,3 +1067,48 @@ test("repeated moves keep the same image and persist its position after reopenin
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("image quality defaults to lossless unless a supported lossy preset is selected", () => {
+  assert.deepEqual(
+    [undefined, null, 0, 70, "80", 100, 90, 80].map(imageQuality),
+    [100, 100, 100, 100, 100, 100, 90, 80],
+  );
+});
+
+test(
+  "new PNG imports use the selected WebP quality and never re-encode WebP",
+  { skip: process.platform !== "darwin" },
+  async () => {
+    const { PNG } = await import("pngjs");
+    const root = await mkdtemp(join(tmpdir(), "reading-compression-"));
+    try {
+      const path = join(root, "texture.png");
+      const signal = new AbortController().signal;
+      const assets = join(process.cwd(), "assets");
+      const png = new PNG({ width: 256, height: 256 });
+      let seed = 13;
+      for (let i = 0; i < png.data.length; i += 4) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        png.data[i] = png.data[i + 1] = png.data[i + 2] = seed >>> 24;
+        png.data[i + 3] = 255;
+      }
+      const original = PNG.sync.write(png);
+      await writeFile(path, original);
+      const lossless = await importCollectionImage(path, signal, assets);
+      const high = await importCollectionImage(path, signal, assets, 90);
+      const compact = await importCollectionImage(path, signal, assets, 80);
+      assert.equal(imageFormat(high), "webp");
+      assert.equal(imageFormat(compact), "webp");
+      assert.ok(compact.length < high.length && high.length < lossless.length);
+      assert.deepEqual(await readFile(path), original);
+      const existing = join(root, "existing.webp");
+      await writeFile(existing, high);
+      assert.deepEqual(
+        await importCollectionImage(existing, signal, assets, 80),
+        high,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

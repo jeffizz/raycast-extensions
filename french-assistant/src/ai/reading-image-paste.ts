@@ -3,7 +3,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { importCollectionImage, pixelLimit } from "./reading-image-import";
+import {
+  importCollectionImage,
+  pixelLimit,
+  type ImageQuality,
+} from "./reading-image-import";
 import { imageLimit } from "./reading-images";
 
 // Raycast's Clipboard.read exposes file paths but not screenshot bytes.
@@ -35,7 +39,11 @@ function run(argv) {
  return "";
 }`;
 
-export async function pastedImage(signal: AbortSignal, assets: string) {
+export async function pastedImage(
+  signal: AbortSignal,
+  assets: string,
+  quality: ImageQuality,
+) {
   const dir = await mkdtemp(join(tmpdir(), "analysis-paste-"));
   try {
     const { stdout } = await promisify(execFile)(
@@ -47,7 +55,7 @@ export async function pastedImage(signal: AbortSignal, assets: string) {
     if (path === "large") throw Error("Choose an image up to 16 MiB.");
     if (!path)
       throw Error("Copy a screenshot or a PNG, JPEG or WebP image first.");
-    return await importCollectionImage(path, signal, assets);
+    return await importCollectionImage(path, signal, assets, quality);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
