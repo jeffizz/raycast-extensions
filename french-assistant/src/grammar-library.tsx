@@ -1,4 +1,8 @@
-import { grammarPage, grammarSelection } from "./grammar/list-selection";
+import {
+  grammarNavigationTitle,
+  grammarPage,
+  grammarSelection,
+} from "./grammar/list-selection";
 import { previewImages } from "./ai/reading-quick-look";
 import { grammarImagePath, grammarQuickLook } from "./grammar/source-preview";
 import { readingDraftScope } from "./ai/reading-history";
@@ -324,6 +328,14 @@ function GrammarLibrary({
     <>
       {!selection && (
         <>
+          {current && (
+            <Action
+              title="Go to Parent Category"
+              icon={Icon.ArrowLeft}
+              shortcut={{ modifiers: ["opt", "shift"], key: "arrowLeft" }}
+              onAction={() => move(scope.slice(0, -1))}
+            />
+          )}
           <ActionPanel.Section title="Library">
             <Action.Push
               title="View Hierarchy"
@@ -363,9 +375,7 @@ function GrammarLibrary({
       navigationTitle={
         selection
           ? "Choose Grammar Entry"
-          : query.trim()
-            ? "Search Grammar Library"
-            : scope.map((c) => c.name).join(" › ") || "Grammar Library"
+          : grammarNavigationTitle(scope, query)
       }
       isShowingDetail={showPreview}
       searchBarPlaceholder="Search titles, aliases, rules, or examples"
@@ -385,23 +395,6 @@ function GrammarLibrary({
       isLoading={isLoading}
       actions={<ActionPanel>{actions}</ActionPanel>}
     >
-      {!selection && !query.trim() && current && (data || error) && (
-        <List.Item
-          id={"parent:" + current.id}
-          title="Parent Category"
-          icon={Icon.ArrowUp}
-          actions={
-            <ActionPanel>
-              <Action
-                title="Go to Parent Category"
-                icon={Icon.ArrowUp}
-                onAction={() => move(scope.slice(0, -1))}
-              />
-              {actions}
-            </ActionPanel>
-          }
-        />
-      )}
       {!query.trim() &&
         data?.categories.slice(0, PAGE).map((c) => (
           <List.Item
@@ -437,7 +430,6 @@ function GrammarLibrary({
         <List.Item
           key={h.id}
           id={"hit:" + h.id}
-          quickLook={grammarQuickLook(images, h.id, preview.data)}
           title={h.title}
           subtitle={subtitle(h.snippet)}
           icon={Icon.Document}
@@ -1194,21 +1186,13 @@ function useGrammarEntry(id?: string) {
   const entry = data?.id === id ? data : undefined;
   const sourcePath = entry && grammarImagePath(images, entry.image);
   const sourceURL = sourcePath ? pathToFileURL(sourcePath).href : undefined;
-  const sourceActions = (rowId: string, fullDetail = false) => {
+  const sourceActions = (rowId: string) => {
     const source = grammarQuickLook(images, rowId, entry);
     if (!source) return null;
     return (
       <ActionPanel.Section title="Source Image">
-        {!fullDetail && (
-          <Action.ToggleQuickLook
-            title="Quick Look in Raycast"
-            icon={Icon.Eye}
-            // @ts-expect-error Raycast defaults undefined to Command-Y. Null suppresses that default.
-            shortcut={null}
-          />
-        )}
         <Action
-          title="Quick Look in a Separate Window"
+          title="Quick Look"
           icon={Icon.AppWindow}
           onAction={() => previewImages([source.path]).catch(report)}
         />
@@ -1290,7 +1274,7 @@ function EntryView({
               icon={Icon.Pencil}
               target={<EntryForm entry={data} changed={refreshEntry} />}
             />
-            {sourceActions(id, true)}
+            {sourceActions(id)}
             <ActionPanel.Section title="Display">
               <Action
                 title={
@@ -2135,7 +2119,6 @@ export function GenerateReadingGrammar({
           <List.Item
             key={id}
             id={"note:" + id}
-            quickLook={grammarQuickLook(images, id, note.data)}
             detail={noteDetail(id)}
             title={title}
             icon={Icon.Document}
@@ -2148,7 +2131,6 @@ export function GenerateReadingGrammar({
           <List.Item
             key={id}
             id={"note:" + id}
-            quickLook={grammarQuickLook(images, id, note.data)}
             detail={noteDetail(id)}
             title={title}
             subtitle={subtitle([...topics].join(", "))}

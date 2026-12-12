@@ -24,18 +24,24 @@ export function grammarSelection(
   selected?: string,
 ) {
   if (!rows) return;
-  const parent =
-    rows.parent && !rows.text.trim() ? "parent:" + rows.parent : undefined;
   const categories = rows.categories.slice(0, PAGE);
   const hits = rows.hits.slice(0, PAGE);
   if (
     selected &&
-    (selected === parent ||
-      categories.some((row) => "category:" + row.id === selected) ||
+    (categories.some((row) => "category:" + row.id === selected) ||
       hits.some((row) => "hit:" + row.id === selected))
   )
     return selected;
   if (categories.length) return "category:" + categories[0].id;
   if (hits.length) return "hit:" + hits[0].id;
-  return parent;
+  return undefined;
+}
+
+export function grammarNavigationTitle(
+  scope: readonly { name: string }[],
+  search: string,
+) {
+  const path = scope.map(({ name }) => name).join(" / ");
+  if (path) return path;
+  return search.trim() ? "Search Grammar Library" : "Grammar Library";
 }

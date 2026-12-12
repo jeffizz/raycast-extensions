@@ -1,4 +1,8 @@
-import { grammarPage, grammarSelection } from "../src/grammar/list-selection";
+import {
+  grammarNavigationTitle,
+  grammarPage,
+  grammarSelection,
+} from "../src/grammar/list-selection";
 import { grammarQuickLook } from "../src/grammar/source-preview";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -409,7 +413,7 @@ test("grammar Quick Look binds only the selected note's retained image", async (
     );
 });
 
-test("category entry selects content before the parent and preserves deliberate selections", async (t) => {
+test("category entry selects the first content row and never selects parent navigation", async (t) => {
   const store = await fixture(t);
   const parent = await store.saveCategory("Pronouns", null);
   const read = async () => ({
@@ -419,7 +423,7 @@ test("category entry selects content before the parent and preserves deliberate 
     categories: await store.categories(parent, 0),
     hits: await store.search("", parent, 0),
   });
-  assert.equal(grammarSelection(await read()), "parent:" + parent);
+  assert.equal(grammarSelection(await read()), undefined);
   const first = await store.saveEntry(note("First", parent));
   const second = await store.saveEntry(note("Second", parent));
   const notes = await read();
@@ -428,7 +432,10 @@ test("category entry selects content before the parent and preserves deliberate 
   const child = await store.saveCategory("Objects", parent);
   const mixed = await read();
   assert.equal(grammarSelection(mixed), "category:" + child);
-  assert.equal(grammarSelection(mixed, "parent:" + parent), "parent:" + parent);
+  assert.equal(
+    grammarSelection(mixed, "parent:" + parent),
+    "category:" + child,
+  );
   assert.equal(grammarSelection(mixed, "parent:stale"), "category:" + child);
   assert.equal(grammarSelection(mixed, "hit:" + second), "hit:" + second);
   assert.equal(grammarPage(mixed, parent, "", 0), mixed);
@@ -438,4 +445,12 @@ test("category entry selects content before the parent and preserves deliberate 
     grammarPage(mixed, parent, "", 1),
   ])
     assert.equal(grammarSelection(stale), undefined);
+});
+
+test("grammar navigation preserves the entire category path during search", () => {
+  const path = [{ name: "代词" }, { name: "间接宾语代词" }];
+  assert.equal(grammarNavigationTitle(path, ""), "代词 / 间接宾语代词");
+  assert.equal(grammarNavigationTitle(path, "lui"), "代词 / 间接宾语代词");
+  assert.equal(grammarNavigationTitle(path.slice(0, -1), ""), "代词");
+  assert.equal(grammarNavigationTitle([], ""), "Grammar Library");
 });
