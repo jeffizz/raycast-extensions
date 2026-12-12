@@ -1,3 +1,6 @@
+import { grammarPage, grammarSelection } from "./grammar/list-selection";
+import { previewImages } from "./ai/reading-quick-look";
+import { grammarImagePath, grammarQuickLook } from "./grammar/source-preview";
 import { readingDraftScope } from "./ai/reading-history";
 import { readingHistory, autoBackupReading } from "./ai/reading-runtime";
 import { storedReadingDrafts } from "./grammar/draft-model";
@@ -233,11 +236,13 @@ function GrammarOrderActions({
     <>
       <Action
         title="Move Earlier"
+        icon={Icon.ArrowUp}
         shortcut={{ modifiers: ["opt", "shift"], key: "arrowUp" }}
         onAction={() => move(-1)}
       />
       <Action
         title="Move Later"
+        icon={Icon.ArrowDown}
         shortcut={{ modifiers: ["opt", "shift"], key: "arrowDown" }}
         onAction={() => move(1)}
       />
@@ -261,11 +266,18 @@ function GrammarLibrary({
   const [page, setPage] = useState(0);
   const current = scope.at(-1);
   const abortable = useRef<AbortController | undefined>(undefined);
-  const { data, isLoading, revalidate } = usePromise(
+  const {
+    data: result,
+    isLoading,
+    error,
+    revalidate,
+  } = usePromise(
     async (text: string, parent: string | null, p: number) => {
+      const key = { text, parent, page: p };
       const signal = abortable.current?.signal;
       if (text.trim() || selection)
         return {
+          ...key,
           hits: await store.search(text, undefined, p, signal),
           categories: [] as Category[],
         };
@@ -273,16 +285,16 @@ function GrammarLibrary({
         store.search("", parent, p, signal),
         store.categories(parent, p, signal),
       ]);
-      return { hits, categories };
+      return { ...key, hits, categories };
     },
     [query, current?.id ?? null, page],
     { abortable, onError: report },
   );
+  const data = grammarPage(result, current?.id ?? null, query, page);
   const ordering = useGrammarOrdering(page, setPage, refresh);
+  const selected = grammarSelection(data, ordering.selected);
   const activeHit = showPreview
-    ? data?.hits
-        .slice(0, PAGE)
-        .find((hit) => "hit:" + hit.id === ordering.selected)
+    ? data?.hits.slice(0, PAGE).find((hit) => "hit:" + hit.id === selected)
     : undefined;
   const preview = useGrammarEntry(activeHit?.id);
 
@@ -302,38 +314,46 @@ function GrammarLibrary({
       more={
         !!data && (data.hits.length > PAGE || data.categories.length > PAGE)
       }
-      set={setPage}
+      set={(value) => {
+        ordering.setSelected(undefined);
+        setPage(value);
+      }}
     />
   );
   const actions = (
     <>
       {!selection && (
-        <ActionPanel.Section>
-          <Action.Push
-            title="View Hierarchy"
-            icon={Icon.List}
-            target={<HierarchyView category={current} />}
-          />
-          <Action.Push
-            title="Plan Grammar Library Organization"
-            target={<GrammarTaxonomy />}
-          />
-          <Action.Push
-            title="Generate from Image"
-            icon={Icon.Image}
-            target={<ImageForm changed={refresh} />}
-          />
-          <Action.Push
-            title="Generate from Image (Batch)"
-            icon={Icon.Image}
-            target={<ImageBatch changed={refresh} session={imageBatch} />}
-          />
-          <Action.Push
-            title="New Category"
-            icon={Icon.Folder}
-            target={<CategoryForm parent={current?.id} changed={refresh} />}
-          />
-        </ActionPanel.Section>
+        <>
+          <ActionPanel.Section title="Library">
+            <Action.Push
+              title="View Hierarchy"
+              icon={Icon.List}
+              target={<HierarchyView category={current} />}
+            />
+            <Action.Push
+              title="New Category"
+              icon={Icon.NewFolder}
+              target={<CategoryForm parent={current?.id} changed={refresh} />}
+            />
+            <Action.Push
+              title="Plan Grammar Library Organization"
+              icon={Icon.Network}
+              target={<GrammarTaxonomy />}
+            />
+          </ActionPanel.Section>
+          <ActionPanel.Section title="Create Notes">
+            <Action.Push
+              title="Generate from Image"
+              icon={Icon.Image}
+              target={<ImageForm changed={refresh} />}
+            />
+            <Action.Push
+              title="Generate from Image (Batch)"
+              icon={Icon.AppWindowGrid2x2}
+              target={<ImageBatch changed={refresh} session={imageBatch} />}
+            />
+          </ActionPanel.Section>
+        </>
       )}
       {paging}
     </>
@@ -350,8 +370,11 @@ function GrammarLibrary({
       isShowingDetail={showPreview}
       searchBarPlaceholder="Search titles, aliases, rules, or examples"
       searchText={query}
-      selectedItemId={ordering.selected}
-      onSelectionChange={ordering.setSelected}
+      selectedItemId={selected}
+      onSelectionChange={(id) => {
+        if (id && data && grammarSelection(data, id) === id)
+          ordering.setSelected(id);
+      }}
       onSearchTextChange={(value) => {
         ordering.setSelected(undefined);
         setQuery(value);
@@ -362,14 +385,16 @@ function GrammarLibrary({
       isLoading={isLoading}
       actions={<ActionPanel>{actions}</ActionPanel>}
     >
-      {!selection && !query.trim() && current && (
+      {!selection && !query.trim() && current && (data || error) && (
         <List.Item
+          id={"parent:" + current.id}
           title="Parent Category"
           icon={Icon.ArrowUp}
           actions={
             <ActionPanel>
               <Action
                 title="Go to Parent Category"
+                icon={Icon.ArrowUp}
                 onAction={() => move(scope.slice(0, -1))}
               />
               {actions}
@@ -388,10 +413,12 @@ function GrammarLibrary({
               <ActionPanel>
                 <Action
                   title="Open Category"
+                  icon={Icon.Folder}
                   onAction={() => move([...scope, c])}
                 />
                 <Action.Push
                   title="Rename or Move Category"
+                  icon={Icon.Pencil}
                   target={<CategoryForm category={c} changed={refresh} />}
                 />
                 {!selection && (
@@ -410,6 +437,7 @@ function GrammarLibrary({
         <List.Item
           key={h.id}
           id={"hit:" + h.id}
+          quickLook={grammarQuickLook(images, h.id, preview.data)}
           title={h.title}
           subtitle={subtitle(h.snippet)}
           icon={Icon.Document}
@@ -439,6 +467,7 @@ function GrammarLibrary({
                   {!showPreview && (
                     <Action
                       title="Open Grammar Note"
+                      icon={Icon.Document}
                       onAction={() => {
                         ordering.setSelected("hit:" + h.id);
                         setShowPreview(true);
@@ -447,6 +476,7 @@ function GrammarLibrary({
                   )}
                   <Action.Push
                     title="Open Full Detail"
+                    icon={Icon.Maximize}
                     shortcut={grammarDetailShortcut}
                     target={
                       <EntryView
@@ -461,66 +491,92 @@ function GrammarLibrary({
                     }}
                   />
                   <Action.Push
-                    title="Manage Categories"
-                    target={<ManageCategories id={h.id} changed={refresh} />}
+                    title="Related Grammar Notes"
+                    icon={Icon.Link}
+                    target={<RelatedNotes id={h.id} changed={refresh} />}
                   />
-                  <Action.Push
-                    title="Suggest Categories with AI"
-                    target={<GrammarTaxonomy id={h.id} />}
-                  />
-                  {current && !query.trim() && (
-                    <Action
-                      title="Remove from This Category"
-                      onAction={async () => {
-                        try {
-                          await store.removeEntryCategory(h.id, current.id);
-                          scheduleGrammarBackup();
-                          refresh();
-                        } catch (error) {
-                          await report(error);
-                        }
-                      }}
+                  {preview.sourceActions(h.id)}
+                  <ActionPanel.Section title="Note">
+                    <Action.Push
+                      title="Edit Grammar Note"
+                      icon={Icon.Pencil}
+                      target={<EditNoteById id={h.id} changed={refresh} />}
                     />
-                  )}
-                  <Action.Push
-                    title="Edit Grammar Note"
-                    target={<EditNoteById id={h.id} changed={refresh} />}
-                  />
+                    {!query.trim() && (
+                      <GrammarOrderActions
+                        move={(step) =>
+                          ordering.move(
+                            "entry",
+                            h.id,
+                            "hit:" + h.id,
+                            step,
+                            current?.id ?? null,
+                          )
+                        }
+                      />
+                    )}
+                  </ActionPanel.Section>
+                  <ActionPanel.Section title="Categories">
+                    <Action.Push
+                      title="Manage Categories"
+                      icon={Icon.Folder}
+                      target={<ManageCategories id={h.id} changed={refresh} />}
+                    />
+                    <Action.Push
+                      title="Suggest Categories with AI"
+                      icon={Icon.Stars}
+                      target={<GrammarTaxonomy id={h.id} />}
+                    />
+                    {current && !query.trim() && (
+                      <Action
+                        title="Remove from This Category"
+                        icon={Icon.MinusCircle}
+                        onAction={async () => {
+                          try {
+                            await store.removeEntryCategory(h.id, current.id);
+                            scheduleGrammarBackup();
+                            refresh();
+                          } catch (error) {
+                            await report(error);
+                          }
+                        }}
+                      />
+                    )}
+                  </ActionPanel.Section>
+                </>
+              )}
+              {actions}
+              {!selection && (
+                <ActionPanel.Section>
                   <DeleteNoteAction
                     id={h.id}
                     title={h.title}
                     changed={refresh}
                   />
-                  {!query.trim() && (
-                    <GrammarOrderActions
-                      move={(step) =>
-                        ordering.move(
-                          "entry",
-                          h.id,
-                          "hit:" + h.id,
-                          step,
-                          current?.id ?? null,
-                        )
-                      }
-                    />
-                  )}
-                </>
+                </ActionPanel.Section>
               )}
-              {actions}
             </ActionPanel>
           }
         />
       ))}
-      <List.EmptyView
-        icon={Icon.Folder}
-        title={query.trim() ? "No Matching Grammar" : "No Grammar Entries Yet"}
-        description={
-          query.trim()
-            ? "Try another title, rule, or French phrase."
-            : "Generate a draft from an image or create a category."
-        }
-        actions={<ActionPanel>{actions}</ActionPanel>}
-      />
+      {data || error ? (
+        <List.EmptyView
+          icon={Icon.Folder}
+          title={
+            error
+              ? "Could Not Load Grammar"
+              : query.trim()
+                ? "No Matching Grammar"
+                : "No Grammar Entries Yet"
+          }
+          description={
+            query.trim()
+              ? "Try another title, rule, or French phrase."
+              : "Generate a draft from an image or create a category."
+          }
+          actions={<ActionPanel>{actions}</ActionPanel>}
+        />
+      ) : null}
     </List>
   );
 }
@@ -626,7 +682,7 @@ async function indexRetainedImages(signal: AbortSignal) {
     if (!batch.length) break;
     for (const item of batch) {
       signal.throwIfAborted();
-      if (!imageURL(item.image)) continue;
+      if (!grammarImagePath(images, item.image)) continue;
       const hash = createHash("sha256");
       const limit = 3 * 1024 * 1024;
       let bytes = 0;
@@ -779,6 +835,7 @@ function DeleteNoteAction({
   return (
     <Action
       title="Delete Grammar Note"
+      icon={Icon.Trash}
       style={Action.Style.Destructive}
       onAction={async () => {
         if (running.current) return;
@@ -975,6 +1032,7 @@ function RelatedNotes({ id, changed }: { id: string; changed: Refresh }) {
             <ActionPanel>
               <Action.Push
                 title="Open Grammar Note"
+                icon={Icon.Document}
                 target={<EntryView id={note.id} changed={changed} />}
               />
               <Action
@@ -996,11 +1054,6 @@ function RelatedNotes({ id, changed }: { id: string; changed: Refresh }) {
       ))}
     </List>
   );
-}
-
-function imageURL(file: string) {
-  if (!/^[a-f0-9-]{36}\.(png|jpg|webp)$/.test(file)) return;
-  return pathToFileURL(join(images, file)).href;
 }
 
 function ReviseNote({
@@ -1139,7 +1192,29 @@ function useGrammarEntry(id?: string) {
     { abortable, execute: Boolean(id), onError: report },
   );
   const entry = data?.id === id ? data : undefined;
-  const sourceURL = entry?.image ? imageURL(entry.image) : undefined;
+  const sourcePath = entry && grammarImagePath(images, entry.image);
+  const sourceURL = sourcePath ? pathToFileURL(sourcePath).href : undefined;
+  const sourceActions = (rowId: string, fullDetail = false) => {
+    const source = grammarQuickLook(images, rowId, entry);
+    if (!source) return null;
+    return (
+      <ActionPanel.Section title="Source Image">
+        {!fullDetail && (
+          <Action.ToggleQuickLook
+            title="Quick Look in Raycast"
+            icon={Icon.Eye}
+            // @ts-expect-error Raycast defaults undefined to Command-Y. Null suppresses that default.
+            shortcut={null}
+          />
+        )}
+        <Action
+          title="Quick Look in a Separate Window"
+          icon={Icon.AppWindow}
+          onAction={() => previewImages([source.path]).catch(report)}
+        />
+      </ActionPanel.Section>
+    );
+  };
 
   const markdown = entry
     ? [
@@ -1157,7 +1232,8 @@ function useGrammarEntry(id?: string) {
     : "";
   return {
     data: entry,
-    sourceURL,
+    sourceActions,
+    sourcePath,
     markdown,
     isLoading,
     revalidate,
@@ -1180,7 +1256,8 @@ function EntryView({
 }) {
   const {
     data,
-    sourceURL,
+    sourceActions,
+    sourcePath,
     markdown,
     isLoading,
     revalidate,
@@ -1190,6 +1267,10 @@ function EntryView({
     setShowUpdated,
     visibility,
   } = useGrammarEntry(id);
+  function refreshEntry() {
+    void revalidate();
+    changed();
+  }
   return (
     <Detail
       navigationTitle={data?.title ?? "Grammar Note"}
@@ -1199,70 +1280,57 @@ function EntryView({
         data && (
           <ActionPanel>
             {returnToSplitView && <ReturnToSplitView />}
-            {sourceURL && (
-              <Action.Open
-                title="Open Source Image"
-                target={join(images, data.image)}
-              />
-            )}
-            {sourceURL && (
-              <Action.Push
-                title="Regenerate from Source Image"
-                target={
-                  <ImageForm
-                    sourcePath={join(images, data.image)}
-                    original={data}
-                    changed={() => {
-                      void revalidate();
-                      changed();
-                    }}
-                  />
-                }
-              />
-            )}
-            <Action.Push
-              title="Edit Grammar Note"
-              target={
-                <EntryForm
-                  entry={data}
-                  changed={() => {
-                    void revalidate();
-                    changed();
-                  }}
-                />
-              }
-            />
-            <Action.Push
-              title="Revise Grammar Note with AI"
-              target={
-                <ReviseNote
-                  section={data}
-                  changed={() => {
-                    void revalidate();
-                    changed();
-                  }}
-                />
-              }
-            />
             <Action.Push
               title="Related Grammar Notes"
+              icon={Icon.Link}
               target={<RelatedNotes id={data.id} changed={changed} />}
             />
-            <Action
-              title={
-                inline ? "Show Examples Together" : "Show Examples with Rules"
-              }
-              onAction={() => setInline(!(inline ?? true))}
-            />
             <Action.Push
-              title="Suggest Categories with AI"
-              target={<GrammarTaxonomy id={id} />}
+              title="Edit Grammar Note"
+              icon={Icon.Pencil}
+              target={<EntryForm entry={data} changed={refreshEntry} />}
             />
-            <Action
-              title={showUpdated ? "Hide Last Updated" : "Show Last Updated"}
-              onAction={() => setShowUpdated(!showUpdated)}
-            />
-            {visibility.actions}
+            {sourceActions(id, true)}
+            <ActionPanel.Section title="Display">
+              <Action
+                title={
+                  inline ? "Show Examples Together" : "Show Examples with Rules"
+                }
+                icon={Icon.List}
+                onAction={() => setInline(!(inline ?? true))}
+              />
+              {visibility.actions}
+              <Action
+                title={showUpdated ? "Hide Last Updated" : "Show Last Updated"}
+                icon={Icon.Clock}
+                onAction={() => setShowUpdated(!showUpdated)}
+              />
+            </ActionPanel.Section>
+            <ActionPanel.Section title="AI">
+              <Action.Push
+                title="Revise Grammar Note with AI"
+                icon={Icon.Stars}
+                target={<ReviseNote section={data} changed={refreshEntry} />}
+              />
+              {sourcePath && (
+                <Action.Push
+                  title="Regenerate from Source Image"
+                  icon={Icon.Image}
+                  target={
+                    <ImageForm
+                      sourcePath={sourcePath}
+                      original={data}
+                      changed={refreshEntry}
+                    />
+                  }
+                />
+              )}
+              <Action.Push
+                title="Suggest Categories with AI"
+                icon={Icon.Stars}
+                target={<GrammarTaxonomy id={id} />}
+              />
+            </ActionPanel.Section>
           </ActionPanel>
         )
       }
@@ -1981,12 +2049,23 @@ export function GenerateReadingGrammar({
     void revalidate();
     if (selectedNote) void note.revalidate();
   };
-  const openNote = (id: string) => (
-    <Action.Push
-      title="Open Full Detail"
-      shortcut={grammarDetailShortcut}
-      target={<EntryView id={id} changed={refreshNotes} returnToSplitView />}
-    />
+  const noteActions = (id: string) => (
+    <ActionPanel>
+      <Action.Push
+        title="Open Full Detail"
+        icon={Icon.Maximize}
+        shortcut={grammarDetailShortcut}
+        target={<EntryView id={id} changed={refreshNotes} returnToSplitView />}
+      />
+
+      <Action.Push
+        title="Related Grammar Notes"
+        icon={Icon.Link}
+        target={<RelatedNotes id={id} changed={refreshNotes} />}
+      />
+      {note.sourceActions(id)}
+      <ActionPanel.Section title="AI">{request}</ActionPanel.Section>
+    </ActionPanel>
   );
   return (
     <List
@@ -2036,6 +2115,7 @@ export function GenerateReadingGrammar({
                 <ActionPanel>
                   <Action.Push
                     title="Open Full Detail"
+                    icon={Icon.Maximize}
                     shortcut={grammarDetailShortcut}
                     target={
                       <ReadingGrammarDetail draft={draft} review={review} />
@@ -2055,15 +2135,11 @@ export function GenerateReadingGrammar({
           <List.Item
             key={id}
             id={"note:" + id}
+            quickLook={grammarQuickLook(images, id, note.data)}
             detail={noteDetail(id)}
             title={title}
             icon={Icon.Document}
-            actions={
-              <ActionPanel>
-                {openNote(id)}
-                {request}
-              </ActionPanel>
-            }
+            actions={noteActions(id)}
           />
         ))}
       </List.Section>
@@ -2072,16 +2148,12 @@ export function GenerateReadingGrammar({
           <List.Item
             key={id}
             id={"note:" + id}
+            quickLook={grammarQuickLook(images, id, note.data)}
             detail={noteDetail(id)}
             title={title}
             subtitle={subtitle([...topics].join(", "))}
             icon={Icon.MagnifyingGlass}
-            actions={
-              <ActionPanel>
-                {openNote(id)}
-                {request}
-              </ActionPanel>
-            }
+            actions={noteActions(id)}
           />
         ))}
       </List.Section>
@@ -2105,6 +2177,7 @@ function ReturnToSplitView() {
   return (
     <Action
       title="Return to Split View"
+      icon={Icon.Sidebar}
       shortcut={grammarDetailShortcut}
       onAction={pop}
     />
@@ -2260,6 +2333,7 @@ function DraftReview({
             )}
             <Action.Push
               title="Suggest Categories with AI"
+              icon={Icon.Stars}
               target={<GrammarTaxonomy draft={draft} />}
             />
             {imageExchange && (

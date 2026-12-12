@@ -1,3 +1,5 @@
+import { grammarPage, grammarSelection } from "../src/grammar/list-selection";
+import { grammarQuickLook } from "../src/grammar/source-preview";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -386,4 +388,54 @@ test("grammar lists report recursive distinct counts and source images, and rest
   await db.exportBackup(snapshot);
   await restored.restoreBackup(snapshot);
   assert.equal((await restored.entry(id)).updatedAt, updated);
+});
+
+test("grammar Quick Look binds only the selected note's retained image", async (t) => {
+  const db = await fixture(t);
+  const image = "00000000-0000-4000-8000-000000000001.png";
+  const id = await db.saveEntry({ ...note("Pronouns"), image });
+  const entry = await db.entry(id);
+  const dir = join(db.directory, "images");
+  assert.deepEqual(grammarQuickLook(dir, id, entry), {
+    path: join(dir, image),
+    name: "Pronouns",
+  });
+  assert.equal(grammarQuickLook(dir, "another", entry), undefined);
+  assert.equal(grammarQuickLook(dir, id, undefined), undefined);
+  for (const file of ["", "../" + image, "/tmp/" + image, "invalid.txt"])
+    assert.equal(
+      grammarQuickLook(dir, id, { id, title: "Pronouns", image: file }),
+      undefined,
+    );
+});
+
+test("category entry selects content before the parent and preserves deliberate selections", async (t) => {
+  const store = await fixture(t);
+  const parent = await store.saveCategory("Pronouns", null);
+  const read = async () => ({
+    parent,
+    text: "",
+    page: 0,
+    categories: await store.categories(parent, 0),
+    hits: await store.search("", parent, 0),
+  });
+  assert.equal(grammarSelection(await read()), "parent:" + parent);
+  const first = await store.saveEntry(note("First", parent));
+  const second = await store.saveEntry(note("Second", parent));
+  const notes = await read();
+  assert.equal(grammarSelection(notes), "hit:" + first);
+  assert.equal(grammarSelection(notes, "hit:" + second), "hit:" + second);
+  const child = await store.saveCategory("Objects", parent);
+  const mixed = await read();
+  assert.equal(grammarSelection(mixed), "category:" + child);
+  assert.equal(grammarSelection(mixed, "parent:" + parent), "parent:" + parent);
+  assert.equal(grammarSelection(mixed, "parent:stale"), "category:" + child);
+  assert.equal(grammarSelection(mixed, "hit:" + second), "hit:" + second);
+  assert.equal(grammarPage(mixed, parent, "", 0), mixed);
+  for (const stale of [
+    grammarPage(mixed, child, "", 0),
+    grammarPage(mixed, parent, "query", 0),
+    grammarPage(mixed, parent, "", 1),
+  ])
+    assert.equal(grammarSelection(stale), undefined);
 });
