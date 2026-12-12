@@ -208,7 +208,11 @@ export async function listRemoteImages(
   );
 }
 
-async function listFiles(config: BackupConfig, signal?: AbortSignal) {
+async function listFiles(
+  config: BackupConfig,
+  signal?: AbortSignal,
+  forDeletion = false,
+) {
   const response = await requestWebDAV(config, folder, {
     method: "PROPFIND",
     signal,
@@ -220,10 +224,35 @@ async function listFiles(config: BackupConfig, signal?: AbortSignal) {
     if (response.status === 404) return [];
     throw Error(`Cannot list reading backups (HTTP ${response.status}).`);
   }
-  const files = parseRemoteFiles(
-    (await limitedBody(response, 4 * maxFile)).toString("utf8"),
-    target(config) + folder,
-  );
+  const xml = (await limitedBody(response, 4 * maxFile)).toString("utf8");
+  const files = parseRemoteFiles(xml, target(config) + folder);
+  if (forDeletion) {
+    // A partial listing can hide references. Allow only the folder itself to be omitted.
+    // Missing optional properties (such as a folder's length) do not hide resources.
+    const listing = xml.replace(
+      /<(?:[\w-]+:)?propstat\b[^>]*>[\s\S]*?<\/(?:[\w-]+:)?propstat>/gi,
+      "",
+    );
+    const responses = xml.match(/<(?:[\w-]+:)?response\b[^>]*>/gi) ?? [];
+    const hrefs =
+      xml.match(/<(?:[\w-]+:)?href\b[^>]*>([\s\S]*?)<\/(?:[\w-]+:)?href>/gi) ??
+      [];
+    const root = new URL(target(config) + folder);
+    const self = hrefs.filter((h) => {
+      const url = new URL(h.replace(/<[^>]+>/g, "").trim(), root);
+      return (
+        url.origin === root.origin &&
+        url.pathname.replace(/\/$/, "") === root.pathname.slice(0, -1)
+      );
+    });
+    if (
+      !/<\/(?:[\w-]+:)?multistatus>\s*$/i.test(xml) ||
+      /<(?:[\w-]+:)?status\b[^>]*>[^<]*\s[45]\d\d\b/i.test(listing) ||
+      responses.length !== hrefs.length ||
+      files.length + self.length !== responses.length
+    )
+      throw Error("Incomplete WebDAV listing. Image cleanup stopped.");
+  }
   return [...new Map(files.map((file) => [file.name, file])).values()].sort(
     (a, b) =>
       (Date.parse(b.modified ?? "") || 0) -
@@ -445,6 +474,25 @@ async function readIndex(config: BackupConfig, name: string) {
   return { etag, raw: (await limitedBody(response, 4096)).toString("utf8") };
 }
 
+function decodeImageIndex(raw: string, name: string) {
+  const data = JSON.parse(raw);
+  const collection = data.collection;
+  if (
+    data.version !== 1 ||
+    typeof collection?.id !== "string" ||
+    !/^[a-z0-9-]{1,100}$/i.test(collection.id) ||
+    ["all", "temporary"].includes(collection.id) ||
+    imageIndex(collection.id) !== name ||
+    typeof collection.name !== "string" ||
+    !collection.name.trim() ||
+    collection.name.length > 120 ||
+    /[\r\n\0]/.test(collection.name)
+  )
+    throw Error("Invalid collection image index.");
+  validateImages(data.files);
+  return { collection, files: data.files as string[] };
+}
+
 export async function restoreReadings(
   db: ReadingHistory,
   config: BackupConfig,
@@ -474,21 +522,8 @@ export async function restoreReadings(
     if (!/^images-[a-f0-9]{64}\.json$/.test(name)) continue;
     try {
       const { raw, etag } = await readIndex(config, name);
-      const data = JSON.parse(raw);
+      const data = decodeImageIndex(raw, name);
       const collection = data.collection;
-      if (
-        data.version !== 1 ||
-        typeof collection?.id !== "string" ||
-        !/^[a-z0-9-]{1,100}$/i.test(collection.id) ||
-        ["all", "temporary"].includes(collection.id) ||
-        imageIndex(collection.id) !== name ||
-        typeof collection.name !== "string" ||
-        !collection.name.trim() ||
-        collection.name.length > 120 ||
-        /[\r\n\0]/.test(collection.name)
-      )
-        throw Error("Invalid collection image index.");
-      validateImages(data.files);
       if (await db.images.get(collection.id)) {
         result.skipped++;
         continue;
@@ -511,4 +546,117 @@ export async function restoreReadings(
     }
   }
   return result;
+}
+
+async function unusedImages(
+  config: BackupConfig,
+  candidates?: ReadonlySet<string>,
+) {
+  const files = await listFiles(config, undefined, true);
+  const unused = new Map(
+    files
+      .filter(
+        ({ name }) =>
+          imageFile.test(name) && (!candidates || candidates.has(name)),
+      )
+      .map((file) => [file.name, file]),
+  );
+  for (const { name } of files) {
+    if (!name.startsWith("images-")) continue;
+    if (!/^images-[a-f0-9]{64}\.json$/.test(name))
+      throw Error("Unknown collection image index. Cleanup stopped.");
+    const { raw } = await readIndex(config, name);
+    for (const file of decodeImageIndex(raw, name).files) unused.delete(file);
+  }
+  return [...unused.values()];
+}
+
+export async function cleanRemoteImages(
+  config: BackupConfig,
+  confirm: (count: number, size?: number) => Promise<boolean>,
+  only?: string,
+) {
+  const files = await unusedImages(config, only ? new Set([only]) : undefined);
+  if (!files.length) return 0;
+  const size = files.every((f) => f.size !== undefined && f.size >= 0)
+    ? files.reduce((sum, f) => sum + (f.size ?? 0), 0)
+    : undefined;
+  if (!(await confirm(files.length, size))) return;
+  let deleted = 0;
+  for (let i = 0; i < files.length; i += 20) {
+    const tags = new Map<string, string>();
+    for (const { name } of files.slice(i, i + 20)) {
+      const head = await requestWebDAV(config, folder + name, {
+        method: "HEAD",
+      });
+      await head.body?.cancel();
+      if (head.status === 404) continue;
+      const tag = strongTag(head.headers.get("etag"));
+      if (head.status !== 200 || !tag)
+        throw Error("Cannot verify the WebDAV image before deletion.");
+      tags.set(name, tag);
+    }
+    // Recheck all collections after confirmation and before each batch.
+    for (const { name } of await unusedImages(config, new Set(tags.keys()))) {
+      const response = await requestWebDAV(config, folder + name, {
+        method: "DELETE",
+        headers: { "If-Match": tags.get(name)! },
+      });
+      await response.body?.cancel();
+      if (response.status === 404) continue;
+      if (![200, 204].includes(response.status))
+        throw Error(
+          `WebDAV did not confirm image deletion (HTTP ${response.status}).`,
+        );
+      deleted++;
+    }
+  }
+  return deleted;
+}
+
+export async function removeCollectionImage(
+  db: ReadingHistory,
+  config: BackupConfig | undefined,
+  id: string,
+  file: string,
+  expected: string[],
+) {
+  const state = await db.images.get(id);
+  if (
+    !state ||
+    !expected.includes(file) ||
+    JSON.stringify(state.files) !== JSON.stringify(expected)
+  )
+    throw Error("Collection changed. Reopen its images.");
+  const next = expected.filter((f) => f !== file);
+  if (config && state.destination === destinationKey(config) && state.etag) {
+    const name = imageIndex(id);
+    const current = await readIndex(config, name);
+    const index = decodeImageIndex(current.raw, name);
+    if (current.etag !== state.etag || hash(current.raw) !== state.digest)
+      throw Error("Remote collection images changed. Removal stopped.");
+    if (index.files.includes(file)) {
+      // Remove only this reference, including when automatic uploads are disabled.
+      const body = JSON.stringify({
+        version: 1,
+        collection: index.collection,
+        files: index.files.filter((f) => f !== file),
+      });
+      const put = await requestWebDAV(config, folder + name, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "If-Match": current.etag,
+        },
+        body,
+      });
+      await put.body?.cancel();
+      if (!put.ok) throw Error("Cannot update the WebDAV image index.");
+      const check = await readIndex(config, name);
+      if (check.raw !== body) throw Error("Remote collection images changed.");
+      await db.images.mark(id, destinationKey(config), check.etag, hash(body));
+    }
+    await cleanRemoteImages(config, async () => true, file);
+  }
+  await db.images.set(id, next, expected);
 }

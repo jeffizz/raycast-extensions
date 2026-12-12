@@ -6,10 +6,11 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { imageLimit, imageFormat } from "./reading-images";
 
-export const imageQualities = [100, 90, 80] as const;
+export const imageQualities = [100, 95, 90] as const;
 export type ImageQuality = (typeof imageQualities)[number];
 export function imageQuality(value: unknown): ImageQuality {
-  return value === 80 || value === 90 ? value : 100;
+  if (value === 80) return 90;
+  return value === 95 || value === 90 ? value : 100;
 }
 export function qualityLabel(quality: ImageQuality) {
   return quality === 100 ? "Lossless (100%)" : `Quality ${quality}`;

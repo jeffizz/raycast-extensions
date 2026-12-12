@@ -3,7 +3,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { checkCollectionDimensions } from "./reading-image-import";
-import { Action, ActionPanel, Detail, Icon, List } from "@raycast/api";
+import { cleanupSavedImages } from "./reading-runtime";
+import {
+  Action,
+  ActionPanel,
+  Detail,
+  Icon,
+  List,
+  Alert,
+  confirmAlert,
+  showToast,
+  Toast,
+} from "@raycast/api";
 import { usePromise } from "@raycast/utils";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RemoteFile } from "../core/backup";
@@ -198,6 +209,37 @@ function AnalysisBackupList({
   useEffect(() => {
     void load(0);
   }, [load]);
+  async function cleanup() {
+    const toast = await showToast({
+      style: Toast.Style.Animated,
+      title: "Checking WebDAV Image References",
+    });
+    try {
+      const count = await cleanupSavedImages(async (count, size) => {
+        await toast.hide();
+        return confirmAlert({
+          title: "Delete Unreferenced Images?",
+          message: `Permanently delete ${count} unreferenced WebDAV image(s) (${backupSize(size)})? Local files will be kept. Avoid uploading images from another device during cleanup.`,
+          primaryAction: {
+            title: "Delete Images",
+            style: Alert.ActionStyle.Destructive,
+          },
+        });
+      });
+      if (count !== undefined)
+        await showToast({
+          style: Toast.Style.Success,
+          title: count
+            ? `Deleted ${count} WebDAV image(s)`
+            : "No Unreferenced Images",
+        });
+    } catch (error) {
+      await report(error);
+    } finally {
+      await toast.hide();
+      refresh();
+    }
+  }
   const total = files?.length ?? 0;
   const end = result.start + result.rows.length;
   const actions = (
@@ -221,6 +263,14 @@ function AnalysisBackupList({
         icon={Icon.ArrowClockwise}
         onAction={refresh}
       />
+      {images && (
+        <Action
+          title="Delete Unreferenced Images"
+          icon={Icon.Trash}
+          style={Action.Style.Destructive}
+          onAction={cleanup}
+        />
+      )}
     </ActionPanel.Section>
   );
   return (

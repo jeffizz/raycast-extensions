@@ -25,7 +25,11 @@ import {
   type ImageQuality,
 } from "./reading-image-import";
 import { report } from "../runtime";
-import { readingHistory, autoBackupReading } from "./reading-runtime";
+import {
+  readingHistory,
+  autoBackupReading,
+  removeSavedImage,
+} from "./reading-runtime";
 import { useState, useRef, useEffect } from "react";
 const images = readingHistory.images;
 function AddImages({
@@ -296,10 +300,18 @@ export function CollectionImages({ id }: { id: string }) {
                     if (
                       await confirmAlert({
                         title: "Remove Image from Collection?",
-                        message: "The original file on your Mac will be kept.",
+                        message:
+                          "The WebDAV copy will also be deleted if no other backed-up collection uses it. The original file on your Mac will be kept.",
                       })
                     )
-                      await save(files.filter((f) => f !== file)).catch(report);
+                      try {
+                        await removeSavedImage(id, file, files);
+                        await revalidate();
+                        setSelected(files.filter((f) => f !== file).at(-1));
+                        void autoBackupReading().catch(() => {});
+                      } catch (error) {
+                        await report(error);
+                      }
                   }}
                 />
               </ActionPanel>

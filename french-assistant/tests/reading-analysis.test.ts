@@ -36,6 +36,8 @@ import {
   deleteReadingBackup,
   listRemoteReadings,
   listRemoteImages,
+  cleanRemoteImages,
+  removeCollectionImage,
   remoteImage,
   backupSize,
   readingBackupName,
@@ -521,6 +523,7 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
   };
   const files = new Map<string, { body: string | Uint8Array; etag: string }>();
   let version = 0;
+  let refuseDelete = false;
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     assert.equal(init.redirect, "error");
     const path = new URL(url).pathname;
@@ -529,9 +532,15 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
     if (init.method === "MKCOL") return new Response(null, { status: 201 });
     if (init.method === "PROPFIND")
       return new Response(
-        `<multistatus>${[...files.keys()].map((name) => `<response><href>${name}</href><getcontentlength>100</getcontentlength></response>`).join("")}</multistatus>`,
+        `<multistatus><response><href>/dav/analysis-history/v1/</href><propstat><status>HTTP/1.1 404 Not Found</status></propstat></response>${[...files.keys()].map((name) => `<response><href>${name}</href><getcontentlength>100</getcontentlength></response>`).join("")}</multistatus>`,
         { status: 207 },
       );
+    if (init.method === "DELETE") {
+      assert.equal(new Headers(init.headers).get("If-Match"), etag);
+      if (refuseDelete) return new Response(null, { status: 412 });
+      files.delete(path);
+      return new Response(null, { status: 204 });
+    }
     if (init.method === "PUT") {
       const headers = new Headers(init.headers);
       const allowed = etag
@@ -802,8 +811,49 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
       file,
     ]);
     assert.deepEqual(await restored.images.bytes(file), bytes);
-    await fresh.images.set(pictures.id, [], ordered);
+    await fresh.images.set("inbox", [file]);
     assert.equal((await backupReadings(fresh, config)).uploaded, 1);
+    await removeCollectionImage(fresh, config, pictures.id, file, ordered);
+    assert.equal((await listRemoteImages(config)).length, 2);
+    refuseDelete = true;
+    await assert.rejects(
+      removeCollectionImage(fresh, config, "inbox", file, [file]),
+      /412/,
+    );
+    assert.deepEqual((await fresh.images.get("inbox"))?.files, [file]);
+    refuseDelete = false;
+    await removeCollectionImage(fresh, config, "inbox", file, [file]);
+    assert.deepEqual(
+      (await listRemoteImages(config)).map((f) => f.name),
+      [second],
+    );
+    await fresh.images.set(pictures.id, [], [second]);
+    assert.equal((await backupReadings(fresh, config)).uploaded, 1);
+    assert.equal(await cleanRemoteImages(config, async () => false), undefined);
+    const invalid =
+      "/dav/analysis-history/v1/images-" + "0".repeat(64) + ".json";
+    files.set(invalid, { etag: '"bad"', body: "{}" });
+    await assert.rejects(cleanRemoteImages(config, async () => true));
+    files.delete(invalid);
+    assert.equal(
+      await cleanRemoteImages(config, async () => {
+        await fresh.images.set(pictures.id, [second], []);
+        assert.equal((await backupReadings(fresh, config)).uploaded, 1);
+        return true;
+      }),
+      0,
+    );
+    await fresh.images.set(pictures.id, [], [second]);
+    assert.equal((await backupReadings(fresh, config)).uploaded, 1);
+    assert.equal(
+      await cleanRemoteImages(config, async (count, size) => {
+        assert.equal(count, 1);
+        assert.equal(size, 100);
+        return true;
+      }),
+      1,
+    );
+    assert.equal((await listRemoteImages(config)).length, 0);
     await restoreReadings(restored, config);
     assert.deepEqual((await restored.images.get(pictures.id))?.files, [
       second,
@@ -1002,7 +1052,7 @@ test(
     const original = await readFile(path);
     assert.ok(bytes.length < original.length);
     assert.deepEqual(
-      await importCollectionImage(path, signal, assets, 80),
+      await importCollectionImage(path, signal, assets, 90),
       bytes,
     );
     assert.deepEqual(
@@ -1070,8 +1120,8 @@ test("repeated moves keep the same image and persist its position after reopenin
 
 test("image quality defaults to lossless unless a supported lossy preset is selected", () => {
   assert.deepEqual(
-    [undefined, null, 0, 70, "80", 100, 90, 80].map(imageQuality),
-    [100, 100, 100, 100, 100, 100, 90, 80],
+    [undefined, null, 0, 70, "80", 100, 95, 90, 80].map(imageQuality),
+    [100, 100, 100, 100, 100, 100, 95, 90, 90],
   );
 });
 
@@ -1095,8 +1145,8 @@ test(
       const original = PNG.sync.write(png);
       await writeFile(path, original);
       const lossless = await importCollectionImage(path, signal, assets);
-      const high = await importCollectionImage(path, signal, assets, 90);
-      const compact = await importCollectionImage(path, signal, assets, 80);
+      const high = await importCollectionImage(path, signal, assets, 95);
+      const compact = await importCollectionImage(path, signal, assets, 90);
       assert.equal(imageFormat(high), "webp");
       assert.equal(imageFormat(compact), "webp");
       assert.ok(compact.length < high.length && high.length < lossless.length);
@@ -1104,7 +1154,7 @@ test(
       const existing = join(root, "existing.webp");
       await writeFile(existing, high);
       assert.deepEqual(
-        await importCollectionImage(existing, signal, assets, 80),
+        await importCollectionImage(existing, signal, assets, 90),
         high,
       );
     } finally {

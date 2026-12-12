@@ -3,7 +3,12 @@ import { generate, getConfig, type AIConfig } from "./client";
 import { providers } from "./core";
 import { inspectReadingInput } from "./reading-analysis";
 import { preferences, webdavConfig } from "../runtime";
-import { backupReadings, deleteReadingBackup } from "./reading-backup";
+import {
+  backupReadings,
+  deleteReadingBackup,
+  removeCollectionImage,
+  cleanRemoteImages,
+} from "./reading-backup";
 import { ReadingHistory } from "./reading-history";
 
 export const readingHistory = new ReadingHistory(environment.supportPath);
@@ -52,20 +57,44 @@ let sweep = false;
 let uploading: Promise<void> | undefined;
 let deleting = false;
 
-export async function deleteSavedReading(id: string) {
-  if (deleting) throw Error("An analysis deletion is already in progress.");
+export function removeSavedImage(id: string, file: string, files: string[]) {
+  return duringDeletion(() =>
+    removeCollectionImage(
+      readingHistory,
+      preferences().webdavUrl ? webdavConfig() : undefined,
+      id,
+      file,
+      files,
+    ),
+  );
+}
+
+export function cleanupSavedImages(
+  confirm: Parameters<typeof cleanRemoteImages>[1],
+) {
+  return duringDeletion(() => cleanRemoteImages(webdavConfig(), confirm));
+}
+
+async function duringDeletion<T>(run: () => Promise<T>) {
+  if (deleting) throw Error("A deletion is already in progress.");
   deleting = true;
   try {
     await uploading?.catch(() => {});
+    return await run();
+  } finally {
+    deleting = false;
+    if (sweep || pending.size) void autoBackupReading().catch(() => {});
+  }
+}
+
+export function deleteSavedReading(id: string) {
+  return duringDeletion(async () => {
     const record = await readingHistory.read(id);
     if (!record.temporary && preferences().webdavUrl)
       await deleteReadingBackup(readingHistory, webdavConfig(), record);
     await readingHistory.deleteAnalysis(id);
     pending.delete(id);
-  } finally {
-    deleting = false;
-    if (sweep || pending.size) void autoBackupReading().catch(() => {});
-  }
+  });
 }
 
 function enabled() {

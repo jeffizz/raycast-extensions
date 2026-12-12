@@ -67,7 +67,7 @@ function encode(lossless) {
 }
 
 let result = encode(true);
-if (quality === 90 || quality === 80) {
+if (quality === 90 || quality === 95) {
   const lossy = encode(false);
   if (lossy.length < result.length) result = lossy;
 }
