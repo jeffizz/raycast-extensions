@@ -122,6 +122,12 @@ const overviewTitles: Record<CollectionContent, string> = {
   vocabulary: "All Recommended Vocabulary",
 };
 
+const overviewIcons: Record<CollectionContent, Icon> = {
+  texts: Icon.TextDocument,
+  collocations: Icon.Link,
+  vocabulary: Icon.Book,
+};
+
 function CollectionOverview({
   collection,
   kind: initialKind,
@@ -218,6 +224,7 @@ function CollectionOverviewPage({
       {page > 0 && (
         <Action
           title="Previous Page"
+          icon={Icon.ArrowLeft}
           shortcut={{ modifiers: ["cmd"], key: "arrowLeft" }}
           onAction={() => {
             setSelected(undefined);
@@ -228,6 +235,7 @@ function CollectionOverviewPage({
       {current?.hasNext && (
         <Action
           title="Next Page"
+          icon={Icon.ArrowRight}
           shortcut={{ modifiers: ["cmd"], key: "arrowRight" }}
           onAction={() => {
             setSelected(undefined);
@@ -282,13 +290,14 @@ function CollectionOverviewPage({
     { abortable: sourceAbort, execute: !!sourceRow },
   );
   const switchViewAction = (
-    <ActionPanel.Submenu title="Switch Review View">
+    <ActionPanel.Submenu title="Switch Review View" icon={Icon.Switch}>
       {(Object.keys(overviewTitles) as CollectionContent[])
         .filter((view) => view !== kind)
         .map((view) => (
           <Action
             key={view}
             title={overviewTitles[view]}
+            icon={overviewIcons[view]}
             onAction={() => onSwitch(view)}
           />
         ))}
@@ -298,6 +307,7 @@ function CollectionOverviewPage({
     collection.name + " · " + overviewTitles[kind] + ` · Page ${page + 1}`;
   const layoutAction = (
     <Action
+      icon={markdownLayout ? Icon.List : Icon.TextDocument}
       title={
         markdownLayout
           ? "Use List View"
@@ -494,6 +504,7 @@ function CollectionOverviewPage({
                 {reviewAction}
                 <Action.Push
                   title="Open Source Analysis"
+                  icon={Icon.TextDocument}
                   target={
                     <OpenReading
                       id={row.id}
@@ -566,44 +577,52 @@ function RenameCollection({
   );
 }
 
-function CollectionActions({
+function CollectionReviewActions({
+  collection,
+}: {
+  collection: AnalysisCollection;
+}) {
+  if ([ALL_ANALYSES, TEMPORARY_ANALYSES].includes(collection.id)) return null;
+  return (
+    <ActionPanel.Section title="Collection Review">
+      {(Object.keys(overviewTitles) as CollectionContent[]).map((kind) => (
+        <Action.Push
+          key={kind}
+          title={overviewTitles[kind]}
+          icon={overviewIcons[kind]}
+          shortcut={
+            kind === "texts" ? Keyboard.Shortcut.Common.Refresh : undefined
+          }
+          target={<CollectionOverview collection={collection} kind={kind} />}
+        />
+      ))}
+      <Action.Push
+        title="Collection Images"
+        icon={Icon.Image}
+        target={<CollectionImages id={collection.id} />}
+      />
+    </ActionPanel.Section>
+  );
+}
+function RenameAction({
   collection,
   onRenamed,
 }: {
   collection: AnalysisCollection;
   onRenamed: (collection: AnalysisCollection) => void;
 }) {
-  if ([ALL_ANALYSES, TEMPORARY_ANALYSES].includes(collection.id)) return null;
+  if (
+    [ALL_ANALYSES, TEMPORARY_ANALYSES, ANALYSIS_INBOX].includes(collection.id)
+  )
+    return null;
   return (
-    <>
-      <ActionPanel.Submenu
-        title="Collection Review"
-        icon={Icon.Folder}
-        shortcut={Keyboard.Shortcut.Common.Refresh}
-      >
-        <Action.Push
-          title="Collection Images"
-          icon={Icon.Image}
-          target={<CollectionImages id={collection.id} />}
-        />
-        {(Object.keys(overviewTitles) as CollectionContent[]).map((kind) => (
-          <Action.Push
-            key={kind}
-            title={overviewTitles[kind]}
-            target={<CollectionOverview collection={collection} kind={kind} />}
-          />
-        ))}
-      </ActionPanel.Submenu>
-      {collection.id !== ANALYSIS_INBOX && (
-        <Action.Push
-          title="Rename Collection"
-          icon={Icon.Pencil}
-          target={
-            <RenameCollection collection={collection} onRenamed={onRenamed} />
-          }
-        />
-      )}
-    </>
+    <Action.Push
+      title="Rename Collection"
+      icon={Icon.Pencil}
+      target={
+        <RenameCollection collection={collection} onRenamed={onRenamed} />
+      }
+    />
   );
 }
 
@@ -642,12 +661,12 @@ function CollectionPicker({
   };
   const current =
     data?.query === query && data.page === page ? data : undefined;
-  const pages = (
+  const newCollection = (
     <>
       {!moving && (
         <Action.Push
           title="New Collection"
-          icon={Icon.Plus}
+          icon={Icon.NewFolder}
           target={
             <NewCollection
               onCreated={async (collection) => {
@@ -661,14 +680,26 @@ function CollectionPicker({
           }}
         />
       )}
+    </>
+  );
+  const pages = (
+    <ActionPanel.Section title="Pages">
       {page > 0 && (
-        <Action title="Previous Page" onAction={() => setPage(page - 1)} />
+        <Action
+          title="Previous Page"
+          icon={Icon.ArrowLeft}
+          onAction={() => setPage(page - 1)}
+        />
       )}
       {current?.hasNext && (
-        <Action title="Next Page" onAction={() => setPage(page + 1)} />
+        <Action
+          title="Next Page"
+          icon={Icon.ArrowRight}
+          onAction={() => setPage(page + 1)}
+        />
       )}
       {error && <Action title="Retry" onAction={() => revalidate()} />}
-    </>
+    </ActionPanel.Section>
   );
   const item = (collection: AnalysisCollection) => (
     <List.Item
@@ -678,16 +709,21 @@ function CollectionPicker({
         <ActionPanel>
           <Action
             title={moving ? "Move Analysis Here" : "Switch to Collection"}
+            icon={moving ? Icon.ArrowRight : Icon.Switch}
             onAction={() => choose(collection)}
           />
+          {!moving && <CollectionReviewActions collection={collection} />}
           {!moving && (
-            <CollectionActions
-              collection={collection}
-              onRenamed={(renamed) => {
-                onRenamed?.(renamed);
-                void revalidate();
-              }}
-            />
+            <ActionPanel.Section title="Manage Collections">
+              {newCollection}
+              <RenameAction
+                collection={collection}
+                onRenamed={(renamed) => {
+                  onRenamed?.(renamed);
+                  void revalidate();
+                }}
+              />
+            </ActionPanel.Section>
           )}
           {pages}
         </ActionPanel>
@@ -705,7 +741,12 @@ function CollectionPicker({
         setQuery(text);
         setPage(0);
       }}
-      actions={<ActionPanel>{pages}</ActionPanel>}
+      actions={
+        <ActionPanel>
+          {newCollection}
+          {pages}
+        </ActionPanel>
+      }
     >
       {page === 0 &&
         "inbox".includes(query.trim().toLowerCase()) &&
@@ -893,6 +934,7 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
       {current.rows.length > 0 && (
         <Action
           title="Analyze as New"
+          icon={Icon.Stars}
           onAction={() => analyze(activeId, false)}
         />
       )}
@@ -906,49 +948,56 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
     <>
       {!temporary && (
         <>
-          <Action.Push
-            title="Switch Collection"
-            icon={Icon.Folder}
-            shortcut={{ modifiers: ["cmd"], key: "g" }}
-            target={
-              <CollectionPicker
-                onChoose={switchCollection}
+          {collection && <CollectionReviewActions collection={collection} />}
+          <ActionPanel.Section title="Manage Collections">
+            <Action.Push
+              title="Switch Collection"
+              icon={Icon.Switch}
+              shortcut={{ modifiers: ["cmd"], key: "g" }}
+              target={
+                <CollectionPicker
+                  onChoose={switchCollection}
+                  onRenamed={refreshCollectionName}
+                />
+              }
+            />
+            <Action.Push
+              title="New Collection"
+              icon={Icon.NewFolder}
+              target={<NewCollection onCreated={switchCollection} />}
+            />
+            {collection && (
+              <RenameAction
+                collection={collection}
                 onRenamed={refreshCollectionName}
               />
-            }
-          />
-          <Action.Push
-            title="New Collection"
-            icon={Icon.Plus}
-            target={<NewCollection onCreated={switchCollection} />}
-          />
-          {collection && (
-            <CollectionActions
-              collection={collection}
-              onRenamed={refreshCollectionName}
-            />
-          )}
+            )}
+          </ActionPanel.Section>
+        </>
+      )}
+      <ActionPanel.Section title="History">
+        {!temporary && (
           <Action.Push
             title="Temporary Analyses"
             icon={Icon.Clock}
             target={<AnalysisHistory temporary />}
             onPop={() => revalidate()}
           />
-        </>
-      )}
-      <ActionPanel.Submenu title="Sort History">
-        {(["recent", "oldest"] as const).map((value) => (
-          <Action
-            key={value}
-            title={value === "recent" ? "Newest First" : "Oldest First"}
-            icon={value === order ? Icon.Checkmark : undefined}
-            onAction={() => {
-              setOrder(value);
-              setPage(0);
-            }}
-          />
-        ))}
-      </ActionPanel.Submenu>
+        )}
+        <ActionPanel.Submenu title="Sort History" icon={Icon.NumberList}>
+          {(["recent", "oldest"] as const).map((value) => (
+            <Action
+              key={value}
+              title={value === "recent" ? "Newest First" : "Oldest First"}
+              icon={value === order ? Icon.Checkmark : undefined}
+              onAction={() => {
+                setOrder(value);
+                setPage(0);
+              }}
+            />
+          ))}
+        </ActionPanel.Submenu>
+      </ActionPanel.Section>
     </>
   );
   const pages = (
@@ -1049,6 +1098,7 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
                 <>
                   <Action
                     title="Open Saved Analysis"
+                    icon={Icon.TextDocument}
                     onAction={() =>
                       push(
                         <OpenReading

@@ -1940,18 +1940,14 @@ export function GenerateReadingGrammar({
     busy || loadingCache ? null : (
       <>
         <Action
-          title={
-            drafts
-              ? "Regenerate with Saved Settings"
-              : "Generate Related Grammar"
-          }
+          title={drafts ? "Regenerate with AI" : "Generate Related Grammar"}
           icon={Icon.Stars}
           onAction={() => regenerate()}
         />
         <Action
           title={
             drafts
-              ? "Regenerate with Another Model or Parameters"
+              ? "Regenerate with AI (Choose Model)"
               : "Choose Model and Parameters"
           }
           icon={Icon.Gear}

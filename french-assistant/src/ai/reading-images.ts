@@ -5,27 +5,35 @@ import { sql, sqlite } from "../core/sqlite";
 import { readingQuoteKey } from "./reading-analysis";
 import type { AnalysisCollection } from "./reading-history";
 
-export const imageLimit = 3 * 1024 * 1024;
-export function imageName(data: Buffer) {
+export const imageLimit = 16 * 1024 * 1024;
+export const imageFile = /^[a-f0-9]{64}\.(png|jpg|webp)$/;
+export function imageFormat(data: Buffer) {
   const ext = data.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))
     ? "png"
     : data.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"))
       ? "jpg"
-      : undefined;
+      : data.length >= 20 &&
+          data.toString("ascii", 0, 4) === "RIFF" &&
+          data.readUInt32LE(4) === data.length - 8 &&
+          data.toString("ascii", 8, 15) === "WEBPVP8"
+        ? "webp"
+        : undefined;
   if (!ext || data.length > imageLimit)
     throw Error("Invalid collection image.");
+  return ext;
+}
+export function imageName(data: Buffer) {
+  const ext = imageFormat(data);
   return createHash("sha256").update(data).digest("hex") + "." + ext;
 }
 export function validateImages(files: unknown): asserts files is string[] {
   if (
     !Array.isArray(files) ||
     files.length > 5 ||
-    files.some(
-      (f) => typeof f !== "string" || !/^[a-f0-9]{64}\.(png|jpg)$/.test(f),
-    ) ||
+    files.some((f) => typeof f !== "string" || !imageFile.test(f)) ||
     new Set(files).size !== files.length
   )
-    throw Error("Choose up to five distinct PNG or JPEG images.");
+    throw Error("Choose up to five distinct PNG, JPEG or WebP images.");
 }
 export type ImageSet = {
   files: string[];

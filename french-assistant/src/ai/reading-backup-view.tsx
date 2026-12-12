@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { inspectSource } from "../grammar/draft";
+import { checkCollectionDimensions } from "./reading-image-import";
 import { Action, ActionPanel, Detail, Icon, List } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -73,7 +73,7 @@ function RemoteImage({ file }: { file: RemoteFile }) {
       directory = await mkdtemp(join(tmpdir(), "analysis-preview-"));
       const path = join(directory, file.name);
       await writeFile(path, bytes, { mode: 0o600 });
-      await inspectSource(path, job.signal);
+      await checkCollectionDimensions(path, job.signal);
       job.signal.throwIfAborted();
       setMarkdown(
         [
@@ -165,7 +165,11 @@ function AnalysisBackupList({
               .slice(offset, offset + ANALYSIS_BACKUP_PAGE_SIZE)
               .map(({ name }) => ({
                 name,
-                title: name.endsWith(".png") ? "PNG" : "JPEG",
+                title: name.endsWith(".webp")
+                  ? "WebP"
+                  : name.endsWith(".png")
+                    ? "PNG"
+                    : "JPEG",
               }))
           : await remoteAnalysisTitles(
               webdavConfig(),

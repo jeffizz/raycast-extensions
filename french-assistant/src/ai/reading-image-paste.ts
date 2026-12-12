@@ -3,7 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { inspectSource } from "../grammar/draft";
+import { importCollectionImage, pixelLimit } from "./reading-image-import";
+import { imageLimit } from "./reading-images";
 
 // Raycast's Clipboard.read exposes file paths but not screenshot bytes.
 // Request image representations only, never interpret clipboard text as a path.
@@ -19,22 +20,22 @@ function run(argv) {
    if (file.isFileURL && !ObjC.unwrap(file.host)) return ObjC.unwrap(file.path);
    return "";
  }
- for (const type of ["public.png", "public.jpeg", "public.tiff"]) {
+ for (const type of ["public.png", "public.jpeg", "org.webmproject.webp", "public.tiff"]) {
    let data = item.dataForType(type);
    if (!data || data.isNil()) continue;
    if (type === "public.tiff") {
      const bitmap = $.NSBitmapImageRep.imageRepWithData(data);
-     if (!bitmap || bitmap.isNil() || bitmap.pixelsWide * bitmap.pixelsHigh > 8000000) return "";
+     if (!bitmap || bitmap.isNil() || bitmap.pixelsWide * bitmap.pixelsHigh > ${pixelLimit}) return "";
      data = bitmap.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}));
    }
-   if (data.length > 3145728) return "large";
-   const path = argv[0] + (type === "public.jpeg" ? ".jpg" : ".png");
+   if (data.length > ${imageLimit}) return "large";
+   const path = argv[0] + (type === "public.jpeg" ? ".jpg" : type==="org.webmproject.webp"?".webp":".png");
    if (data.writeToFileAtomically(path, true)) return path;
  }
  return "";
 }`;
 
-export async function pastedImage(signal: AbortSignal) {
+export async function pastedImage(signal: AbortSignal, assets: string) {
   const dir = await mkdtemp(join(tmpdir(), "analysis-paste-"));
   try {
     const { stdout } = await promisify(execFile)(
@@ -43,9 +44,10 @@ export async function pastedImage(signal: AbortSignal) {
       { timeout: 10000, signal, maxBuffer: 8192 },
     );
     const path = stdout.replace(/\n$/, "");
-    if (path === "large") throw Error("Choose an image up to 3 MiB.");
-    if (!path) throw Error("Copy a screenshot or a PNG or JPEG image first.");
-    return (await inspectSource(path, signal)).bytes;
+    if (path === "large") throw Error("Choose an image up to 16 MiB.");
+    if (!path)
+      throw Error("Copy a screenshot or a PNG, JPEG or WebP image first.");
+    return await importCollectionImage(path, signal, assets);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

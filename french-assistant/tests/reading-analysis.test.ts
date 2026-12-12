@@ -1,5 +1,7 @@
+import { importCollectionImage } from "../src/ai/reading-image-import";
+import { imageFormat, imageLimit } from "../src/ai/reading-images";
 import assert from "node:assert/strict";
-import { mkdtemp, rename, rm, readdir } from "node:fs/promises";
+import { mkdtemp, rename, rm, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -743,8 +745,13 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
       fresh.saveGrammarDrafts(record.id, original, Array(4).fill(draft)),
     );
     const pictures = await fresh.createCollection("Pictures");
-    const bytes = Buffer.from("89504e470d0a1a0a", "hex");
+    const bytes = Buffer.from(
+      "UklGRhwAAABXRUJQVlA4TA8AAAAvAAAAAAcQ0f/+ByKi/wEA",
+      "base64",
+    );
+
     const file = await fresh.images.store(bytes);
+    assert.match(file, /\.webp$/);
     await assert.rejects(fresh.images.set(pictures.id, [file, file]));
     await assert.rejects(fresh.images.set(pictures.id, Array(6).fill(file)));
     await fresh.images.set(pictures.id, [file]);
@@ -952,3 +959,32 @@ test("analysis backup sizes switch units at one megabyte", () => {
   assert.equal(backupSize(2.5 * 1024 * 1024), "2.5 MB");
   assert.equal(backupSize(undefined), "Size unknown");
 });
+
+test(
+  "collection screenshots support large PNGs and bundled offline lossless encoding",
+  { skip: process.platform !== "darwin" },
+  async () => {
+    const signal = new AbortController().signal;
+    const assets = join(process.cwd(), "assets");
+    const path = join(assets, "conjugation-reference.png");
+    const bytes = await importCollectionImage(path, signal, assets);
+    assert.equal(imageFormat(bytes), "webp");
+    const original = await readFile(path);
+    assert.ok(bytes.length < original.length);
+    assert.deepEqual(
+      await importCollectionImage(path, signal, join(assets, "missing")),
+      original,
+    );
+    const large = Buffer.alloc(6 * 1024 * 1024);
+    large.set(Buffer.from("89504e470d0a1a0a", "hex"));
+    assert.equal(imageFormat(large), "png");
+    const oversized = Buffer.alloc(imageLimit + 1);
+    oversized.set(large.subarray(0, 8));
+    assert.throws(() => imageFormat(oversized));
+    assert.equal(imageFormat(Buffer.from("ffd8ff", "hex")), "jpg");
+    await assert.rejects(importCollectionImage("README.md", signal, assets));
+    await assert.rejects(
+      importCollectionImage("README.md", AbortSignal.abort(), assets),
+    );
+  },
+);

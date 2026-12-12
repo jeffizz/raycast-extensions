@@ -1,4 +1,9 @@
-import { imageLimit, imageName, validateImages } from "./reading-images";
+import {
+  imageFile,
+  imageLimit,
+  imageName,
+  validateImages,
+} from "./reading-images";
 import { storedReadingDrafts } from "../grammar/draft-model";
 import { createHash } from "node:crypto";
 import {
@@ -202,7 +207,7 @@ export async function listRemoteImages(
     imageFile.test(name),
   );
 }
-const imageFile = /^[a-f0-9]{64}\.(png|jpg)$/;
+
 async function listFiles(config: BackupConfig, signal?: AbortSignal) {
   const response = await requestWebDAV(config, folder, {
     method: "PROPFIND",
@@ -376,9 +381,11 @@ export async function backupReadings(
             method: "PUT",
             headers: {
               "If-None-Match": "*",
-              "Content-Type": file.endsWith(".png")
-                ? "image/png"
-                : "image/jpeg",
+              "Content-Type": file.endsWith(".webp")
+                ? "image/webp"
+                : file.endsWith(".png")
+                  ? "image/png"
+                  : "image/jpeg",
             },
             body: new Uint8Array(data),
           });

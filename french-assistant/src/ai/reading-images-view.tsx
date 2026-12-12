@@ -4,6 +4,7 @@ import {
   ActionPanel,
   Detail,
   Form,
+  environment,
   Icon,
   List,
   confirmAlert,
@@ -11,7 +12,7 @@ import {
 } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
 import { pathToFileURL } from "node:url";
-import { inspectSource } from "../grammar/draft";
+import { importCollectionImage } from "./reading-image-import";
 import { report } from "../runtime";
 import { readingHistory, autoBackupReading } from "./reading-runtime";
 import { useState, useRef, useEffect } from "react";
@@ -25,6 +26,8 @@ function AddImages({
 }) {
   const { pop } = useNavigation();
   const [busy, setBusy] = useState(false);
+  const job = useRef<AbortController | null>(null);
+  useEffect(() => () => job.current?.abort(), []);
   return (
     <Form
       isLoading={busy}
@@ -33,25 +36,30 @@ function AddImages({
           <Action.SubmitForm
             title="Add Images"
             onSubmit={async ({ paths }: { paths: string[] }) => {
-              if (busy) return;
+              if (job.current) return;
+              const controller = new AbortController();
+              job.current = controller;
               setBusy(true);
               try {
                 if (!paths.length || paths.length > remaining)
                   throw Error(`Choose 1–${remaining} images.`);
                 const names: string[] = [];
                 for (const path of paths) {
-                  const { bytes } = await inspectSource(
+                  const bytes = await importCollectionImage(
                     path,
-                    new AbortController().signal,
+                    controller.signal,
+                    environment.assetsPath,
                   );
                   names.push(await images.store(bytes));
                 }
+                controller.signal.throwIfAborted();
                 await save(names);
                 pop();
               } catch (error) {
-                await report(error);
+                if (!controller.signal.aborted) await report(error);
               } finally {
-                setBusy(false);
+                job.current = null;
+                if (!controller.signal.aborted) setBusy(false);
               }
             }}
           />
@@ -65,7 +73,7 @@ function AddImages({
         canChooseDirectories={false}
       />
       <Form.Description
-        text={`Choose up to ${remaining} PNG or JPEG files. Each image can be up to 3 MiB and 8 megapixels. Images follow automatic WebDAV backup settings.`}
+        text={`Choose up to ${remaining} PNG, JPEG or WebP files up to 16 MiB and 25 megapixels each. PNG screenshots are compressed losslessly when possible. Images follow automatic WebDAV backup settings.`}
       />
     </Form>
   );
@@ -87,7 +95,10 @@ export function CollectionImages({ id }: { id: string }) {
     job.current = controller;
     setPasting(true);
     try {
-      const bytes = await pastedImage(controller.signal);
+      const bytes = await pastedImage(
+        controller.signal,
+        environment.assetsPath,
+      );
       controller.signal.throwIfAborted();
       const name = await images.store(bytes);
       controller.signal.throwIfAborted();
