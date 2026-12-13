@@ -1,4 +1,5 @@
-import { GenerateReadingGrammar } from "../grammar-library";
+import { providers } from "./core";
+import { GenerateReadingGrammar, readingModel } from "../grammar-library";
 import {
   Action,
   ActionPanel,
@@ -974,12 +975,22 @@ export function readingResultMarkdown(record: ReadingRecord) {
     .join("\n\n");
 }
 export function RelatedGrammarAction({ record }: { record: ReadingRecord }) {
+  const { data: model, revalidate } = usePromise(readingModel);
+  const provider =
+    model?.connection === "codex"
+      ? "Codex CLI"
+      : model && providers[model.connection];
   return (
     <Action.Push
-      title="Explore Related Grammar"
+      title={
+        provider
+          ? `Explore Related Grammar (${provider})`
+          : "Explore Related Grammar"
+      }
       icon={Icon.Stars}
       target={
         <GenerateReadingGrammar
+          onModelChange={() => void revalidate()}
           text={record.text}
           recordId={record.id}
           temporary={record.temporary}

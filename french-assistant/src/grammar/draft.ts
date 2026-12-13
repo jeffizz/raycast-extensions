@@ -78,16 +78,6 @@ export async function draftFromReading(
 ) {
   const input = inspectReadingInput(text);
   if (!input.sentences) throw Error(input.error);
-  const provider =
-    config.connection === "codex" ? "Codex CLI" : providers[config.provider];
-  if (
-    !(await confirmAlert({
-      title: "Generate Grammar Drafts?",
-      message: `Send only the original excerpt to ${provider} (${config.model}) for a separate grammar request.${input.warning ? " The excerpt may contain personal contact or account information." : ""} The original analysis will not change.`,
-      primaryAction: { title: "Send Excerpt" },
-    }))
-  )
-    return;
   signal.throwIfAborted();
   const result = await generate(
     config,

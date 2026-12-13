@@ -41,7 +41,7 @@ Do not return individual vocabulary senses, lexical collocations, translations o
 Each draft must be a standalone mini-lesson on the reusable grammar point, not just an explanation of the quoted sentence. Develop the common uses, form and placement, meaningful contrasts, and important limitations. Organize related rules under short semantic headings, use structured tables for parallel contrasts, and add French examples with Chinese translations and useful notes. For example, if the excerpt illustrates en or indefinite adjectival tout, teach the relevant grammar topic beyond this occurrence without conflating distinct parts of speech.
 Give a short French example from the excerpt when it is complete. If using an additional example, identify it as illustrative.
 Provide a canonical Chinese title plus French and Chinese aliases useful for matching existing notes.
-Return an object whose items array contains drafts in the following format. ${documentInstructions()}
+Return only a valid JSON object whose items array contains drafts in the following format. ${documentInstructions()}
 Return {"items":[]} when no worthwhile grammar point is grounded in the excerpt.`;
 
 function parseJSON(raw: string) {

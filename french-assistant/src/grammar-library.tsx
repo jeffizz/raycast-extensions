@@ -1803,7 +1803,7 @@ function ImageForm({
 }
 
 const readingModelKey = "reading-grammar-model-v1";
-async function readingModel() {
+export async function readingModel() {
   const raw = await LocalStorage.getItem<string>(readingModelKey);
   return raw ? (JSON.parse(raw) as ModelSelection) : undefined;
 }
@@ -1833,10 +1833,12 @@ export function GenerateReadingGrammar({
   text,
   recordId,
   temporary,
+  onModelChange,
 }: {
   text: string;
   recordId?: string;
   temporary?: boolean;
+  onModelChange: () => void;
 }) {
   const scope = readingDraftScope(temporary ? "" : (recordId ?? ""), text);
   const cacheKey = "reading-grammar-drafts-v1:" + scope;
@@ -1896,7 +1898,7 @@ export function GenerateReadingGrammar({
     try {
       const items = await draftFromReading(text, job.signal, config, settings);
       job.signal.throwIfAborted();
-      if (items) await persist(items);
+      await persist(items);
     } catch (e) {
       if (!job.signal.aborted) await report(e);
     } finally {
@@ -1935,6 +1937,7 @@ export function GenerateReadingGrammar({
                         model: config.model,
                       }),
                     );
+                    onModelChange();
                   }}
                   generate={(settings) => void generateDrafts(config, settings)}
                 />,

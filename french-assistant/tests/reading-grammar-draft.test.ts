@@ -71,6 +71,7 @@ const draft = {
 
 test("grammar drafting has an independent prompt and leaves reading analysis unchanged", () => {
   assert.equal(instruction("reading"), readingInstruction);
+  assert.match(instruction("reading-grammar"), /\bJSON object\b/i);
   assert.notEqual(instruction("reading-grammar"), instruction("reading"));
   assert.deepEqual(parseCandidates('{"items":[]}', "reading-grammar"), []);
   assert.equal(
