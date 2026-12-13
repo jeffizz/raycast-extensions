@@ -279,13 +279,14 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
           const filters = practiceSourceFilters(modeSettings(lib, m.mode));
           const collectionId = filters.collectionId;
           const collectionLabel = collectionSelectionLabel(lib, collectionId);
-          const { candidates, dueCount, totalCount } = practiceSourceQuestions(
-            lib,
-            m.mode,
-            all,
-            practiceWordIds,
-            undefined,
-          );
+          const { candidates, newCount, dueCount, totalCount } =
+            practiceSourceQuestions(
+              lib,
+              m.mode,
+              all,
+              practiceWordIds,
+              undefined,
+            );
           const modePreferences = newCardPreferences[m.mode];
           const newOrder = modePreferences?.newOrder ?? "import";
           const prioritizeIndividuallyAdded =
@@ -334,9 +335,10 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
             : "—";
           const today =
             m.mode === "copy"
-              ? `| Due / Total | Practice Time |\n| :---: | :---: |\n| — / ${totalCount} | ${timeLabel} |`
+              ? `| Total | Practice Time |\n| :---: | :---: |\n| ${totalCount} | ${timeLabel} |`
               : dailySummary(
                   usage,
+                  newCount,
                   dueCount,
                   totalCount,
                   timeLabel,

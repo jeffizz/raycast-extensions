@@ -123,6 +123,7 @@ export function countReadyDueCards(
 
 export function dailySummary(
   usage: ReturnType<typeof dailyUsage>,
+  newCount: number,
   dueCount: number,
   totalCount: number,
   practiceTime: string,
@@ -144,11 +145,13 @@ export function dailySummary(
         : `${pendingChoices.questions} (${pendingChoices.words})`,
     );
   }
-  labels.push("Due / Total", "Practice Time");
-  values.push(`${dueCount} / ${totalCount}`, practiceTime);
   return [
     `| ${labels.join(" | ")} |`,
     `| ${labels.map(() => ":---:").join(" | ")} |`,
     `| ${values.join(" | ")} |`,
+    "",
+    "| New\\* | Due\\* | Total | Practice Time |",
+    "| :---: | :---: | :---: | :---: |",
+    `| ${newCount} | ${dueCount} | ${totalCount} | ${practiceTime} |`,
   ].join("\n");
 }

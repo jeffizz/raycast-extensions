@@ -40,6 +40,7 @@ export function practiceSourceQuestions(
 ) {
   const candidates: Question[] = [];
   const now = Date.now();
+  let newCount = 0;
   let dueCount = 0;
   let totalCount = 0;
   for (const w of lib.words.filter(
@@ -49,6 +50,9 @@ export function practiceSourceQuestions(
       (!wordIds || wordIds.includes(w.id)) &&
       modeIncludes(lib, mode, w.id, scope, w),
   )) {
+    let eligible = false;
+    let rated = false;
+    let dueNow = false;
     const expected = speechWord(w);
     for (const s of mode === "gender" ? w.senses : w.senses.slice(0, 1)) {
       if (
@@ -61,8 +65,11 @@ export function practiceSourceQuestions(
       const id = `${w.id}:${mode}${mode === "gender" ? `:${s.id}` : ""}`;
       const c = lib.cards.find((c) => c.id === id);
       const due = c ? Date.parse(String(c.card.due)) : 0;
-      totalCount++;
-      if (mode !== "copy" && c && due <= now) dueCount++;
+      eligible = true;
+      if (c) {
+        rated = true;
+        if (due <= now) dueNow = true;
+      }
       if (mode === "copy" || all || due <= now)
         candidates.push({
           id,
@@ -72,6 +79,12 @@ export function practiceSourceQuestions(
           due,
           expected: mode === "gender" ? s.gender : expected || w.word,
         });
+    }
+    if (!eligible) continue;
+    totalCount++;
+    if (mode !== "copy") {
+      if (!rated) newCount++;
+      if (dueNow) dueCount++;
     }
   }
   candidates.sort(
@@ -83,7 +96,7 @@ export function practiceSourceQuestions(
       a.due - b.due ||
       a.word.word.localeCompare(b.word.word, "fr"),
   );
-  return { candidates, dueCount, totalCount };
+  return { candidates, newCount, dueCount, totalCount };
 }
 export const newCardOrders = [
   { value: "import", title: "Order Added" },

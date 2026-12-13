@@ -59,7 +59,7 @@ test("daily limits default to ten new cards per mode without altering FSRS or so
     assert.equal(dailyUsage(lib, mode, tomorrow).newToday.size, 0);
   }
 });
-test("source totals include new, future and due cards independently of daily limits", () => {
+test("source totals count distinct new, future and due words independently of daily limits", () => {
   const lib = library();
   const [dueWord, futureWord, newWord, archivedWord, excludedWord] = lib.words;
   archivedWord.archived = true;
@@ -110,7 +110,8 @@ test("source totals include new, future and due cards independently of daily lim
     const source = practiceSourceQuestions(lib, mode);
     const total = mode === "gender" ? 4 : 3;
     assert.equal(source.dueCount, 1);
-    assert.equal(source.totalCount, total);
+    assert.equal(source.totalCount, 3);
+    assert.equal(source.newCount, 1);
     assert.equal(source.candidates.length, total - 1);
     assert.equal(
       practiceSourceQuestions(lib, mode, true).candidates.length,
@@ -299,11 +300,15 @@ test("targeted grading preserves limits, schedules and history without loading t
     assert.deepEqual([...usage.reviews], [old.id]);
     assert.deepEqual([...usage.newToday], [fresh.id]);
     assert.equal(
-      dailySummary(usage, 2, 15, "15m / 69h"),
+      dailySummary(usage, 5, 2, 15, "15m / 69h"),
       [
-        "| New | Review | Due / Total | Practice Time |",
+        "| New | Review |",
+        "| :---: | :---: |",
+        "| 1 / 1 | 1 / 1 |",
+        "",
+        "| New\\* | Due\\* | Total | Practice Time |",
         "| :---: | :---: | :---: | :---: |",
-        "| 1 / 1 | 1 / 1 | 2 / 15 | 15m / 69h |",
+        "| 5 | 2 | 15 | 15m / 69h |",
       ].join("\n"),
     );
     await db.setMeta("meaning-reinforcement", {
@@ -321,11 +326,15 @@ test("targeted grading preserves limits, schedules and history without loading t
       words: 0,
     });
     assert.equal(
-      dailySummary(usage, 2, 15, "12h36m / 69h", pending),
+      dailySummary(usage, 5, 2, 15, "12h36m / 69h", pending),
       [
-        "| New | Review | Mul-Choice | Due / Total | Practice Time |",
-        "| :---: | :---: | :---: | :---: | :---: |",
-        "| 1 / 1 | 1 / 1 | 4 (2) | 2 / 15 | 12h36m / 69h |",
+        "| New | Review | Mul-Choice |",
+        "| :---: | :---: | :---: |",
+        "| 1 / 1 | 1 / 1 | 4 (2) |",
+        "",
+        "| New\\* | Due\\* | Total | Practice Time |",
+        "| :---: | :---: | :---: | :---: |",
+        "| 5 | 2 | 15 | 12h36m / 69h |",
       ].join("\n"),
     );
     const actual = await db.load();

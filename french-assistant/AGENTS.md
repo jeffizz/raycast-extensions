@@ -199,8 +199,7 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
   Attach actions to each question row. Persist the next question before opening multiple choice,
   then advance the mounted practice list and select the next row when the child closes.
 - Daily usage classifies cards by earlier same-mode ratings in SQLite. Keep review cards in due order.
-  Due / Total uses eligible source cards before daily limits. Total includes new, due, and future cards.
-  New Card Order selects and orders new cards before applying their quota (Order Added by default).
+  The second row counts distinct eligible words in the current source and mode before daily limits. **New\*** counts words with no rated card, **Due\*** counts words with any due card, and **Total** includes future words too. Copy Spelling shows only Total and Practice Time. New Card Order selects and orders new cards before applying their quota (Order Added by default).
   New Card Placement interleaves them proportionally by default, or puts them before or after reviews.
   Persist both selections locally and independently for each recall mode. Prioritize Individually Added New
   Cards defaults on per mode and ranks words without an import batch ID first within the current source,
