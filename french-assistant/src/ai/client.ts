@@ -93,11 +93,12 @@ export async function generate(
     );
   const independent = task === "examples" || task === "collocations";
   const quiz = task === "multiple-choice";
+  const grammarDraft = task === "reading-grammar" || task === "topic-grammar";
   const cacheable =
     task !== "chat" &&
     task !== "reading-chat" &&
     task !== "reading" &&
-    task !== "reading-grammar" &&
+    !grammarDraft &&
     task !== "image-grammar" &&
     task !== "grammar-placement" &&
     task !== "grammar-taxonomy" &&
@@ -108,11 +109,11 @@ export async function generate(
     ? 192
     : task === "reading"
       ? 6000
-      : task === "reading-grammar" || task === "grammar-taxonomy"
+      : grammarDraft || task === "grammar-taxonomy"
         ? 8000
         : 3000;
   const params =
-    task === "reading-grammar" && grammarSettings
+    grammarDraft && grammarSettings
       ? imageParameters(config, grammarSettings)
       : undefined;
   const log = (

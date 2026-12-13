@@ -763,7 +763,14 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
     assert.deepEqual((await fresh.read(record.id)).grammarDrafts, [draft]);
     await fresh.migrateDrafts(async () => JSON.stringify([]));
     assert.deepEqual((await fresh.read(record.id)).grammarDrafts, [draft]);
-    await fresh.saveGrammarDrafts(record.id, original, [draft]);
+    const mixedDrafts = [
+      { ...draft, title: "Même quand", supplemental: true as const },
+      draft,
+      { ...draft, title: "Agreement" },
+      { ...draft, title: "Position" },
+    ];
+    await fresh.saveGrammarDrafts(record.id, original, mixedDrafts);
+    assert.deepEqual((await fresh.read(record.id)).grammarDrafts, mixedDrafts);
     await assert.rejects(fresh.saveGrammarDrafts(record.id, "different", []));
     await assert.rejects(
       fresh.saveGrammarDrafts(record.id, original, Array(4).fill(draft)),
@@ -804,7 +811,10 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
     assert.equal((await backupReadings(fresh, config)).uploaded, 1);
     const restored = new ReadingHistory(join(root, "image-restore"));
     assert.equal((await restoreReadings(restored, config)).failed, 0);
-    assert.deepEqual((await restored.read(record.id)).grammarDrafts, [draft]);
+    assert.deepEqual(
+      (await restored.read(record.id)).grammarDrafts,
+      mixedDrafts,
+    );
     assert.deepEqual(await restored.chatTurns(record.id), [turn, freshTurn]);
     assert.deepEqual((await restored.images.get(pictures.id))?.files, [
       second,

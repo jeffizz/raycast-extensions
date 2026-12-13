@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { instruction, parseCandidates } from "../src/ai/core";
-import { readingInstruction } from "../src/ai/reading-analysis";
-import { parseGrammarDraft } from "../src/grammar/draft-model";
+import {
+  readingInstruction,
+  readingGrammarPayload,
+} from "../src/ai/reading-analysis";
+import {
+  mergeReadingDrafts,
+  removeTopicDraft,
+  parseGrammarDraft,
+  storedReadingDrafts,
+} from "../src/grammar/draft-model";
 import {
   displayExampleTranslations,
   exampleMarkdown,
@@ -158,4 +166,82 @@ test("Codex images are explicit attachments and preserve tool restrictions", () 
   assert.ok(image.includes("--image=/tmp/isolated/source.png"));
   assert.ok(image.includes("features.view_image=false"));
   assert.ok(image.includes("permissions.vocabulary.network.enabled=false"));
+});
+
+test("topic and excerpt drafts retain the same example notes as image drafts", () => {
+  const example = {
+    fr: "Même quand il pleut, je sors.",
+    zh: "即使下雨，我也出门。",
+    note: "quand 引导时间从句，même 强调让步。",
+  };
+  const item = {
+    title: "Même quand",
+    aliases: "让步",
+    document: {
+      version: 1,
+      blocks: [{ kind: "rule", text: "让步", examples: [example] }],
+    },
+  };
+  const raw = JSON.stringify({ items: [item] });
+  const image = parseCandidates(JSON.stringify(item), "image-grammar")[0]
+    .grammarDraft!;
+  for (const task of ["topic-grammar", "reading-grammar"] as const) {
+    assert.match(instruction(task), /JSON object/);
+    assert.match(instruction(task), /"note":/);
+    const parsed = parseCandidates(raw, task)[0].grammarDraft!;
+    assert.deepEqual(parsed.document, image.document);
+    assert.deepEqual(parsed.document?.blocks[0].examples?.[0], example);
+  }
+  assert.throws(() => parseCandidates('{"items":[]}', "topic-grammar"));
+  assert.throws(() =>
+    parseCandidates(JSON.stringify({ items: [item, item] }), "topic-grammar"),
+  );
+});
+
+test("supplements stay newest first across storage and excerpt regeneration", () => {
+  const base = { ...draft, notes: "" };
+  const first = mergeReadingDrafts(
+    [base],
+    [{ ...base, title: "Même quand" }],
+    true,
+  );
+  const second = mergeReadingDrafts(
+    first,
+    [{ ...base, title: "Même si" }],
+    true,
+  );
+  const stored = storedReadingDrafts(JSON.parse(JSON.stringify(second)));
+  assert.deepEqual(
+    stored.map((x) => x.title),
+    ["Même si", "Même quand", base.title],
+  );
+  const next = mergeReadingDrafts(stored, [{ ...base, title: "New" }], false);
+  assert.deepEqual(
+    next.map((x) => x.title),
+    ["Même si", "Même quand", "New"],
+  );
+  assert.deepEqual(mergeReadingDrafts(next, [], false), next.slice(0, 2));
+  assert.throws(() => mergeReadingDrafts(next, [base], true));
+  assert.throws(() => removeTopicDraft(next, 2));
+  const remaining = removeTopicDraft(next, 1);
+  assert.deepEqual(remaining, [next[0], next[2]]);
+  assert.equal(mergeReadingDrafts(remaining, [base], true).length, 3);
+  assert.equal(
+    removeTopicDraft(storedReadingDrafts(Array(3).fill(next[0])), 0).length,
+    2,
+  );
+  assert.throws(() => storedReadingDrafts(Array(10).fill(next[0])));
+});
+
+test("topic requests screen both fields and preserve the original excerpt", () => {
+  const text = "Même quand il pleut, je sors.";
+  const topic = "Même quand";
+  assert.deepEqual(JSON.parse(readingGrammarPayload(text, topic)), {
+    text,
+    topic,
+  });
+  assert.deepEqual(JSON.parse(readingGrammarPayload(text)), { text });
+  assert.throws(() => readingGrammarPayload("", topic));
+  assert.throws(() => readingGrammarPayload(text, " "));
+  assert.throws(() => readingGrammarPayload(text, "x".repeat(1001)));
 });

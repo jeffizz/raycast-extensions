@@ -103,6 +103,14 @@ export function inspectReadingInput(text: string) {
   return { sentences, warning };
 }
 
+export function readingGrammarPayload(text: string, topic?: string) {
+  for (const value of topic === undefined ? [text] : [text, topic]) {
+    const input = inspectReadingInput(value);
+    if (!input.sentences) throw Error(input.error);
+  }
+  return JSON.stringify({ text, topic });
+}
+
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw Error("Invalid reading analysis.");

@@ -4,7 +4,7 @@ import { open } from "node:fs/promises";
 import { basename } from "node:path";
 import { promisify } from "node:util";
 import { generate, type AIConfig } from "../ai/client";
-import { inspectReadingInput } from "../ai/reading-analysis";
+import { readingGrammarPayload } from "../ai/reading-analysis";
 import {
   imageGrammarInstruction as instruction,
   DEEPSEEK_VISION_MODEL,
@@ -75,14 +75,13 @@ export async function draftFromReading(
   signal: AbortSignal,
   config: AIConfig,
   settings: ImageSettings,
+  topic?: string,
 ) {
-  const input = inspectReadingInput(text);
-  if (!input.sentences) throw Error(input.error);
   signal.throwIfAborted();
   const result = await generate(
     config,
-    "reading-grammar",
-    JSON.stringify({ text }),
+    topic ? "topic-grammar" : "reading-grammar",
+    readingGrammarPayload(text, topic),
     signal,
     false,
     false,

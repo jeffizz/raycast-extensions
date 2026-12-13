@@ -7,7 +7,12 @@ import { previewImages } from "./ai/reading-quick-look";
 import { grammarImagePath, grammarQuickLook } from "./grammar/source-preview";
 import { readingDraftScope } from "./ai/reading-history";
 import { readingHistory, autoBackupReading } from "./ai/reading-runtime";
-import { storedReadingDrafts } from "./grammar/draft-model";
+import {
+  maxTopicDrafts,
+  mergeReadingDrafts,
+  removeTopicDraft,
+  storedReadingDrafts,
+} from "./grammar/draft-model";
 import {
   Action,
   ActionPanel,
@@ -1849,6 +1854,8 @@ export function GenerateReadingGrammar({
         JSON.stringify([scope, title.normalize("NFKC").trim().toLowerCase()]),
       )
       .digest("hex");
+  const [input, setInput] = useState("");
+  const topic = input.trim();
   const [drafts, setDrafts] = useState<GrammarDraft[]>();
   const [loadingCache, setLoadingCache] = useState(true);
   async function persist(items: GrammarDraft[]) {
@@ -1890,15 +1897,58 @@ export function GenerateReadingGrammar({
     { onError: report },
   );
 
-  async function generateDrafts(config: AIConfig, settings: ImageSettings) {
+  async function deleteManualDraft(index: number) {
+    const draft = drafts?.[index];
+    if (!drafts || !draft?.supplemental || controller.current) return;
+    const job = new AbortController();
+    controller.current = job;
+    setBusy(true);
+    try {
+      if (
+        !(await confirmAlert({
+          title: "Delete Manual Draft?",
+          message: `Remove “${draft.title}” from this reading? Saved Grammar Library notes will remain unchanged.`,
+          primaryAction: { title: "Delete Draft" },
+        })) ||
+        job.signal.aborted
+      )
+        return;
+      const next = removeTopicDraft(drafts, index);
+      await persist(next);
+      setSelected(
+        next.length ? "draft:" + Math.min(index, next.length - 1) : undefined,
+      );
+    } catch (error) {
+      if (!job.signal.aborted) await report(error);
+    } finally {
+      controller.current = undefined;
+      if (!job.signal.aborted) setBusy(false);
+    }
+  }
+
+  async function generateDrafts(
+    config: AIConfig,
+    settings: ImageSettings,
+    subject?: string,
+  ) {
     if (controller.current) return;
     const job = new AbortController();
     controller.current = job;
     setBusy(true);
     try {
-      const items = await draftFromReading(text, job.signal, config, settings);
+      const items = await draftFromReading(
+        text,
+        job.signal,
+        config,
+        settings,
+        subject,
+      );
       job.signal.throwIfAborted();
-      await persist(items);
+      const next = mergeReadingDrafts(drafts ?? [], items, !!subject);
+      await persist(next);
+      if (subject)
+        setInput((current) => (current.trim() === subject ? "" : current));
+      setSelected(next.length ? "draft:0" : undefined);
     } catch (e) {
       if (!job.signal.aborted) await report(e);
     } finally {
@@ -1906,7 +1956,7 @@ export function GenerateReadingGrammar({
       if (!job.signal.aborted) setBusy(false);
     }
   }
-  async function choose() {
+  async function choose(subject?: string) {
     if (controller.current) return;
     try {
       const active = await getConfig().catch(getCodexConfig);
@@ -1939,7 +1989,9 @@ export function GenerateReadingGrammar({
                     );
                     onModelChange();
                   }}
-                  generate={(settings) => void generateDrafts(config, settings)}
+                  generate={(settings) =>
+                    void generateDrafts(config, settings, subject)
+                  }
                 />,
               );
             } catch (error) {
@@ -1953,17 +2005,26 @@ export function GenerateReadingGrammar({
     }
   }
 
-  async function regenerate(signal?: AbortSignal) {
+  async function regenerate(signal?: AbortSignal, subject?: string) {
     try {
+      if (
+        subject &&
+        (drafts ?? []).filter((item) => item.supplemental).length >=
+          maxTopicDrafts
+      )
+        throw Error(
+          `Limit of ${maxTopicDrafts} manual drafts. Delete a manual draft before adding another.`,
+        );
       const model = await readingModel();
       if (signal?.aborted) return;
-      if (!model) return choose();
+      if (!model) return choose(subject);
       const config = await rememberedConfig(model);
       const raw = await LocalStorage.getItem<string>(readingParameters(config));
       if (!signal?.aborted)
         await generateDrafts(
           config,
           imagePreferences(config, raw ? JSON.parse(raw) : undefined),
+          subject,
         );
     } catch (error) {
       await report(error);
@@ -1991,6 +2052,14 @@ export function GenerateReadingGrammar({
       });
     return () => job.abort();
   }, []);
+  const topicAction =
+    topic && !busy && !loadingCache ? (
+      <Action
+        title="Generate Grammar Draft for Topic"
+        icon={Icon.Stars}
+        onAction={() => regenerate(undefined, topic)}
+      />
+    ) : null;
   const request =
     busy || loadingCache ? null : (
       <>
@@ -2006,20 +2075,16 @@ export function GenerateReadingGrammar({
               : "Choose Model and Parameters"
           }
           icon={Icon.Gear}
-          onAction={choose}
+          onAction={() => choose()}
         />
       </>
     );
-  const possible = new Map<string, { title: string; topics: Set<string> }>();
+  const possible = new Map<string, string>();
   const saved = new Map<string, string>();
-  drafts?.forEach((draft, index) => {
+  drafts?.forEach((_, index) => {
     const related = matches?.[index];
     if (related?.linked) saved.set(related.linked.entry, related.linked.title);
-    for (const [id, title] of related?.found ?? []) {
-      const match = possible.get(id) ?? { title, topics: new Set<string>() };
-      match.topics.add(draft.title);
-      possible.set(id, match);
-    }
+    for (const [id, title] of related?.found ?? []) possible.set(id, title);
   });
   for (const id of saved.keys()) possible.delete(id);
   const [selected, setSelected] = useState<string>();
@@ -2038,6 +2103,7 @@ export function GenerateReadingGrammar({
   };
   const noteActions = (id: string) => (
     <ActionPanel>
+      {topicAction}
       <Action.Push
         title="Open Full Detail"
         icon={Icon.Maximize}
@@ -2057,11 +2123,20 @@ export function GenerateReadingGrammar({
   return (
     <List
       navigationTitle="Related Grammar"
+      filtering={false}
+      searchBarPlaceholder="Enter a grammar topic and press Return to generate a draft…"
+      searchText={input}
+      onSearchTextChange={setInput}
       isShowingDetail
       selectedItemId={selected}
       onSelectionChange={(id) => setSelected(id ?? undefined)}
       isLoading={busy || loadingCache}
-      actions={<ActionPanel>{request}</ActionPanel>}
+      actions={
+        <ActionPanel>
+          {topicAction}
+          {request}
+        </ActionPanel>
+      }
     >
       <List.Section title="Grammar Drafts">
         {drafts?.map((draft, index) => {
@@ -2089,6 +2164,11 @@ export function GenerateReadingGrammar({
             <List.Item
               key={index}
               id={"draft:" + index}
+              accessories={
+                draft.supplemental
+                  ? [{ icon: Icon.Pencil, tooltip: "Manually Generated Draft" }]
+                  : undefined
+              }
               title={draft.title}
               icon={Icon.Document}
               detail={
@@ -2100,6 +2180,7 @@ export function GenerateReadingGrammar({
               }
               actions={
                 <ActionPanel>
+                  {topicAction}
                   <Action.Push
                     title="Open Full Detail"
                     icon={Icon.Maximize}
@@ -2111,6 +2192,14 @@ export function GenerateReadingGrammar({
                   {review}
                   {visibility.actions}
                   {request}
+                  {draft.supplemental && !busy && !loadingCache && (
+                    <Action
+                      title="Delete Manual Draft"
+                      icon={Icon.Trash}
+                      style={Action.Style.Destructive}
+                      onAction={() => deleteManualDraft(index)}
+                    />
+                  )}
                 </ActionPanel>
               }
             />
@@ -2130,13 +2219,12 @@ export function GenerateReadingGrammar({
         ))}
       </List.Section>
       <List.Section title="Possible Local Matches">
-        {[...possible].map(([id, { title, topics }]) => (
+        {[...possible].map(([id, title]) => (
           <List.Item
             key={id}
             id={"note:" + id}
             detail={noteDetail(id)}
             title={title}
-            subtitle={subtitle([...topics].join(", "))}
             icon={Icon.MagnifyingGlass}
             actions={noteActions(id)}
           />
@@ -2147,7 +2235,12 @@ export function GenerateReadingGrammar({
           drafts ? "No Grammar Drafts Returned" : "Explore Related Grammar"
         }
         description="Analyze the original excerpt separately. The existing reading analysis will not change."
-        actions={<ActionPanel>{request}</ActionPanel>}
+        actions={
+          <ActionPanel>
+            {topicAction}
+            {request}
+          </ActionPanel>
+        }
       />
     </List>
   );
