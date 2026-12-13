@@ -245,3 +245,27 @@ test("topic requests screen both fields and preserve the original excerpt", () =
   assert.throws(() => readingGrammarPayload(text, " "));
   assert.throws(() => readingGrammarPayload(text, "x".repeat(1001)));
 });
+
+test("reading and grammar action panels preserve Return and Command-Return order", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const grammar = await readFile("src/grammar-library.tsx", "utf8");
+  const list = grammar.slice(
+    grammar.indexOf('<List.Section title="Grammar Drafts">'),
+    grammar.indexOf('<List.Section title="Saved Grammar Notes">'),
+  );
+  assert.match(list, /title="Review as New Note"\s+target=\{\s*<EntryForm/);
+  assert.doesNotMatch(list, /<DraftReview/);
+  assert.match(
+    list,
+    /<ActionPanel>\s*<Action.Push\s+title="Open Full Detail"[\s\S]*?\{topicAction\(\)\}\s*\{review\}/,
+  );
+  assert.match(
+    grammar,
+    /<ReturnToSplitView \/>\s*\{topicAction\(pop\)\}\s*\{review\}/,
+  );
+  const reading = await readFile("src/ai/reading-review.tsx", "utf8");
+  assert.match(
+    reading,
+    /title="Speak Original Text"[\s\S]*?<RelatedGrammarAction record=\{record\} \/>\s*<Action\s+title="Continue with AI"/,
+  );
+});

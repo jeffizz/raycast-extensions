@@ -811,12 +811,12 @@ function ReadingResultView({
                   }).catch(report);
                 }}
               />
+              <RelatedGrammarAction record={record} />
               <Action
                 title="Continue with AI"
                 icon={Icon.Message}
                 onAction={openChat}
               />
-              <RelatedGrammarAction record={record} />
               {analysisActions}
               {backToPractice}
               <Action.CopyToClipboard

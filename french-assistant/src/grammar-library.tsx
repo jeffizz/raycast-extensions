@@ -2052,12 +2052,17 @@ export function GenerateReadingGrammar({
       });
     return () => job.abort();
   }, []);
-  const topicAction =
-    topic && !busy && !loadingCache ? (
+  const topicAction = (returnToList?: () => void) =>
+    !busy && !loadingCache ? (
       <Action
         title="Generate Grammar Draft for Topic"
         icon={Icon.Stars}
-        onAction={() => regenerate(undefined, topic)}
+        shortcut={{ modifiers: ["cmd"], key: "return" }}
+        onAction={() => {
+          returnToList?.();
+          if (!topic) return report(Error("Enter a grammar topic first."));
+          return regenerate(undefined, topic);
+        }}
       />
     ) : null;
   const request =
@@ -2103,14 +2108,13 @@ export function GenerateReadingGrammar({
   };
   const noteActions = (id: string) => (
     <ActionPanel>
-      {topicAction}
       <Action.Push
         title="Open Full Detail"
         icon={Icon.Maximize}
         shortcut={grammarDetailShortcut}
         target={<EntryView id={id} changed={refreshNotes} returnToSplitView />}
       />
-
+      {topicAction()}
       <Action.Push
         title="Related Grammar Notes"
         icon={Icon.Link}
@@ -2124,7 +2128,7 @@ export function GenerateReadingGrammar({
     <List
       navigationTitle="Related Grammar"
       filtering={false}
-      searchBarPlaceholder="Enter a grammar topic and press Return to generate a draft…"
+      searchBarPlaceholder="Enter a grammar topic and press ⌘Return to generate a draft…"
       searchText={input}
       onSearchTextChange={setInput}
       isShowingDetail
@@ -2133,7 +2137,7 @@ export function GenerateReadingGrammar({
       isLoading={busy || loadingCache}
       actions={
         <ActionPanel>
-          {topicAction}
+          {topicAction()}
           {request}
         </ActionPanel>
       }
@@ -2142,20 +2146,21 @@ export function GenerateReadingGrammar({
         {drafts?.map((draft, index) => {
           const review = (
             <Action.Push
-              title="Review Grammar Draft"
+              title="Review as New Note"
               target={
-                <DraftReview
+                <EntryForm
                   draft={draft}
                   changed={revalidate}
-                  onSaved={(id) =>
+                  onDraftSaved={(id) => {
                     void store
                       .bindReading(linkKey(draft.title), id)
                       .then(() => {
                         scheduleGrammarBackup();
                         void revalidate();
                       })
-                      .catch(report)
-                  }
+                      .catch(report);
+                    return false;
+                  }}
                 />
               }
             />
@@ -2180,15 +2185,19 @@ export function GenerateReadingGrammar({
               }
               actions={
                 <ActionPanel>
-                  {topicAction}
                   <Action.Push
                     title="Open Full Detail"
                     icon={Icon.Maximize}
                     shortcut={grammarDetailShortcut}
                     target={
-                      <ReadingGrammarDetail draft={draft} review={review} />
+                      <ReadingGrammarDetail
+                        draft={draft}
+                        review={review}
+                        topicAction={topicAction}
+                      />
                     }
                   />
+                  {topicAction()}
                   {review}
                   {visibility.actions}
                   {request}
@@ -2237,7 +2246,7 @@ export function GenerateReadingGrammar({
         description="Analyze the original excerpt separately. The existing reading analysis will not change."
         actions={
           <ActionPanel>
-            {topicAction}
+            {topicAction()}
             {request}
           </ActionPanel>
         }
@@ -2273,12 +2282,15 @@ function readingDraftMarkdown(
 }
 
 function ReadingGrammarDetail({
+  topicAction,
   draft,
   review,
 }: {
   draft: GrammarDraft;
   review: React.ReactNode;
+  topicAction: (returnToList: () => void) => React.ReactNode;
 }) {
+  const { pop } = useNavigation();
   const visibility = useExampleVisibility();
   return (
     <Detail
@@ -2286,8 +2298,9 @@ function ReadingGrammarDetail({
       markdown={readingDraftMarkdown(draft, visibility)}
       actions={
         <ActionPanel>
-          {review}
           <ReturnToSplitView />
+          {topicAction(pop)}
+          {review}
           {visibility.actions}
         </ActionPanel>
       }
