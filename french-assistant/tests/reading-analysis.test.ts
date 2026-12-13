@@ -383,7 +383,9 @@ test("reanalysis updates a single reading and deletion removes only that reading
     );
     assert.deepEqual(await db.chatTurns(source.id), [turn]);
     assert.deepEqual(await db.backupTracking(source.id, "test"), tracking);
-    assert.ok((await db.pendingBackupIds("test")).includes(source.id));
+    assert.ok(
+      (await Array.fromAsync(db.pendingBackupIds("test"))).includes(source.id),
+    );
     assert.equal(
       (await db.page("更新后的译文", "recent", 0, undefined, collection.id))
         .rows[0]?.id,
@@ -435,7 +437,7 @@ test("analysis history migrates the old SQLite file without overwriting the new 
     assert.deepEqual(loaded, saved);
     assert.deepEqual(turns, [turn]);
     assert.deepEqual(await a.backupTracking(saved.id, "test"), tracking);
-    assert.deepEqual(await a.pendingBackupIds("test"), []);
+    assert.deepEqual(await Array.fromAsync(a.pendingBackupIds("test")), []);
     assert.deepEqual((await readdir(root)).sort(), [
       ANALYSIS_HISTORY_FILENAME,
       "reading-history.sqlite",
@@ -1172,3 +1174,56 @@ test(
     }
   },
 );
+
+test("save and restore retain older analyses and scan every pending backup page", async () => {
+  const root = await mkdtemp(join(tmpdir(), "fv-retention-"));
+  try {
+    const db = new ReadingHistory(root);
+    const input = {
+      text: original,
+      analysis,
+      provider: "Test",
+      model: "Fixture",
+    };
+    const oldest = { ...input, id: "oldest", at: "2000-01-01T00:00:00.000Z" };
+    const turn = { id: "turn", question: "Why?", answer: "Because." };
+    await db.restore(oldest, [turn]);
+    await db.saveGrammarDrafts(oldest.id, original, []);
+    await sqlite(
+      join(root, ANALYSIS_HISTORY_FILENAME),
+      `
+      WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<500)
+      INSERT INTO readings SELECT 'row-'||i,'2020-01-01T00:00:00.000Z',excerpt,translation,search,
+      json_set(data,'$.id','row-'||i,'$.at','2020-01-01T00:00:00.000Z') FROM readings,n WHERE id='oldest';`,
+    );
+    const saved = await db.save(input);
+    assert.deepEqual(await db.chatTurns(oldest.id), [turn]);
+    assert.deepEqual((await db.read(oldest.id)).grammarDrafts, []);
+    const older = { ...oldest, id: "older", at: "1999-01-01T00:00:00.000Z" };
+    assert.equal(await db.restore(older, []), true);
+    assert.equal((await db.page("", "oldest", 0)).rows[0].id, older.id);
+    const temp = await db.save({ ...input, temporary: true });
+    const seen = new Set<string>();
+    for await (const id of db.pendingBackupIds("test")) {
+      if (!seen.size)
+        await db.markBackup(id, {
+          destination: "test",
+          etag: '"v1"',
+          digest: "test",
+          chatToken: "",
+        });
+      assert.ok(!seen.has(id));
+      seen.add(id);
+    }
+    assert.equal(seen.size, 503);
+    assert.ok(seen.has(saved.id) && seen.has(older.id) && !seen.has(temp.id));
+    const expiry = Date.parse(temp.at) + 30 * 86400000;
+    await db.pruneTemporary(new Date(expiry - 1));
+    assert.equal((await db.read(temp.id)).temporary, true);
+    await db.pruneTemporary(new Date(expiry));
+    await assert.rejects(db.read(temp.id));
+    assert.equal((await db.read(older.id)).id, older.id);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

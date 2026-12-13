@@ -315,8 +315,13 @@ export async function backupReadings(
   const destination = destinationKey(config);
   const result = { uploaded: 0, unchanged: 0, failed: 0 };
   let ready = false;
-  const ids = only ?? (await db.pendingBackupIds(destination));
-  for (const id of ids) {
+  const ids = only ?? db.pendingBackupIds(destination);
+  let folderFailed = false;
+  for await (const id of ids) {
+    if (folderFailed) {
+      result.failed++;
+      continue;
+    }
     try {
       const tracking = await db.backupTracking(id, destination);
       const name = readingBackupName(id);
@@ -351,8 +356,9 @@ export async function backupReadings(
           await ensureFolder(config);
           ready = true;
         } catch {
-          result.failed = ids.length - result.unchanged;
-          return result;
+          folderFailed = true;
+          result.failed++;
+          continue;
         }
       }
       const response = await requestWebDAV(config, folder + name, {
@@ -382,6 +388,7 @@ export async function backupReadings(
       result.failed++;
     }
   }
+  if (folderFailed) return result;
   if (!only)
     for (const { id } of await db.images.ids()) {
       try {

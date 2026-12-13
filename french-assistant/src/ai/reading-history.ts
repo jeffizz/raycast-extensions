@@ -20,7 +20,7 @@ export type AnalysisCollection = { id: string; name: string };
 export const ANALYSIS_COLLECTION_PAGE = 30;
 const collectionKey = `CASE WHEN json_extract(data,'$.temporary')=1 THEN 'temporary' ELSE coalesce(json_extract(data,'$.collection.id'),'inbox') END`;
 const permanent = "coalesce(json_extract(data,'$.temporary'),0)=0";
-const MAX_HISTORY = 500;
+const BACKUP_PAGE_SIZE = 100;
 type HistoryOrder = "recent" | "oldest";
 export type ReadingRecord = {
   id: string;
@@ -477,8 +477,7 @@ export class ReadingHistory {
         SELECT ${id},${sql(turn.id)},${sql(turn.question)},${sql(turn.answer)} WHERE (SELECT ok FROM imported)=1;`,
         )
         .join("\n")}
-      DELETE FROM readings WHERE id IN (SELECT id FROM readings WHERE ${permanent} ORDER BY at DESC, id DESC LIMIT -1 OFFSET ${MAX_HISTORY});
-      SELECT ok AND EXISTS(SELECT 1 FROM readings WHERE id=${id}) FROM imported;
+      SELECT ok FROM imported;
       COMMIT;`,
       false,
       "list",
@@ -486,23 +485,31 @@ export class ReadingHistory {
     return result.split("\n").at(-1) === "1";
   }
 
-  async pendingBackupIds(destination: string): Promise<string[]> {
+  async *pendingBackupIds(destination: string): AsyncGenerator<string> {
     await this.init();
-    const raw = await sqlite(
-      this.path,
-      `SELECT r.id FROM readings r
+    // Successful uploads leave the pending set, so offsets would skip records.
+    let cursor: { at: string; id: string } | undefined;
+    while (true) {
+      const raw = await sqlite(
+        this.path,
+        `SELECT r.id, r.at FROM readings r
       LEFT JOIN analysis_backup_state b ON b.reading_id=r.id AND b.destination=${sql(destination)}
       WHERE ${permanent} AND (b.reading_id IS NULL OR b.chat_token <>
         coalesce((r.data ->> '$.revision') || ':','') ||
         coalesce((r.data ->> '$.collection.id') || ':' || (r.data ->> '$.collection.name') || ':','') || coalesce(
           (SELECT t.id FROM reading_chat_turns t WHERE t.reading_id=r.id ORDER BY t.seq DESC LIMIT 1), ''
         ))
-      ORDER BY r.at DESC, r.id DESC LIMIT ${MAX_HISTORY};`,
-      true,
-      "json",
-      { maxBytes: 128_000 },
-    );
-    return (JSON.parse(raw || "[]") as { id: string }[]).map(({ id }) => id);
+      ${cursor ? `AND (r.at, r.id) < (${sql(cursor.at)}, ${sql(cursor.id)})` : ""}
+      ORDER BY r.at DESC, r.id DESC LIMIT ${BACKUP_PAGE_SIZE};`,
+        true,
+        "json",
+        { maxBytes: 128_000 },
+      );
+      const rows = JSON.parse(raw || "[]") as { at: string; id: string }[];
+      for (const row of rows) yield row.id;
+      if (rows.length < BACKUP_PAGE_SIZE) return;
+      cursor = rows[rows.length - 1];
+    }
   }
 
   async backupTracking(

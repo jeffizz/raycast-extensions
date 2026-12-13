@@ -124,7 +124,7 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
   Never put readings in the generation cache. Use `analysis-history.sqlite`; snapshot the legacy database
   only if the new path is absent, and never overwrite an already-initialized database.
   Default to all permanent analyses, newest first. Persist the scope and keep the recent collection dropdown bounded.
-  Keep temporary analyses separate and save new analyses to Inbox from the all-history scope.
+  Keep permanent analyses until manual deletion, including after save or restore. Page through all pending backups with a stable cursor. Prune only temporary analyses after 30 days. Keep temporary analyses separate and save new analyses to Inbox from the all-history scope.
   Keep collection review paged in SQLite; do not load all analyses to list excerpts or suggestions.
   Rename custom collections atomically while preserving IDs and backing up the updated membership name.
   Keep one history page and one analysis in Node;
