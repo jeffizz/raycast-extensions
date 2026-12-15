@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { inflateSync } from "node:zlib";
-import { cellImage } from "../../src/verbs/cell-image";
+import {
+  cellImage,
+  cardPalettes,
+  paletteNames,
+} from "../../src/verbs/cell-image";
 
 test("practice cards separate prompts, cache by theme and draw a continuous blank", () => {
   for (const theme of ["light", "dark"] as const) {
@@ -36,5 +40,29 @@ test("practice cards separate prompts, cache by theme and draw a continuous blan
     const line = pixel(240, 171);
     assert.notEqual(line, bg);
     for (let x = 170; x < 310; x++) assert.equal(pixel(x, 171), line);
+  }
+});
+
+test("palettes render distinct cards in both themes without changing feedback", () => {
+  for (const theme of ["light", "dark"] as const) {
+    const input = {
+      verb: "être",
+      prompt: "je",
+      main: "suis",
+      style: "selected",
+      theme,
+    } as const;
+    const images = new Set<string>();
+    for (const scheme of paletteNames) {
+      const palette = cardPalettes[scheme][theme];
+      assert.deepEqual(palette.ok, cardPalettes.Classic[theme].ok);
+      assert.deepEqual(palette.bad, cardPalettes.Classic[theme].bad);
+      const path = cellImage({ ...input, scheme });
+      const bytes = readFileSync(path);
+      images.add(bytes.toString("base64"));
+      assert.equal(path, cellImage({ ...input, scheme }));
+    }
+    assert.equal(images.size, paletteNames.length);
+    assert.equal(cellImage(input), cellImage({ ...input, scheme: "Classic" }));
   }
 });

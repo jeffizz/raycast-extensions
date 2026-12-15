@@ -33,7 +33,7 @@ type Palette = Record<CellStyle, { bg: Rgb; ink: Rgb }> & {
   line: Rgb;
 };
 
-const palettes: Record<Theme, Palette> = {
+const classic: Record<Theme, Palette> = {
   light: {
     plain: { bg: [250, 251, 252], ink: [30, 39, 54] },
     selected: { bg: [226, 239, 255], ink: [24, 87, 180] },
@@ -55,6 +55,94 @@ const palettes: Record<Theme, Palette> = {
     line: [105, 116, 132],
   },
 };
+
+function tone(bg: number, ink: number) {
+  return { bg: rgb(bg), ink: rgb(ink) };
+}
+
+function rgb(hex: number): Rgb {
+  return [hex >> 16, (hex >> 8) & 255, hex & 255];
+}
+
+// Share grading colors so red and green always mean the same thing.
+export const cardPalettes = {
+  Classic: classic,
+  Coast: {
+    light: {
+      ...classic.light,
+      plain: tone(0xeffaf9, 0x123b42),
+      selected: tone(0xb8e9eb, 0x005468),
+      revealed: tone(0xd9eff5, 0x155064),
+      label: rgb(0x345f66),
+      line: rgb(0x89b7bc),
+    },
+    dark: {
+      ...classic.dark,
+      plain: tone(0x203538, 0xe2fbfc),
+      selected: tone(0x115767, 0x98f4ff),
+      revealed: tone(0x25424c, 0xb3e2f0),
+      label: rgb(0xb1d4d7),
+      line: rgb(0x65929a),
+    },
+  },
+  Lavender: {
+    light: {
+      ...classic.light,
+      plain: tone(0xf7f4ff, 0x392957),
+      selected: tone(0xe0d4ff, 0x56239a),
+      revealed: tone(0xeae6fc, 0x45397e),
+      label: rgb(0x61547a),
+      line: rgb(0xb4a7d2),
+    },
+    dark: {
+      ...classic.dark,
+      plain: tone(0x322d42, 0xf5efff),
+      selected: tone(0x513c78, 0xebdcff),
+      revealed: tone(0x3e3859, 0xd4ccff),
+      label: rgb(0xd1c5e9),
+      line: rgb(0x9184af),
+    },
+  },
+  Amber: {
+    light: {
+      ...classic.light,
+      plain: tone(0xfff8e9, 0x453221),
+      selected: tone(0xffdf9b, 0x753c05),
+      revealed: tone(0xf5e8cd, 0x65451b),
+      label: rgb(0x715837),
+      line: rgb(0xcbb28c),
+    },
+    dark: {
+      ...classic.dark,
+      plain: tone(0x383127, 0xfff1d5),
+      selected: tone(0x64441b, 0xffdf96),
+      revealed: tone(0x483e2c, 0xf1dcb8),
+      label: rgb(0xe2cda9),
+      line: rgb(0x9d8560),
+    },
+  },
+  Rose: {
+    light: {
+      ...classic.light,
+      plain: tone(0xfff4fa, 0x47263e),
+      selected: tone(0xf8d3ea, 0x842064),
+      revealed: tone(0xf3e2f1, 0x683961),
+      label: rgb(0x754963),
+      line: rgb(0xd1a1be),
+    },
+    dark: {
+      ...classic.dark,
+      plain: tone(0x3c2a37, 0xffedf7),
+      selected: tone(0x683354, 0xffcfed),
+      revealed: tone(0x50354c, 0xf1cce9),
+      label: rgb(0xe3bfd5),
+      line: rgb(0xa57794),
+    },
+  },
+} satisfies Record<string, Record<Theme, Palette>>;
+
+export type CardPalette = keyof typeof cardPalettes;
+export const paletteNames = Object.keys(cardPalettes) as CardPalette[];
 
 const clipW = 480;
 const clipH = 270;
@@ -98,6 +186,7 @@ export function cellImage({
   style,
   correct,
   theme,
+  scheme = "Classic",
 }: {
   verb: string;
   prompt: string;
@@ -105,13 +194,14 @@ export function cellImage({
   style: CellStyle;
   correct?: string;
   theme: Theme;
+  scheme?: CardPalette;
 }) {
   const file = previewFile(
-    JSON.stringify([theme, style, verb, prompt, main, correct]),
+    JSON.stringify([scheme, theme, style, verb, prompt, main, correct]),
   );
   if (existsSync(file)) return file;
 
-  const palette = palettes[theme];
+  const palette = cardPalettes[scheme][theme];
   const { bg, ink } = palette[style];
   const pixels = new Uint8Array(clipW * clipH * 3);
   fillRect(pixels, clipW, 0, 0, clipW, clipH, bg);

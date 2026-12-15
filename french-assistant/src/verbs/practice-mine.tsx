@@ -7,10 +7,16 @@ import {
   showToast,
   Toast,
 } from "@raycast/api";
-import { usePromise } from "@raycast/utils";
+import { useLocalStorage, usePromise } from "@raycast/utils";
 import { useEffect, useRef, useState, type JSX } from "react";
 import { loadProgress, saveProgress, type Progress } from "./practice-progress";
-import { cellImage, type CellStyle } from "./cell-image";
+import {
+  cellImage,
+  paletteNames,
+  cardPalettes,
+  type CardPalette,
+  type CellStyle,
+} from "./cell-image";
 import { book, hAspire } from "./data";
 import { EditMine } from "./edit-mine";
 import { incrementPractices, loadMine } from "./mine";
@@ -95,6 +101,11 @@ function MinePractice({
   initial: Progress;
   quick?: boolean;
 }) {
+  const { value, setValue: setPalette } = useLocalStorage<CardPalette>(
+    "verb-practice-palette-v1",
+    "Classic",
+  );
+  const scheme = value && paletteNames.includes(value) ? value : "Classic";
   const [layout, setLayout] = useState<Layout>(initial.layout);
   const [page, setPage] = useState(() =>
     pageForVerb(verbs, initial.cursor.verb, initial.layout),
@@ -341,6 +352,28 @@ function MinePractice({
             onAction={() => changePage(page + 1)}
           />
         )}
+        <ActionPanel.Submenu title="Card Colors" icon={Icon.Swatch}>
+          {paletteNames.map((name) => {
+            const accent =
+              cardPalettes[name][environment.appearance].selected.ink;
+            const tintColor =
+              "#" +
+              accent
+                .map((channel) => channel.toString(16).padStart(2, "0"))
+                .join("");
+            return (
+              <Action
+                key={name}
+                title={name}
+                icon={{
+                  source: name === scheme ? Icon.Check : Icon.Circle,
+                  tintColor,
+                }}
+                onAction={() => setPalette(name)}
+              />
+            );
+          })}
+        </ActionPanel.Submenu>
         <ActionPanel.Section title="Choose Practice Mode">
           <Action
             title="Participles"
@@ -403,6 +436,7 @@ function MinePractice({
           style,
           correct,
           theme: environment.appearance,
+          scheme,
         })}
         actions={actions()}
       />
