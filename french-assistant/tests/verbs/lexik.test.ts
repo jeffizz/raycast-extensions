@@ -128,3 +128,17 @@ test("ambiguous forms preserve all available conjugation pages", async () => {
   assert.ok(matches.some((match) => match.infinitive === "être"));
   assert.ok(matches.some((match) => match.infinitive === "suivre"));
 });
+
+test("everyday numbered homographs resolve to full conjugations", async () => {
+  for (const [name, form] of [
+    ["partir", "partons"],
+    ["sortir", "sortons"],
+  ]) {
+    assert.equal(gradeAnswer(book.verbs[name].t[0][3], form), "ok");
+    assert.ok(
+      (await findVerbMatches(book, form, assets)).some(
+        (match) => match.infinitive === name,
+      ),
+    );
+  }
+});

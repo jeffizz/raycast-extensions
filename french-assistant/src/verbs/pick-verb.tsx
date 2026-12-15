@@ -7,7 +7,7 @@ import {
   Toast,
 } from "@raycast/api";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { book, randomVerb } from "./data";
+import { book } from "./data";
 import { EditMine } from "./edit-mine";
 import { searchVerbs } from "./model";
 import {
@@ -31,11 +31,7 @@ export function PickVerb({
   initialQuery?: string;
   initialMatches?: VerbMatch[];
   resolveInflected?: boolean;
-  practiceActions?: (
-    hasMyVerbs: boolean,
-    infinitive?: string,
-    onPop?: () => void,
-  ) => ReactElement;
+  practiceActions?: (onPop?: () => void) => ReactElement;
 }) {
   const [query, setQuery] = useState(initialQuery);
   const [mine, setMine] = useState<string[]>([]);
@@ -194,24 +190,13 @@ export function PickVerb({
   const refreshMine = () => {
     void loadMine().then(setMine).catch(console.error);
   };
-  const practice = (infinitive?: string) =>
-    practiceActions?.(mine.length > 0, infinitive, refreshMine);
+  const practice = () => practiceActions?.(refreshMine);
   const extra = (
     <>
       <Action
         title="Random from My Verbs"
         icon={Icon.Shuffle}
         onAction={openRandomMine}
-      />
-      <Action
-        title="Random Common Verb"
-        icon={Icon.Shuffle}
-        onAction={() => onPick(randomVerb("common"))}
-      />
-      <Action
-        title="Random from All Verbs"
-        icon={Icon.Shuffle}
-        onAction={() => onPick(randomVerb("all"))}
       />
       <Action.Push
         title="Edit My Verbs"
@@ -252,7 +237,7 @@ export function PickVerb({
               accessories={[{ text: `${counts[name] ?? 0} uses` }]}
               actions={
                 <ActionPanel>
-                  {practice(name)}
+                  {practice()}
                   <Action
                     title="Open Conjugation Table"
                     icon={Icon.Book}
@@ -278,7 +263,7 @@ export function PickVerb({
                 }
                 actions={
                   <ActionPanel>
-                    {practice(name)}
+                    {practice()}
                     <Action
                       title="Open Conjugation Table"
                       icon={Icon.Book}
@@ -320,7 +305,7 @@ export function PickVerb({
               subtitle={`Form: ${query.trim()}`}
               actions={
                 <ActionPanel>
-                  {practice(match.infinitive)}
+                  {practice()}
                   <Action
                     title="Open Conjugation Table"
                     icon={Icon.Book}
@@ -346,7 +331,7 @@ export function PickVerb({
             accessories={counts[name] ? [{ text: `${counts[name]} uses` }] : []}
             actions={
               <ActionPanel>
-                {practice(name)}
+                {practice()}
                 <Action
                   title="Open Conjugation Table"
                   icon={Icon.Book}

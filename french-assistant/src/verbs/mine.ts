@@ -1,5 +1,5 @@
 import { LocalStorage } from "@raycast/api";
-import { book } from "./data";
+import { book, canonicalVerb } from "./data";
 import { resolveVerb } from "./model";
 
 const KEY = "verb-tools-my-verbs";
@@ -72,10 +72,16 @@ export async function loadMine() {
   try {
     const names = JSON.parse(raw) as unknown;
     if (!Array.isArray(names)) return [];
-    return names.filter(
-      (name): name is string =>
-        typeof name === "string" && Boolean(book.verbs[name]),
-    );
+    return [
+      ...new Set(
+        names
+          .filter(
+            (name): name is string =>
+              typeof name === "string" && Boolean(book.verbs[name]),
+          )
+          .map(canonicalVerb),
+      ),
+    ];
   } catch {
     return [];
   }
@@ -106,7 +112,8 @@ export function parseMine(text: string) {
   const unknown: string[] = [];
   const seen = new Set<string>();
   for (const token of tokens) {
-    const name = resolveVerb(book, token);
+    const resolved = resolveVerb(book, token);
+    const name = resolved && canonicalVerb(resolved);
     if (!name) {
       unknown.push(token);
       continue;

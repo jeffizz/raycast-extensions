@@ -24,11 +24,7 @@ export function OpenVerb({
 }: {
   fallbackText?: string | null;
   initialInfinitive?: string | null;
-  practiceActions?: (
-    hasMyVerbs: boolean,
-    infinitive?: string,
-    onPop?: () => void,
-  ) => ReactElement;
+  practiceActions?: (onPop?: () => void) => ReactElement;
   resolveInflected?: boolean;
   render: (ctx: {
     infinitive: string;

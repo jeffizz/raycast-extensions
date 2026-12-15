@@ -3,6 +3,9 @@ import { test } from "node:test";
 import { LocalStorage } from "@raycast/api";
 import {
   incrementPractices,
+  loadMine,
+  parseMine,
+  saveMine,
   loadLookupHistory,
   loadRecentPractices,
   loadStats,
@@ -37,4 +40,13 @@ test("practice counts remain compatible and recent order follows checked verbs",
     { name: "pouvoir", count: 2 },
     { name: "aller", count: 1 },
   ]);
+});
+
+test("My Verbs accepts everyday infinitives and deduplicates legacy keys", async () => {
+  assert.deepEqual(parseMine("partir、sortir, partir_2, xyzzy"), {
+    known: ["partir", "sortir"],
+    unknown: ["xyzzy"],
+  });
+  await saveMine(["partir_2", "sortir_1", "sortir"]);
+  assert.deepEqual(await loadMine(), ["partir", "sortir"]);
 });

@@ -60,25 +60,7 @@ export default function PracticeMineCommand() {
     );
   }
   if (verbs === null) return <Grid isLoading />;
-  if (!verbs.length) {
-    return (
-      <Grid>
-        <Grid.EmptyView
-          title="No Saved Verbs"
-          description="Add verbs to practise first."
-          actions={
-            <ActionPanel>
-              <Action.Push
-                title="Edit My Verbs"
-                icon={Icon.Pencil}
-                target={<EditMine onSaved={reload} />}
-              />
-            </ActionPanel>
-          }
-        />
-      </Grid>
-    );
-  }
+  if (!verbs.length) return <EditMine setup onSaved={reload} />;
   return <MinePractice verbs={verbs} />;
 }
 
@@ -415,7 +397,7 @@ function MinePractice({ verbs }: { verbs: string[] }) {
 
   return (
     <Grid
-      navigationTitle={`My Verbs · ${modeName} · ${page + 1}/${pageCount}`}
+      navigationTitle={`Conjugation Practice · ${modeName} · ${page + 1}/${pageCount}`}
       columns={columns}
       aspectRatio="16/9"
       inset={Grid.Inset.Zero}

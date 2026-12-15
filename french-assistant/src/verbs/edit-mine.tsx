@@ -9,13 +9,20 @@ import {
 import { useEffect, useState } from "react";
 import { loadMine, parseMine, saveMine } from "./mine";
 
-export function EditMine({ onSaved }: { onSaved?: () => void }) {
+export function EditMine({
+  onSaved,
+  setup = false,
+}: {
+  onSaved?: () => void;
+  setup?: boolean;
+}) {
   const { pop } = useNavigation();
   const [text, setText] = useState("");
 
   useEffect(() => {
+    if (setup) return;
     void loadMine().then((names) => setText(names.join("\n")));
-  }, []);
+  }, [setup]);
 
   return (
     <Form
@@ -23,9 +30,16 @@ export function EditMine({ onSaved }: { onSaved?: () => void }) {
       actions={
         <ActionPanel>
           <Action.SubmitForm
-            title="Save"
+            title={setup ? "Save and Start Practice" : "Save"}
             onSubmit={async () => {
               const { known, unknown } = parseMine(text);
+              if (setup && !known.length) {
+                await showToast({
+                  style: Toast.Style.Failure,
+                  title: "Enter at Least One Recognized Infinitive",
+                });
+                return;
+              }
               await saveMine(known);
               await showToast({
                 style: unknown.length
@@ -33,11 +47,11 @@ export function EditMine({ onSaved }: { onSaved?: () => void }) {
                   : Toast.Style.Success,
                 title: `Saved ${known.length} verbs`,
                 message: unknown.length
-                  ? `Not in the lexicon: ${unknown.slice(0, 6).join("、")}`
-                  : "Common and all verbs remain available.",
+                  ? `Unrecognized infinitives: ${unknown.slice(0, 6).join("、")}`
+                  : undefined,
               });
               onSaved?.();
-              pop();
+              if (!setup) pop();
             }}
           />
         </ActionPanel>
@@ -52,7 +66,7 @@ export function EditMine({ onSaved }: { onSaved?: () => void }) {
       />
       <Form.Description
         title="Instructions"
-        text="Enter one infinitive per line or separate them with commas. Random from My Verbs uses only this list."
+        text="Enter one infinitive per line or separate them with commas. Conjugation Practice uses only this list."
       />
     </Form>
   );
