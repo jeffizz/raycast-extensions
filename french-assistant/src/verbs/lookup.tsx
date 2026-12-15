@@ -25,6 +25,7 @@ function practiceActions(onPop?: () => void) {
     <Action.Push
       title="Conjugation Practice"
       icon={Icon.Play}
+      shortcut={{ modifiers: ["cmd"], key: "return" }}
       target={<PracticeMine />}
       onPop={onPop}
     />

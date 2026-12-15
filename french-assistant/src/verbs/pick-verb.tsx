@@ -206,6 +206,20 @@ export function PickVerb({
     </>
   );
 
+  function verbActions(name: string, matchedCells?: MatchedCell[]) {
+    return (
+      <ActionPanel>
+        <Action
+          title="Open Conjugation Table"
+          icon={Icon.Book}
+          onAction={() => onPick(name, matchedCells)}
+        />
+        {practice()}
+        {extra}
+      </ActionPanel>
+    );
+  }
+
   return (
     <List
       filtering={false}
@@ -235,17 +249,7 @@ export function PickVerb({
               id={`recent-${name}`}
               title={name}
               accessories={[{ text: `${counts[name] ?? 0} uses` }]}
-              actions={
-                <ActionPanel>
-                  {practice()}
-                  <Action
-                    title="Open Conjugation Table"
-                    icon={Icon.Book}
-                    onAction={() => onPick(name)}
-                  />
-                  {extra}
-                </ActionPanel>
-              }
+              actions={verbActions(name)}
             />
           ))}
         </List.Section>
@@ -261,17 +265,7 @@ export function PickVerb({
                 accessories={
                   counts[name] ? [{ text: `${counts[name]} uses` }] : []
                 }
-                actions={
-                  <ActionPanel>
-                    {practice()}
-                    <Action
-                      title="Open Conjugation Table"
-                      icon={Icon.Book}
-                      onAction={() => onPick(name)}
-                    />
-                    {extra}
-                  </ActionPanel>
-                }
+                actions={verbActions(name)}
               />
             ))
           ) : (
@@ -303,19 +297,7 @@ export function PickVerb({
               id={`form-${match.infinitive}`}
               title={match.infinitive}
               subtitle={`Form: ${query.trim()}`}
-              actions={
-                <ActionPanel>
-                  {practice()}
-                  <Action
-                    title="Open Conjugation Table"
-                    icon={Icon.Book}
-                    onAction={() =>
-                      onPick(match.infinitive, match.matchedCells)
-                    }
-                  />
-                  {extra}
-                </ActionPanel>
-              }
+              actions={verbActions(match.infinitive, match.matchedCells)}
             />
           ))}
         </List.Section>
@@ -329,17 +311,7 @@ export function PickVerb({
             id={showInitial ? `common-${name}` : `match-${name}`}
             title={name}
             accessories={counts[name] ? [{ text: `${counts[name]} uses` }] : []}
-            actions={
-              <ActionPanel>
-                {practice()}
-                <Action
-                  title="Open Conjugation Table"
-                  icon={Icon.Book}
-                  onAction={() => onPick(name)}
-                />
-                {extra}
-              </ActionPanel>
-            }
+            actions={verbActions(name)}
           />
         ))}
       </List.Section>

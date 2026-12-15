@@ -11,7 +11,7 @@ Keep the French Basics view and the two noun commands independent of the persona
 
 ## Verb tools
 
-Keep Verb Conjugation and its practice views independent of the personal vocabulary database and WebDAV. Only initial lookup can read selection, then a bounded clipboard snippet for local lookup. Launch Conjugation Practice only with My Verbs, opening setup first when empty. Launch practice from lookup Actions without reading selection or the clipboard again. Use read-only, cancellable SQLite queries for inflected forms and bound temporary grid previews. Preserve alternate forms and practice grading. Use shared pronunciation only on explicit actions; never send practice answers or invoke translation.
+Keep Verb Conjugation and its practice views independent of the personal vocabulary database and WebDAV. Only initial lookup can read selection, then a bounded clipboard snippet for local lookup. On verb rows, Return opens the conjugation table and Command-Return opens Conjugation Practice. Launch Conjugation Practice only with My Verbs, opening setup first when empty. Launch practice from lookup Actions without reading selection or the clipboard again. Use read-only, cancellable SQLite queries for inflected forms and bound temporary grid previews. Preserve alternate forms and practice grading. Use shared pronunciation only on explicit actions; never send practice answers or invoke translation.
 
 ## Working agreement
 
