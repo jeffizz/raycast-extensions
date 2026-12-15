@@ -64,3 +64,37 @@ export function gridRows(
       )
     : verbs.map((verb) => slotsForVerb(verb, mode));
 }
+
+export const quickModes = [0, 1, 2, 3, 4, 5] as const;
+export function quickRows(verb: string): Slot[][] {
+  return ROWS.map((_, row) => quickModes.map((mode) => ({ verb, mode, row })));
+}
+
+export function quickCursor(
+  verb: string,
+  matches: readonly { tense: number; person: number }[],
+) {
+  const slots = quickRows(verb).flat();
+  for (const match of matches) {
+    const found = slots.find(
+      (slot) =>
+        slot.mode === match.tense &&
+        slot.row === match.person &&
+        expected(slot),
+    );
+    if (found) return found;
+  }
+  return slots.find((slot) => expected(slot)) ?? slots[0];
+}
+
+export function clearEntries(
+  entries: Record<string, string>,
+  scope: Slot[] | Mode,
+) {
+  const ids = Array.isArray(scope) ? new Set(scope.map(slotId)) : null;
+  return Object.fromEntries(
+    Object.entries(entries).filter(([id]) =>
+      ids ? !ids.has(id) : JSON.parse(id)[1] !== scope,
+    ),
+  );
+}

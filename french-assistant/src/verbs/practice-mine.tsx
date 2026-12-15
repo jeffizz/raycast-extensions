@@ -4,11 +4,12 @@ import {
   environment,
   Grid,
   Icon,
-  LocalStorage,
   showToast,
   Toast,
 } from "@raycast/api";
+import { useLocalStorage, usePromise } from "@raycast/utils";
 import { useEffect, useRef, useState, type JSX } from "react";
+import { loadProgress, saveProgress, type Progress } from "./practice-progress";
 import { cellImage, type CellStyle } from "./cell-image";
 import { book, hAspire } from "./data";
 import { EditMine } from "./edit-mine";
@@ -17,6 +18,10 @@ import { gradeAnswer, ROWS, showForms, speechLines, TENSES } from "./model";
 import { playSpeech } from "./speech";
 import {
   expected,
+  clearEntries,
+  quickRows,
+  quickCursor,
+  quickModes,
   firstSlot,
   gridRows,
   pageForVerb,
@@ -29,23 +34,13 @@ import {
   type Slot,
 } from "./practice-mine-model";
 
+async function loadSession() {
+  const verbs = await loadMine();
+  return verbs.length ? { verbs, initial: await loadProgress(verbs) } : null;
+}
+
 export default function PracticeMineCommand() {
-  const [verbs, setVerbs] = useState<string[] | null>(null);
-  const [error, setError] = useState(false);
-
-  function reload() {
-    void loadMine()
-      .then((names) => {
-        setError(false);
-        setVerbs([...new Set(names)]);
-      })
-      .catch(() => setError(true));
-  }
-
-  useEffect(() => {
-    reload();
-  }, []);
-
+  const { data, error, revalidate: reload } = usePromise(loadSession);
   if (error) {
     return (
       <Grid>
@@ -60,76 +55,102 @@ export default function PracticeMineCommand() {
       </Grid>
     );
   }
-  if (verbs === null) return <Grid isLoading />;
-  if (!verbs.length) return <EditMine setup onSaved={reload} />;
-  return <MinePractice verbs={verbs} />;
+  if (data === undefined) return <Grid isLoading />;
+  if (!data) return <EditMine setup onSaved={reload} />;
+  return <MinePractice {...data} />;
 }
 
-function MinePractice({ verbs }: { verbs: string[] }) {
-  const [mode, setMode] = useState<Mode>(0);
-  const [layout, setLayout] = useState<Layout>("tenses");
-  const [page, setPage] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
-  // Store the answer that was checked, so changing one cell only clears that cell's result.
-  const [checked, setChecked] = useState<Record<string, string>>({});
-  const [showAll, setShowAll] = useState(false);
-  const [cursor, setCursor] = useState<Slot>(() =>
-    firstSlot(pageOf(verbs, 0, "tenses"), 0),
+export function QuickPracticeAction({
+  verb,
+  matches = [],
+}: {
+  verb: string;
+  matches?: readonly { tense: number; person: number }[];
+}) {
+  return (
+    <Action.Push
+      title={`Practice ${verb} Across Tenses`}
+      icon={Icon.Play}
+      shortcut={{ modifiers: ["cmd", "shift"], key: "return" }}
+      target={
+        <MinePractice
+          quick
+          verbs={[verb]}
+          initial={{
+            cursor: quickCursor(verb, matches),
+            layout: "tenses",
+            answers: {},
+            checked: {},
+            showAll: false,
+          }}
+        />
+      }
+    />
   );
-  const [searchText, setSearchText] = useState("");
+}
+
+function MinePractice({
+  verbs,
+  initial,
+  quick = false,
+}: {
+  verbs: string[];
+  initial: Progress;
+  quick?: boolean;
+}) {
+  const { value: theme, setValue: setTheme } = useLocalStorage<
+    "auto" | "light" | "dark"
+  >("verb-practice-card-theme", "auto");
+
+  const [layout, setLayout] = useState<Layout>(initial.layout);
+  const [page, setPage] = useState(() =>
+    pageForVerb(verbs, initial.cursor.verb, initial.layout),
+  );
+  const [answers, setAnswers] = useState(initial.answers);
+  const [checked, setChecked] = useState(initial.checked);
+  const [showAll, setShowAll] = useState(initial.showAll);
+  const [cursor, setCursor] = useState(initial.cursor);
+  const [searchText, setSearchText] = useState(
+    () => initial.answers[slotId(initial.cursor)] ?? "",
+  );
   const answersRef = useRef(answers);
   const cursorRef = useRef(cursor);
   const echo = useRef<string | null>(null);
-  const lock = useRef(false);
+  const lock = useRef(true);
   const lockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const layoutChanged = useRef(false);
+
   const pageCount = Math.ceil(verbs.length / pageSize(layout));
   const pageVerbs = pageOf(verbs, page, layout);
+  const mode = cursor.mode;
+  const pageSlots = quick
+    ? quickModes.flatMap((m) => slotsForVerb(verbs[0], m))
+    : pageVerbs.flatMap((verb) => slotsForVerb(verb, mode));
   const rowCount = mode === "parts" ? 2 : ROWS.length;
   const modeName = mode === "parts" ? "Participles" : TENSES[mode].zh;
 
   useEffect(() => {
-    let active = true;
-    void LocalStorage.getItem<string>("verb-tools-practice-mine-layout")
-      .then((saved) => {
-        if (
-          active &&
-          !layoutChanged.current &&
-          (saved === "persons" || saved === "tenses")
-        ) {
-          brieflyLockSelection();
-          setPage(pageForVerb(verbs, cursorRef.current.verb, saved));
-          setLayout(saved);
-        }
-      })
-      .catch(() => {
-        if (active)
-          void showToast({
-            style: Toast.Style.Failure,
-            title: "Could Not Load Layout; Using Default",
-          });
-      });
+    brieflyLockSelection();
     return () => {
-      active = false;
       if (lockTimer.current) clearTimeout(lockTimer.current);
     };
   }, []);
 
+  useEffect(() => {
+    if (quick) return;
+    void saveProgress({ cursor, layout, answers, checked, showAll }).catch(() =>
+      showToast({
+        style: Toast.Style.Failure,
+        title: "Could Not Save Practice Progress",
+      }),
+    );
+  }, [quick, cursor, layout, answers, checked, showAll]);
+
   function toggleLayout() {
-    layoutChanged.current = true;
     const next = layout === "tenses" ? "persons" : "tenses";
     // Keep the selected verb and its input visible after changing page size.
     setPage(pageForVerb(verbs, cursorRef.current.verb, next));
     brieflyLockSelection();
     setLayout(next);
-    void LocalStorage.setItem("verb-tools-practice-mine-layout", next).catch(
-      () => {
-        void showToast({
-          style: Toast.Style.Failure,
-          title: "Could Not Save Layout",
-        });
-      },
-    );
   }
 
   function brieflyLockSelection() {
@@ -152,9 +173,7 @@ function MinePractice({ verbs }: { verbs: string[] }) {
   function onSelectionChange(id: string | null) {
     if (!id || lock.current) return;
     // Only accept IDs belonging to the currently displayed page and mode.
-    const slot = pageVerbs
-      .flatMap((verb) => slotsForVerb(verb, mode))
-      .find((item) => slotId(item) === id);
+    const slot = pageSlots.find((item) => slotId(item) === id);
     if (slot && id !== slotId(cursorRef.current)) select(slot);
   }
 
@@ -168,7 +187,9 @@ function MinePractice({ verbs }: { verbs: string[] }) {
     if (!expected(slot)) return;
     brieflyLockSelection();
     const id = slotId(slot);
-    const next = { ...answersRef.current, [id]: value };
+    const next = { ...answersRef.current };
+    if (value) next[id] = value;
+    else delete next[id];
     answersRef.current = next;
     setAnswers(next);
     setSearchText(value);
@@ -181,7 +202,6 @@ function MinePractice({ verbs }: { verbs: string[] }) {
   }
 
   function changeMode(next: Mode) {
-    setMode(next);
     select(firstSlot(pageVerbs, next));
   }
 
@@ -193,9 +213,7 @@ function MinePractice({ verbs }: { verbs: string[] }) {
 
   function moveNext() {
     // Walk each verb's persons in order, skipping unavailable conjugations.
-    const slots = pageVerbs
-      .flatMap((verb) => slotsForVerb(verb, mode))
-      .filter((slot) => expected(slot));
+    const slots = pageSlots.filter((slot) => expected(slot));
     if (!slots.length) return;
     const index = slots.findIndex(
       (slot) => slotId(slot) === slotId(cursorRef.current),
@@ -204,8 +222,7 @@ function MinePractice({ verbs }: { verbs: string[] }) {
   }
 
   async function check() {
-    const slots = pageVerbs.flatMap((verb) => slotsForVerb(verb, mode));
-    const filled = slots.filter(
+    const filled = pageSlots.filter(
       (slot) =>
         expected(slot) && (answersRef.current[slotId(slot)] ?? "").trim(),
     );
@@ -234,7 +251,7 @@ function MinePractice({ verbs }: { verbs: string[] }) {
         style: bad ? Toast.Style.Failure : Toast.Style.Success,
         title: `Filled: ${filled.length}, correct: ${ok}, incorrect: ${bad}`,
         message: bad
-          ? "Correct spellings are shown in red."
+          ? "Correct spellings are shown in green."
           : "All filled cells are correct.",
       });
     } catch {
@@ -246,20 +263,12 @@ function MinePractice({ verbs }: { verbs: string[] }) {
     }
   }
 
-  function clearPage() {
-    const ids = new Set(
-      pageVerbs.flatMap((verb) => slotsForVerb(verb, mode)).map(slotId),
-    );
-    const remaining = Object.fromEntries(
-      Object.entries(answersRef.current).filter(([id]) => !ids.has(id)),
-    );
-    answersRef.current = remaining;
-    setAnswers(remaining);
-    setChecked((current) =>
-      Object.fromEntries(
-        Object.entries(current).filter(([id]) => !ids.has(id)),
-      ),
-    );
+  function clearPage(allPages = false) {
+    const scope = allPages ? mode : pageSlots;
+    answersRef.current = clearEntries(answersRef.current, scope);
+    setAnswers(answersRef.current);
+    setChecked((current) => clearEntries(current, scope));
+    setShowAll(false);
     select(cursorRef.current);
   }
 
@@ -302,19 +311,29 @@ function MinePractice({ verbs }: { verbs: string[] }) {
           shortcut={{ modifiers: ["cmd", "shift"], key: "h" }}
           onAction={() => setShowAll((current) => !current)}
         />
-        <Action
-          title={
-            layout === "tenses" ? "Use Person Columns" : "Use Verb Columns"
-          }
-          icon={Icon.AppWindowGrid2x2}
-          onAction={toggleLayout}
-        />
+        {!quick && (
+          <Action
+            title={
+              layout === "tenses" ? "Use Person Columns" : "Use Verb Columns"
+            }
+            icon={Icon.AppWindowGrid2x2}
+            onAction={toggleLayout}
+          />
+        )}
         <Action
           title="Clear Current Page"
           icon={Icon.Trash}
           shortcut={{ modifiers: ["cmd", "shift"], key: "delete" }}
-          onAction={clearPage}
+          onAction={() => clearPage()}
         />
+        {!quick && (
+          <Action
+            title={`Clear All Pages · ${modeName}`}
+            icon={Icon.Trash}
+            style={Action.Style.Destructive}
+            onAction={() => clearPage(true)}
+          />
+        )}
         {page > 0 && (
           <Action
             title="Previous Page"
@@ -331,24 +350,42 @@ function MinePractice({ verbs }: { verbs: string[] }) {
             onAction={() => changePage(page + 1)}
           />
         )}
-        <ActionPanel.Section title="Choose Practice Mode">
-          <Action
-            title="Participles"
-            shortcut={{ modifiers: ["cmd"], key: "0" }}
-            onAction={() => changeMode("parts")}
-          />
-          {TENSES.map((tense, index) => (
+        <ActionPanel.Submenu title="Card Appearance" icon={Icon.Brush}>
+          {(["auto", "light", "dark"] as const).map((option) => (
             <Action
-              key={tense.fr}
-              title={tense.zh}
-              shortcut={{
-                modifiers: ["cmd"],
-                key: String(index + 1) as "1" | "2" | "3" | "4" | "5" | "6",
-              }}
-              onAction={() => changeMode(index as Mode)}
+              key={option}
+              title={
+                option === "auto"
+                  ? "Follow Raycast"
+                  : option === "dark"
+                    ? "Dark"
+                    : "Light"
+              }
+              icon={theme === option ? Icon.Check : undefined}
+              onAction={() => setTheme(option)}
             />
           ))}
-        </ActionPanel.Section>
+        </ActionPanel.Submenu>
+        {!quick && (
+          <ActionPanel.Section title="Choose Practice Mode">
+            <Action
+              title="Participles"
+              shortcut={{ modifiers: ["cmd"], key: "0" }}
+              onAction={() => changeMode("parts")}
+            />
+            {TENSES.map((tense, index) => (
+              <Action
+                key={tense.fr}
+                title={tense.zh}
+                shortcut={{
+                  modifiers: ["cmd"],
+                  key: String(index + 1) as "1" | "2" | "3" | "4" | "5" | "6",
+                }}
+                onAction={() => changeMode(index as Mode)}
+              />
+            ))}
+          </ActionPanel.Section>
+        )}
       </ActionPanel>
     );
   }
@@ -387,20 +424,32 @@ function MinePractice({ verbs }: { verbs: string[] }) {
         key={id}
         id={id}
         content={cellImage({
-          verb: slot.verb,
+          verb:
+            quick && slot.mode !== "parts"
+              ? ["Present", "Imperf.", "Future", "Cond.", "Subj.", "Imper."][
+                  slot.mode
+                ]
+              : slot.verb,
           prompt,
           main,
           style,
           correct,
-          theme: environment.theme,
+          theme:
+            theme === "light" || theme === "dark"
+              ? theme
+              : environment.appearance,
         })}
         actions={actions()}
       />
     );
   }
 
-  const rows = gridRows(pageVerbs, mode, layout);
-  const columns = layout === "tenses" ? pageVerbs.length : rowCount;
+  const rows = quick ? quickRows(verbs[0]) : gridRows(pageVerbs, mode, layout);
+  const columns = quick
+    ? quickModes.length
+    : layout === "tenses"
+      ? pageVerbs.length
+      : rowCount;
   const cursorLabel =
     mode === "parts"
       ? cursor.row === 0
@@ -410,7 +459,11 @@ function MinePractice({ verbs }: { verbs: string[] }) {
 
   return (
     <Grid
-      navigationTitle={`Conjugation Practice · ${modeName} · ${page + 1}/${pageCount}`}
+      navigationTitle={
+        quick
+          ? `${cursor.verb} · ${modeName}`
+          : `Conjugation Practice · ${modeName} · ${page + 1}/${pageCount}`
+      }
       columns={columns}
       aspectRatio="16/9"
       inset={Grid.Inset.Zero}
@@ -420,7 +473,7 @@ function MinePractice({ verbs }: { verbs: string[] }) {
       onSearchTextChange={onSearch}
       onSelectionChange={onSelectionChange}
       selectedItemId={slotId(cursor)}
-      searchBarPlaceholder={`${cursor.verb} · ${cursorLabel} · Return: next cell · ⌘↩: check`}
+      searchBarPlaceholder={`${cursor.verb} · ${quick ? modeName + " · " : ""}${cursorLabel} · Return: next cell · ⌘↩: check`}
     >
       {rows.map((row, index) => (
         <Grid.Section

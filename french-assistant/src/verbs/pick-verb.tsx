@@ -1,3 +1,4 @@
+import { QuickPracticeAction } from "./practice-mine";
 import {
   Action,
   ActionPanel,
@@ -215,6 +216,7 @@ export function PickVerb({
           onAction={() => onPick(name, matchedCells)}
         />
         {practice()}
+        <QuickPracticeAction verb={name} matches={matchedCells} />
         {extra}
       </ActionPanel>
     );

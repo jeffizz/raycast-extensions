@@ -18,7 +18,7 @@ import { addMine, removeMine } from "./mine";
 import { report } from "../runtime";
 import { OpenVerb, type MatchedCell } from "./open-verb";
 import { playSpeech } from "./speech";
-import PracticeMine from "./practice-mine";
+import PracticeMine, { QuickPracticeAction } from "./practice-mine";
 
 function practiceActions(onPop?: () => void) {
   return (
@@ -76,6 +76,7 @@ function LookupView({
       actions={
         <ActionPanel>
           {practiceActions()}
+          <QuickPracticeAction verb={infinitive} matches={matchedCells} />
           {lines.map((line) => (
             <Action
               key={line.id}
