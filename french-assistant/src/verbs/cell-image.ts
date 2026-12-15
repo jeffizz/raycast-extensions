@@ -25,42 +25,39 @@ function glyph(ch: string) {
   return decoded;
 }
 
-export type CellStyle =
-  "plain" | "selected" | "bad" | "ok" | "header" | "headerOn" | "na";
-
-const BG: Record<CellStyle, [number, number, number]> = {
-  plain: [226, 232, 238],
-  selected: [31, 75, 69],
-  bad: [248, 228, 224],
-  ok: [226, 238, 231],
-  header: [232, 239, 237],
-  headerOn: [31, 75, 69],
-  na: [236, 232, 226],
-};
-
-const FG: Record<CellStyle, [number, number, number]> = {
-  plain: [28, 25, 21],
-  selected: [247, 244, 237],
-  bad: [122, 42, 36],
-  ok: [31, 75, 69],
-  header: [31, 75, 69],
-  headerOn: [247, 244, 237],
-  na: [150, 146, 138],
-};
-
 type Rgb = [number, number, number];
-
-export type BoardSlot = {
-  main: string;
-  label: string;
-  correct?: string;
-  style: CellStyle;
+export type CellStyle = "plain" | "selected" | "bad" | "ok" | "revealed" | "na";
+type Theme = "light" | "dark";
+type Palette = Record<CellStyle, { bg: Rgb; ink: Rgb }> & {
+  label: Rgb;
+  line: Rgb;
 };
 
-const BOARD_W = 1280;
-const BOARD_H = 720;
-let clipW = BOARD_W;
-let clipH = BOARD_H;
+const palettes: Record<Theme, Palette> = {
+  light: {
+    plain: { bg: [250, 251, 252], ink: [30, 39, 54] },
+    selected: { bg: [226, 239, 255], ink: [24, 87, 180] },
+    ok: { bg: [231, 247, 239], ink: [13, 112, 74] },
+    bad: { bg: [255, 239, 237], ink: [183, 48, 56] },
+    revealed: { bg: [235, 241, 249], ink: [39, 67, 101] },
+    na: { bg: [242, 243, 245], ink: [165, 172, 182] },
+    label: [81, 93, 111],
+    line: [188, 198, 211],
+  },
+  dark: {
+    plain: { bg: [47, 50, 56], ink: [242, 245, 250] },
+    selected: { bg: [36, 62, 96], ink: [153, 203, 255] },
+    ok: { bg: [30, 63, 52], ink: [128, 230, 181] },
+    bad: { bg: [74, 43, 48], ink: [255, 154, 154] },
+    revealed: { bg: [43, 55, 72], ink: [211, 226, 248] },
+    na: { bg: [37, 39, 44], ink: [133, 141, 154] },
+    label: [192, 201, 214],
+    line: [105, 116, 132],
+  },
+};
+
+const clipW = 480;
+const clipH = 270;
 
 const MAX_PREVIEW_FILES = 256;
 let previewDirectory: string | undefined;
@@ -94,99 +91,53 @@ function previewFile(key: string) {
   return file;
 }
 
-export function cellImage(
-  main: string,
-  label: string,
-  style: CellStyle,
-  correct?: string,
-) {
-  const key = `cell5\n${style}\n${main}\n${label}\n${correct ?? ""}`;
-  const file = previewFile(key);
-  if (!existsSync(file)) {
-    clipW = 480;
-    clipH = 270;
-    const pixels = new Uint8Array(clipW * clipH * 3);
-    fillRect(pixels, clipW, 0, 0, clipW, clipH, BG[style]);
-    paintCell(
-      pixels,
-      { main, label, correct, style },
-      0,
-      0,
-      clipW,
-      clipH,
-      false,
-    );
-    writeFileSync(file, png(clipW, clipH, pixels));
-  }
-  return file;
-}
-
-export function boardImage(rows: (BoardSlot | null)[][]) {
-  const key = `board\n${JSON.stringify(rows)}`;
-  const file = previewFile(key);
-  if (!existsSync(file)) writeFileSync(file, renderBoard(rows));
-  return file;
-}
-
-function renderBoard(rows: (BoardSlot | null)[][]) {
-  clipW = BOARD_W;
-  clipH = BOARD_H;
-  const pixels = new Uint8Array(BOARD_W * BOARD_H * 3);
-  fillRect(pixels, BOARD_W, 0, 0, BOARD_W, BOARD_H, [206, 216, 220]);
-  const margin = 10;
-  const gap = 6;
-  const cols = 6;
-  const rowCount = Math.max(1, rows.length);
-  const colW = Math.floor((BOARD_W - margin * 2 - gap * (cols - 1)) / cols);
-  const rowH = Math.floor(
-    (BOARD_H - margin * 2 - gap * (rowCount - 1)) / rowCount,
+export function cellImage({
+  verb,
+  prompt,
+  main,
+  style,
+  correct,
+  theme,
+}: {
+  verb: string;
+  prompt: string;
+  main: string;
+  style: CellStyle;
+  correct?: string;
+  theme: Theme;
+}) {
+  const file = previewFile(
+    JSON.stringify([theme, style, verb, prompt, main, correct]),
   );
-  rows.forEach((row, rowIndex) => {
-    row.forEach((slot, colIndex) => {
-      if (!slot) return;
-      const x = margin + colIndex * (colW + gap);
-      const y = margin + rowIndex * (rowH + gap);
-      paintCell(pixels, slot, x, y, colW, rowH, true);
-    });
-  });
-  return png(BOARD_W, BOARD_H, pixels);
-}
+  if (existsSync(file)) return file;
 
-function paintCell(
-  pixels: Uint8Array,
-  slot: BoardSlot,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  rounded: boolean,
-) {
-  if (rounded) fillRound(pixels, x, y, w, h, 14, BG[slot.style]);
-  const gap = Math.max(3, Math.round(h * 0.03));
-  const labelH = slot.label ? Math.round(h * 0.13) : 0;
-  const answerH = Math.round(h * 0.26);
-  const correctH = slot.correct ? Math.round(h * 0.26) : 0;
-  const block =
-    labelH + (labelH ? gap : 0) + answerH + (correctH ? gap + correctH : 0);
-  let top = y + Math.max(gap, Math.round((h - block) / 2));
-  const labelColor: Rgb =
-    slot.style === "selected" ? [214, 226, 220] : [118, 126, 122];
-  const mainColor: Rgb = slot.style === "selected" ? FG.selected : [24, 24, 24];
-  if (slot.label) {
-    drawFitted(pixels, slot.label, x, w, top, labelH, labelColor);
-    top += labelH + gap;
+  const palette = palettes[theme];
+  const { bg, ink } = palette[style];
+  const pixels = new Uint8Array(clipW * clipH * 3);
+  fillRect(pixels, clipW, 0, 0, clipW, clipH, bg);
+
+  // Reserve space for the person and shrink long infinitives independently.
+  const label = style === "selected" || style === "na" ? ink : palette.label;
+  const promptWidth = Math.min(
+    190,
+    Math.ceil((textWidth(prompt) * 50) / textHeight(prompt)) + 8,
+  );
+  const right = clipW - 32 - promptWidth;
+  drawFitted(pixels, verb, 32, right - 48, 30, 50, label, "left");
+  drawFitted(pixels, prompt, right, promptWidth, 30, 50, label, "right");
+
+  if (correct) {
+    drawFitted(pixels, main, 22, 436, 88, 67, ink);
+    drawFitted(pixels, correct, 22, 436, 161, 77, palette.ok.ink);
+  } else if (main) {
+    drawFitted(pixels, main, 22, 436, 114, 88, ink);
+  } else {
+    const width = style === "na" ? 48 : 160;
+    const line = style === "plain" ? palette.line : ink;
+    fillRound(pixels, (clipW - width) / 2, 169, width, 5, 2, line);
   }
-  drawFitted(pixels, slot.main, x, w, top, answerH, mainColor);
-  if (slot.correct)
-    drawFitted(
-      pixels,
-      slot.correct,
-      x,
-      w,
-      top + answerH + gap,
-      correctH,
-      [186, 28, 36],
-    );
+  writeFileSync(file, png(clipW, clipH, pixels));
+  return file;
 }
 
 function drawFitted(
@@ -197,6 +148,7 @@ function drawFitted(
   top: number,
   destH: number,
   color: Rgb,
+  align: "left" | "center" | "right" = "center",
 ) {
   const srcH = textHeight(text);
   if (!text || !srcH) return;
@@ -207,7 +159,8 @@ function drawFitted(
     scale *= maxW / width;
     width = maxW;
   }
-  let x = boxX + Math.max(4, Math.round((boxW - width) / 2));
+  const offset = align === "left" ? 0 : align === "right" ? 1 : 0.5;
+  let x = boxX + 4 + Math.round((maxW - width) * offset);
   for (const ch of text) {
     const drawn = glyph(ch);
     if (!drawn) {

@@ -1,6 +1,7 @@
 import {
   Action,
   ActionPanel,
+  environment,
   Grid,
   Icon,
   LocalStorage,
@@ -8,7 +9,7 @@ import {
   Toast,
 } from "@raycast/api";
 import { useEffect, useRef, useState, type JSX } from "react";
-import { cellImage, type BoardSlot } from "./cell-image";
+import { cellImage, type CellStyle } from "./cell-image";
 import { book, hAspire } from "./data";
 import { EditMine } from "./edit-mine";
 import { incrementPractices, loadMine } from "./mine";
@@ -358,16 +359,21 @@ function MinePractice({ verbs }: { verbs: string[] }) {
     const raw = (answers[id] ?? "").replace(/\s+/g, " ").trim();
     const grade =
       checked[id] === answers[id] ? gradeAnswer(forms, raw) : "empty";
-    const label = `${slot.verb} ${mode === "parts" ? (slot.row === 0 ? "Past Participle" : "Present Participle") : ROWS[slot.row].label}`;
-    let main = raw || "____";
+    const prompt =
+      mode === "parts"
+        ? slot.row === 0
+          ? "Past"
+          : "Present"
+        : ROWS[slot.row].label;
+    let main = raw;
     let correct: string | undefined;
-    let style: BoardSlot["style"] = "plain";
+    let style: CellStyle = "plain";
     if (!forms) {
       main = "";
       style = "na";
     } else if (showAll) {
       main = showForms(forms);
-      style = id === slotId(cursor) ? "selected" : "header";
+      style = id === slotId(cursor) ? "selected" : "revealed";
     } else if (grade === "bad") {
       correct = showForms(forms);
       style = "bad";
@@ -380,7 +386,14 @@ function MinePractice({ verbs }: { verbs: string[] }) {
       <Grid.Item
         key={id}
         id={id}
-        content={cellImage(main, label, style, correct)}
+        content={cellImage({
+          verb: slot.verb,
+          prompt,
+          main,
+          style,
+          correct,
+          theme: environment.theme,
+        })}
         actions={actions()}
       />
     );
