@@ -13,6 +13,13 @@ import { loadProgress, saveProgress, type Progress } from "./practice-progress";
 import {
   cellImage,
   paletteNames,
+  labelOptions,
+  cellPositions,
+  repeatLabels,
+  type FirstOnly,
+  defaultPositions,
+  moveLabel,
+  type LabelPositions,
   cardPalettes,
   type CardPalette,
   type CellStyle,
@@ -106,6 +113,22 @@ function MinePractice({
     "Classic",
   );
   const scheme = value && paletteNames.includes(value) ? value : "Classic";
+  const { value: savedPositions, setValue: setPositions } =
+    useLocalStorage<LabelPositions>(
+      "verb-practice-label-positions-v1",
+      defaultPositions,
+    );
+  const positions =
+    savedPositions &&
+    labelOptions.includes(savedPositions.verb) &&
+    labelOptions.includes(savedPositions.prompt) &&
+    (savedPositions.verb === "Hidden" ||
+      savedPositions.verb !== savedPositions.prompt)
+      ? savedPositions
+      : defaultPositions;
+  const { value: savedFirstOnly, setValue: setFirstOnly } =
+    useLocalStorage<FirstOnly>("verb-practice-first-only-v1", repeatLabels);
+  const firstOnly = savedFirstOnly ?? repeatLabels;
   const [layout, setLayout] = useState<Layout>(initial.layout);
   const [page, setPage] = useState(() =>
     pageForVerb(verbs, initial.cursor.verb, initial.layout),
@@ -352,6 +375,58 @@ function MinePractice({
             onAction={() => changePage(page + 1)}
           />
         )}
+        <ActionPanel.Submenu
+          title="Label Positions"
+          icon={Icon.AppWindowGrid2x2}
+        >
+          {(["verb", "prompt"] as const).map((label) => (
+            <ActionPanel.Section
+              key={label}
+              title={
+                label === "verb"
+                  ? "Verb"
+                  : mode === "parts"
+                    ? "Participle"
+                    : "Person"
+              }
+            >
+              {positions[label] !== "Hidden" && (
+                <Action
+                  title={
+                    (layout === "tenses") === (label === "verb")
+                      ? "First Row Only"
+                      : "First Column Only"
+                  }
+                  icon={firstOnly[label] ? Icon.CheckCircle : Icon.Circle}
+                  onAction={() =>
+                    setFirstOnly({ ...firstOnly, [label]: !firstOnly[label] })
+                  }
+                />
+              )}
+              {labelOptions.map((corner) => (
+                <Action
+                  key={corner}
+                  title={corner}
+                  icon={positions[label] === corner ? Icon.Check : undefined}
+                  onAction={() =>
+                    setPositions(moveLabel(positions, label, corner))
+                  }
+                />
+              ))}
+            </ActionPanel.Section>
+          ))}
+          <ActionPanel.Section>
+            <Action
+              title="Reset Label Positions"
+              onAction={async () => {
+                await Promise.all([
+                  setPositions(defaultPositions),
+                  setFirstOnly(repeatLabels),
+                ]);
+              }}
+            />
+          </ActionPanel.Section>
+        </ActionPanel.Submenu>
         <ActionPanel.Submenu title="Card Colors" icon={Icon.Swatch}>
           {paletteNames.map((name) => {
             const accent =
@@ -437,6 +512,7 @@ function MinePractice({
           correct,
           theme: environment.appearance,
           scheme,
+          positions: cellPositions(positions, firstOnly, slot, pageVerbs[0]),
         })}
         actions={actions()}
       />

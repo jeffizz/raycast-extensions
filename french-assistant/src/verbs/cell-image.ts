@@ -179,6 +179,48 @@ function previewFile(key: string) {
   return file;
 }
 
+export const corners = [
+  "Top Left",
+  "Top Right",
+  "Bottom Left",
+  "Bottom Right",
+] as const;
+export const labelOptions = [...corners, "Hidden"] as const;
+type Corner = (typeof labelOptions)[number];
+export type LabelPositions = { verb: Corner; prompt: Corner };
+export const defaultPositions: LabelPositions = {
+  verb: "Top Left",
+  prompt: "Top Right",
+};
+
+export type FirstOnly = Record<keyof LabelPositions, boolean>;
+export const repeatLabels: FirstOnly = { verb: false, prompt: false };
+
+// The person index and verb order follow the labels when the grid is transposed.
+export function cellPositions(
+  positions: LabelPositions,
+  firstOnly: FirstOnly,
+  slot: { verb: string; row: number },
+  firstVerb: string,
+): LabelPositions {
+  return {
+    verb: firstOnly.verb && slot.row !== 0 ? "Hidden" : positions.verb,
+    prompt:
+      firstOnly.prompt && slot.verb !== firstVerb ? "Hidden" : positions.prompt,
+  };
+}
+
+export function moveLabel(
+  positions: LabelPositions,
+  label: keyof LabelPositions,
+  corner: Corner,
+): LabelPositions {
+  const other = label === "verb" ? "prompt" : "verb";
+  return corner !== "Hidden" && positions[other] === corner
+    ? { verb: positions.prompt, prompt: positions.verb }
+    : { ...positions, [label]: corner };
+}
+
 export function cellImage({
   verb,
   prompt,
@@ -187,6 +229,7 @@ export function cellImage({
   correct,
   theme,
   scheme = "Classic",
+  positions = defaultPositions,
 }: {
   verb: string;
   prompt: string;
@@ -195,9 +238,20 @@ export function cellImage({
   correct?: string;
   theme: Theme;
   scheme?: CardPalette;
+  positions?: LabelPositions;
 }) {
   const file = previewFile(
-    JSON.stringify([scheme, theme, style, verb, prompt, main, correct]),
+    JSON.stringify([
+      positions.verb,
+      positions.prompt,
+      scheme,
+      theme,
+      style,
+      verb,
+      prompt,
+      main,
+      correct,
+    ]),
   );
   if (existsSync(file)) return file;
 
@@ -212,19 +266,50 @@ export function cellImage({
     190,
     Math.ceil((textWidth(prompt) * 50) / textHeight(prompt)) + 8,
   );
-  const right = clipW - 32 - promptWidth;
-  drawFitted(pixels, verb, 32, right - 48, 30, 50, label, "left");
-  drawFitted(pixels, prompt, right, promptWidth, 30, 50, label, "right");
+  const verbTop = positions.verb.startsWith("Top");
+  const promptTop = positions.prompt.startsWith("Top");
+  const hasTop = verbTop || promptTop;
+  const hasBottom =
+    positions.verb.startsWith("Bottom") ||
+    positions.prompt.startsWith("Bottom");
+  const split = hasTop && hasBottom;
+  const verbWidth =
+    split || positions.prompt === "Hidden" ? 416 : 416 - promptWidth - 16;
+  function drawLabel(
+    text: string,
+    corner: Corner,
+    width: number,
+    top: boolean,
+  ) {
+    if (corner === "Hidden") return;
+    const left = corner.endsWith("Left");
+    const inset = split ? 16 : 30;
+    drawFitted(
+      pixels,
+      text,
+      left ? 32 : clipW - 32 - width,
+      width,
+      top ? inset : clipH - inset - 50,
+      50,
+      label,
+      left ? "left" : "right",
+    );
+  }
+  drawLabel(verb, positions.verb, verbWidth, verbTop);
+  drawLabel(prompt, positions.prompt, promptWidth, promptTop);
 
+  // Keep both feedback lines between the labels, even on opposite edges.
+  const center = hasTop === hasBottom ? 135 : hasTop ? 158 : 112;
   if (correct) {
-    drawFitted(pixels, main, 22, 436, 88, 67, ink);
-    drawFitted(pixels, correct, 22, 436, 161, 77, palette.ok.ink);
+    const height = split ? 64 : 76;
+    drawFitted(pixels, main, 22, 436, center - height, height - 5, ink);
+    drawFitted(pixels, correct, 22, 436, center + 2, height, palette.ok.ink);
   } else if (main) {
-    drawFitted(pixels, main, 22, 436, 114, 88, ink);
+    drawFitted(pixels, main, 22, 436, center - 44, 88, ink);
   } else {
     const width = style === "na" ? 48 : 160;
     const line = style === "plain" ? palette.line : ink;
-    fillRound(pixels, (clipW - width) / 2, 169, width, 5, 2, line);
+    fillRound(pixels, (clipW - width) / 2, center + 11, width, 5, 2, line);
   }
   writeFileSync(file, png(clipW, clipH, pixels));
   return file;
