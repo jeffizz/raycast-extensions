@@ -75,7 +75,6 @@ function LookupView({
       markdown={`${tableMarkdown(infinitive, forms, matchedCells, showAlternates)}\n\n---\n\n![Conjugation Reference](conjugation-reference.png)`}
       actions={
         <ActionPanel>
-          {practiceActions()}
           <QuickPracticeAction verb={infinitive} matches={matchedCells} />
           {lines.map((line) => (
             <Action

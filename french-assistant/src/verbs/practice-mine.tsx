@@ -7,7 +7,7 @@ import {
   showToast,
   Toast,
 } from "@raycast/api";
-import { useLocalStorage, usePromise } from "@raycast/utils";
+import { usePromise } from "@raycast/utils";
 import { useEffect, useRef, useState, type JSX } from "react";
 import { loadProgress, saveProgress, type Progress } from "./practice-progress";
 import { cellImage, type CellStyle } from "./cell-image";
@@ -19,9 +19,7 @@ import { playSpeech } from "./speech";
 import {
   expected,
   clearEntries,
-  quickRows,
   quickCursor,
-  quickModes,
   firstSlot,
   gridRows,
   pageForVerb,
@@ -69,16 +67,15 @@ export function QuickPracticeAction({
 }) {
   return (
     <Action.Push
-      title={`Practice ${verb} Across Tenses`}
+      title={`Practice ${verb}`}
       icon={Icon.Play}
-      shortcut={{ modifiers: ["cmd", "shift"], key: "return" }}
       target={
         <MinePractice
           quick
           verbs={[verb]}
           initial={{
             cursor: quickCursor(verb, matches),
-            layout: "tenses",
+            layout: "persons",
             answers: {},
             checked: {},
             showAll: false,
@@ -98,10 +95,6 @@ function MinePractice({
   initial: Progress;
   quick?: boolean;
 }) {
-  const { value: theme, setValue: setTheme } = useLocalStorage<
-    "auto" | "light" | "dark"
-  >("verb-practice-card-theme", "auto");
-
   const [layout, setLayout] = useState<Layout>(initial.layout);
   const [page, setPage] = useState(() =>
     pageForVerb(verbs, initial.cursor.verb, initial.layout),
@@ -122,9 +115,7 @@ function MinePractice({
   const pageCount = Math.ceil(verbs.length / pageSize(layout));
   const pageVerbs = pageOf(verbs, page, layout);
   const mode = cursor.mode;
-  const pageSlots = quick
-    ? quickModes.flatMap((m) => slotsForVerb(verbs[0], m))
-    : pageVerbs.flatMap((verb) => slotsForVerb(verb, mode));
+  const pageSlots = pageVerbs.flatMap((verb) => slotsForVerb(verb, mode));
   const rowCount = mode === "parts" ? 2 : ROWS.length;
   const modeName = mode === "parts" ? "Participles" : TENSES[mode].zh;
 
@@ -350,42 +341,24 @@ function MinePractice({
             onAction={() => changePage(page + 1)}
           />
         )}
-        <ActionPanel.Submenu title="Card Appearance" icon={Icon.Brush}>
-          {(["auto", "light", "dark"] as const).map((option) => (
+        <ActionPanel.Section title="Choose Practice Mode">
+          <Action
+            title="Participles"
+            shortcut={{ modifiers: ["cmd"], key: "0" }}
+            onAction={() => changeMode("parts")}
+          />
+          {TENSES.map((tense, index) => (
             <Action
-              key={option}
-              title={
-                option === "auto"
-                  ? "Follow Raycast"
-                  : option === "dark"
-                    ? "Dark"
-                    : "Light"
-              }
-              icon={theme === option ? Icon.Check : undefined}
-              onAction={() => setTheme(option)}
+              key={tense.fr}
+              title={tense.zh}
+              shortcut={{
+                modifiers: ["cmd"],
+                key: String(index + 1) as "1" | "2" | "3" | "4" | "5" | "6",
+              }}
+              onAction={() => changeMode(index as Mode)}
             />
           ))}
-        </ActionPanel.Submenu>
-        {!quick && (
-          <ActionPanel.Section title="Choose Practice Mode">
-            <Action
-              title="Participles"
-              shortcut={{ modifiers: ["cmd"], key: "0" }}
-              onAction={() => changeMode("parts")}
-            />
-            {TENSES.map((tense, index) => (
-              <Action
-                key={tense.fr}
-                title={tense.zh}
-                shortcut={{
-                  modifiers: ["cmd"],
-                  key: String(index + 1) as "1" | "2" | "3" | "4" | "5" | "6",
-                }}
-                onAction={() => changeMode(index as Mode)}
-              />
-            ))}
-          </ActionPanel.Section>
-        )}
+        </ActionPanel.Section>
       </ActionPanel>
     );
   }
@@ -424,32 +397,20 @@ function MinePractice({
         key={id}
         id={id}
         content={cellImage({
-          verb:
-            quick && slot.mode !== "parts"
-              ? ["Present", "Imperf.", "Future", "Cond.", "Subj.", "Imper."][
-                  slot.mode
-                ]
-              : slot.verb,
+          verb: slot.verb,
           prompt,
           main,
           style,
           correct,
-          theme:
-            theme === "light" || theme === "dark"
-              ? theme
-              : environment.appearance,
+          theme: environment.appearance,
         })}
         actions={actions()}
       />
     );
   }
 
-  const rows = quick ? quickRows(verbs[0]) : gridRows(pageVerbs, mode, layout);
-  const columns = quick
-    ? quickModes.length
-    : layout === "tenses"
-      ? pageVerbs.length
-      : rowCount;
+  const rows = gridRows(pageVerbs, mode, layout);
+  const columns = layout === "tenses" ? pageVerbs.length : rowCount;
   const cursorLabel =
     mode === "parts"
       ? cursor.row === 0

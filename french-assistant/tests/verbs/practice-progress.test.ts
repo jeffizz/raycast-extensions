@@ -9,7 +9,7 @@ import {
   clearEntries,
   pageForVerb,
   quickCursor,
-  quickRows,
+  gridRows,
   slotsForVerb,
   slotId,
   expected,
@@ -75,15 +75,28 @@ test("removed cursor falls back to first unfinished page skipping unavailable fo
   assert.deepEqual(result.cursor, { verb: "savoir", mode: 5, row: 1 });
   assert.equal(pageForVerb(verbs, result.cursor.verb, result.layout), 2);
 });
-test("single verb drills use all six tenses and focus the first usable match", () => {
-  const rows = quickRows("partir");
-  assert.equal(new Set(rows.flat().map(slotId)).size, 36);
+test("single verb drills start at the first available person in the matched tense", () => {
   const cursor = quickCursor("partir", [
     { tense: 5, person: 0 },
     { tense: 1, person: 3 },
     { tense: 2, person: 4 },
   ]);
-  assert.deepEqual(cursor, rows[3][1]);
-  assert.ok(expected(cursor)?.includes("partions"));
-  assert.deepEqual(quickCursor("partir", []), rows[0][0]);
+  assert.deepEqual(cursor, { verb: "partir", mode: 1, row: 0 });
+  assert.deepEqual(quickCursor("partir", [{ tense: 5, person: 4 }]), {
+    verb: "partir",
+    mode: 5,
+    row: 1,
+  });
+  assert.ok(expected(cursor)?.includes("partais"));
+  const rows = gridRows(["partir"], cursor.mode, "persons");
+  assert.deepEqual(rows, [slotsForVerb("partir", 1)]);
+  const present = quickCursor("partir", []);
+  assert.deepEqual(present, { verb: "partir", mode: 0, row: 0 });
+  assert.deepEqual(
+    clearEntries(
+      { [slotId(cursor)]: "partais", [slotId(present)]: "pars" },
+      rows.flat(),
+    ),
+    { [slotId(present)]: "pars" },
+  );
 });

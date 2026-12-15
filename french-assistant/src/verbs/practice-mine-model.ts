@@ -1,5 +1,5 @@
 import { book } from "./data";
-import { ROWS } from "./model";
+import { ROWS, TENSES } from "./model";
 
 export type Mode = "parts" | 0 | 1 | 2 | 3 | 4 | 5;
 // Keep "tenses" as the persisted value for the verb-column layout for backward compatibility.
@@ -65,26 +65,17 @@ export function gridRows(
     : verbs.map((verb) => slotsForVerb(verb, mode));
 }
 
-export const quickModes = [0, 1, 2, 3, 4, 5] as const;
-export function quickRows(verb: string): Slot[][] {
-  return ROWS.map((_, row) => quickModes.map((mode) => ({ verb, mode, row })));
-}
-
 export function quickCursor(
   verb: string,
   matches: readonly { tense: number; person: number }[],
 ) {
-  const slots = quickRows(verb).flat();
-  for (const match of matches) {
-    const found = slots.find(
-      (slot) =>
-        slot.mode === match.tense &&
-        slot.row === match.person &&
-        expected(slot),
-    );
-    if (found) return found;
+  for (const { tense, person } of matches) {
+    if (!Number.isInteger(tense) || tense < 0 || tense >= TENSES.length)
+      continue;
+    const slot = slotsForVerb(verb, tense as Mode)[person];
+    if (slot && expected(slot)) return firstSlot([verb], slot.mode);
   }
-  return slots.find((slot) => expected(slot)) ?? slots[0];
+  return firstSlot([verb], 0);
 }
 
 export function clearEntries(
