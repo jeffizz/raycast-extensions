@@ -1,3 +1,8 @@
+import {
+  CollectionLibrary,
+  librarySchema,
+  restoreCollectionSQL,
+} from "./collection-library";
 import { createHash } from "node:crypto";
 import { ReadingImages } from "./reading-images";
 import { storedReadingDrafts, type GrammarDraft } from "../grammar/draft-model";
@@ -67,11 +72,13 @@ export function readingDraftScope(id: string, text: string) {
     .digest("hex");
 }
 export class ReadingHistory {
+  readonly library: CollectionLibrary;
   readonly images: ReadingImages;
   private ready?: Promise<void>;
   private path: string;
   constructor(private readonly root: string) {
     this.path = join(root, ANALYSIS_HISTORY_FILENAME);
+    this.library = new CollectionLibrary(this.path, () => this.init());
     this.images = new ReadingImages(root, this.path, () => this.init());
   }
 
@@ -114,7 +121,8 @@ export class ReadingHistory {
         CREATE TABLE IF NOT EXISTS readings(id TEXT PRIMARY KEY, at TEXT NOT NULL, excerpt TEXT NOT NULL, translation TEXT NOT NULL, search TEXT NOT NULL, data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS analysis_images(id TEXT PRIMARY KEY,files TEXT NOT NULL,destination TEXT,etag TEXT,digest TEXT);
         CREATE TABLE IF NOT EXISTS analysis_collections(id TEXT PRIMARY KEY, name TEXT NOT NULL, search TEXT NOT NULL, used TEXT NOT NULL);
-        CREATE INDEX IF NOT EXISTS analysis_collections_name ON analysis_collections(search, id);
+        ${librarySchema}
+ CREATE INDEX IF NOT EXISTS analysis_collections_name ON analysis_collections(search, id);
         CREATE INDEX IF NOT EXISTS analysis_collections_used ON analysis_collections(used DESC, id);
         CREATE INDEX IF NOT EXISTS reading_history_collection ON readings(${collectionKey}, at, id);
         CREATE INDEX IF NOT EXISTS reading_history_date ON readings(at, id);
@@ -186,16 +194,20 @@ export class ReadingHistory {
     return JSON.parse(raw || "[]") as AnalysisCollection[];
   }
 
-  async createCollection(value: string): Promise<AnalysisCollection> {
+  async createCollection(
+    value: string,
+    parent = "",
+  ): Promise<AnalysisCollection> {
     const { name, key } = collectionName(value);
     await this.init();
     const id = uid();
     const result = await sqlite(
       this.path,
       `
-      INSERT INTO analysis_collections SELECT ${sql(id)},${sql(name)},${sql(key)},${sql(now())}
-      WHERE NOT EXISTS(SELECT 1 FROM analysis_collections WHERE search=${sql(key)});
+      BEGIN IMMEDIATE; INSERT INTO analysis_collections SELECT ${sql(id)},${sql(name)},${sql(key)},${sql(now())}
+      WHERE (${sql(parent)}='' OR EXISTS(SELECT 1 FROM analysis_nodes WHERE id=${sql(parent)} AND folder_name IS NOT NULL)) AND NOT EXISTS(SELECT 1 FROM analysis_collections c LEFT JOIN analysis_nodes n ON n.id=c.id WHERE search=${sql(key)} AND coalesce(n.parent,'')=${sql(parent)});
       SELECT changes();
+      INSERT INTO analysis_nodes SELECT ${sql(id)},${sql(parent)},NULL,0 WHERE changes()=1;COMMIT;
     `,
       false,
       "list",
@@ -215,7 +227,7 @@ export class ReadingHistory {
       `BEGIN IMMEDIATE;
       UPDATE analysis_collections SET name=${sql(name)}, search=${sql(key)}
       WHERE id=${sql(id)} AND NOT EXISTS (
-        SELECT 1 FROM analysis_collections WHERE search=${sql(key)} AND id<>${sql(id)}
+        SELECT 1 FROM analysis_collections WHERE search=${sql(key)} AND id<>${sql(id)} AND coalesce((SELECT parent FROM analysis_nodes WHERE id=analysis_collections.id),'')=coalesce((SELECT parent FROM analysis_nodes WHERE id=${sql(id)}),'')
       );
       CREATE TEMP TABLE renamed AS SELECT changes() AS ok;
       UPDATE readings SET data=json_set(data,'$.collection.name',${sql(name)})
@@ -460,7 +472,14 @@ export class ReadingHistory {
     const collection = row.collection;
     const importCollection =
       collection && !row.temporary
-        ? `INSERT OR IGNORE INTO analysis_collections SELECT ${sql(collection.id)},${sql(collection.name)},${sql(readingQuoteKey(collection.name))},'' WHERE (SELECT ok FROM imported)=1;`
+        ? restoreCollectionSQL(
+            collection.id,
+            collection.name,
+            "(SELECT ok FROM imported)=1",
+          ) +
+          `
+        UPDATE readings SET data=json_set(data,'$.collection.name',(SELECT name FROM analysis_collections WHERE id=${sql(collection.id)}))
+        WHERE id=${id} AND (SELECT ok FROM imported)=1;`
         : "";
     const result = await sqlite(
       this.path,
@@ -581,6 +600,21 @@ export class ReadingHistory {
     );
   }
 
+  async sentenceMatches(id: string, originals: string[], signal?: AbortSignal) {
+    await this.init();
+    const raw = await sqlite(
+      this.path,
+      `SELECT DISTINCT json_extract(data,'$.text') original FROM readings WHERE (${collectionKey})=${sql(id)} AND json_extract(data,'$.text') IN (SELECT value FROM json_each(${sql(JSON.stringify(originals))}));`,
+      true,
+      "json",
+      { signal, maxBytes: 1000000 },
+    );
+    return new Set(
+      (JSON.parse(raw || "[]") as { original: string }[]).map(
+        (r) => r.original,
+      ),
+    );
+  }
   async findOriginal(
     text: string,
     signal?: AbortSignal,

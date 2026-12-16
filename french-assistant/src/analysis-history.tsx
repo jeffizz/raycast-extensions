@@ -1,3 +1,6 @@
+import { FolderForm, NodeActions } from "./ai/collection-folders";
+import { compareNodes } from "./ai/collection-library";
+import { CollectionTextAction } from "./ai/collection-text-view";
 import { overviewTitles, reviewActions } from "./ai/collection-review-actions";
 import { CollectionImages } from "./ai/reading-images-view";
 import {
@@ -47,6 +50,71 @@ import { collectionReviewMarkdown } from "./ai/collection-review-markdown";
 
 const summary = (value: string) => value.trim().replace(/\s+/g, " ");
 
+async function launchAnalysis(
+  text: string,
+  destination: string,
+  reuse: boolean,
+  controller: AbortController,
+  push: ReturnType<typeof useNavigation>["push"],
+  revalidate: () => void,
+) {
+  const input = inspectReadingInput(text);
+  if (reuse && Buffer.byteLength(text, "utf8") <= READING_MAX_BYTES) {
+    const existing = await history.findOriginal(
+      text,
+      controller.signal,
+      destination,
+    );
+    controller.signal.throwIfAborted();
+    if (existing) {
+      push(
+        <OpenReading
+          id={existing}
+          onChanged={() => {
+            void revalidate();
+          }}
+        />,
+      );
+      return;
+    }
+  }
+  if (!input.sentences) return await report(Error(input.error));
+  const generated = await requestReadingAnalysis(text, controller.signal);
+  if (!generated) return;
+  let record: ReadingRecord = generated;
+  try {
+    const saveTo = destination === ALL_ANALYSES ? ANALYSIS_INBOX : destination;
+    const target = await history.collection(saveTo);
+    if (!target) throw Error("Destination collection is no longer available.");
+    record = await history.save({
+      text,
+      analysis: generated.analysis,
+      provider: generated.provider,
+      model: generated.model,
+      ...(destination === TEMPORARY_ANALYSES
+        ? { temporary: true }
+        : saveTo === ANALYSIS_INBOX
+          ? {}
+          : { collection: target }),
+    });
+    if (!record.temporary) void autoBackupReading(record.id).catch(() => {});
+    void revalidate();
+  } catch {
+    await showToast({
+      style: Toast.Style.Failure,
+      title: "Analysis Ready · History Not Saved",
+    });
+  }
+  controller.signal.throwIfAborted();
+  push(
+    <ReadingResults
+      record={record}
+      onChanged={() => {
+        void revalidate();
+      }}
+    />,
+  );
+}
 function OpenReading({
   id,
   onChanged,
@@ -78,8 +146,10 @@ function OpenReading({
 }
 
 function NewCollection({
+  parent = "",
   onCreated,
 }: {
+  parent?: string;
   onCreated: (collection: AnalysisCollection) => Promise<void>;
 }) {
   const { pop } = useNavigation();
@@ -95,7 +165,9 @@ function NewCollection({
               if (saving.current) return;
               saving.current = true;
               try {
-                await onCreated(await history.createCollection(name));
+                const created = await history.createCollection(name, parent);
+                void autoBackupReading().catch(report);
+                await onCreated(created);
                 pop();
               } catch (error) {
                 await report(error);
@@ -572,18 +644,30 @@ function RenameCollection({
 }
 
 function CollectionReviewActions({
+  present,
+  refresh,
   collection,
   empty = false,
 }: {
   collection: AnalysisCollection;
+  present: boolean;
+  refresh: () => void;
   empty?: boolean;
 }) {
-  const actions = reviewActions(collection.id, !empty);
+  const actions = reviewActions(collection.id, !empty, present);
   if (!actions.length) return null;
   return (
     <ActionPanel.Section title="Collection">
       {actions.map((kind) =>
-        kind === "images" ? (
+        kind === "document" || kind === "addText" ? (
+          <CollectionTextAction
+            key={kind}
+            present={kind === "document"}
+            refresh={refresh}
+            collection={collection}
+            launch={launchAnalysis}
+          />
+        ) : kind === "images" ? (
           <Action.Push
             key={kind}
             title="Images"
@@ -596,7 +680,7 @@ function CollectionReviewActions({
             title={overviewTitles[kind]}
             icon={overviewIcons[kind]}
             shortcut={
-              kind === "texts"
+              kind === "texts" && !actions.includes("document")
                 ? { modifiers: ["cmd"], key: "return" }
                 : undefined
             }
@@ -643,13 +727,36 @@ function CollectionPicker({
   const [page, setPage] = useState(0);
   const applying = useRef(false);
   const created = useRef(false);
-  const abortable = useRef<AbortController>(null);
-  const { data, error, isLoading, revalidate } = usePromise(
-    (query: string, page: number) =>
-      history.collections(query, page, abortable.current?.signal),
-    [query, page],
-    { abortable },
-  );
+  const [parent, setParent] = useState("");
+  const { data, error, isLoading, revalidate } = usePromise(async () => ({
+    ...(await history.library.tree()),
+    texts: new Set((await history.library.ids()).map((r) => r.id)),
+  }));
+  const enter = (id: string) => {
+    setParent(id);
+    setQuery("");
+    setPage(0);
+  };
+  const folder = data?.index.get(parent);
+  const path = folder
+    ? [data?.paths.get(parent), folder.name].filter(Boolean).join(" / ")
+    : "Collections";
+  const refresh = () => {
+    void revalidate();
+    setPage(0);
+  };
+  const matches =
+    data?.nodes
+      .filter((n) =>
+        query.trim()
+          ? n.name.toLowerCase().includes(query.trim().toLowerCase())
+          : n.parent === parent,
+      )
+      .sort(compareNodes) ?? [];
+  const current = {
+    rows: matches.slice(page * 30, page * 30 + 30),
+    hasNext: matches.length > (page + 1) * 30,
+  };
   const choose = async (collection: AnalysisCollection) => {
     if (applying.current) return;
     applying.current = true;
@@ -662,16 +769,28 @@ function CollectionPicker({
       applying.current = false;
     }
   };
-  const current =
-    data?.query === query && data.page === page ? data : undefined;
   const newCollection = (
     <>
+      {folder && (
+        <Action
+          title="Parent Folder"
+          shortcut={{ modifiers: ["opt", "shift"], key: "arrowLeft" }}
+          onAction={() => enter(folder.parent)}
+        />
+      )}
+      {!moving && (
+        <Action.Push
+          title="New Folder"
+          target={<FolderForm parent={parent} refresh={refresh} />}
+        />
+      )}
       {!moving && (
         <Action.Push
           title="New Collection"
           icon={Icon.NewFolder}
           target={
             <NewCollection
+              parent={parent}
               onCreated={async (collection) => {
                 await onChoose(collection);
                 created.current = true;
@@ -707,18 +826,34 @@ function CollectionPicker({
   const item = (collection: AnalysisCollection) => (
     <List.Item
       key={collection.id}
+      id={collection.id}
+      subtitle={query ? data?.paths.get(collection.id) : undefined}
       title={collection.name}
       actions={
         <ActionPanel>
           <Action
             title={moving ? "Move Analysis Here" : "Switch to Collection"}
             icon={moving ? Icon.ArrowRight : Icon.Switch}
-            onAction={() => choose(collection)}
+            onAction={() =>
+              choose({ id: collection.id, name: collection.name })
+            }
           />
-          {!moving && <CollectionReviewActions collection={collection} />}
+          {!moving && (
+            <CollectionReviewActions
+              collection={collection}
+              present={!!data?.texts.has(collection.id)}
+              refresh={() => void revalidate()}
+            />
+          )}
           {!moving && (
             <ActionPanel.Section title="Manage Collections">
               {newCollection}
+              {data?.index.has(collection.id) && (
+                <NodeActions
+                  node={data.index.get(collection.id)!}
+                  refresh={refresh}
+                />
+              )}
               <RenameAction
                 collection={collection}
                 onRenamed={(renamed) => {
@@ -736,8 +871,11 @@ function CollectionPicker({
   const rows = current?.rows ?? [];
   return (
     <List
-      navigationTitle={moving ? "Move to Collection" : "Switch Collection"}
-      searchBarPlaceholder="Search collection names"
+      navigationTitle={
+        (moving ? "Move to Collection" : "Switch Collection") + " · " + path
+      }
+      searchText={query}
+      searchBarPlaceholder="Search folders and collections"
       filtering={false}
       isLoading={isLoading}
       onSearchTextChange={(text) => {
@@ -751,10 +889,45 @@ function CollectionPicker({
         </ActionPanel>
       }
     >
-      {page === 0 &&
+      <List.Section title="Folders">
+        {rows
+          .filter((n) => n.folder)
+          .map((n) => (
+            <List.Item
+              key={n.id}
+              id={n.id}
+              icon={Icon.Folder}
+              title={n.name + " (" + (data?.counts.get(n.id) ?? 0) + ")"}
+              subtitle={query ? data?.paths.get(n.id) : undefined}
+              actions={
+                <ActionPanel>
+                  <Action title="Open Folder" onAction={() => enter(n.id)} />
+                  {newCollection}
+                  {!moving && <NodeActions node={n} refresh={refresh} />}
+                  {pages}
+                </ActionPanel>
+              }
+            />
+          ))}
+      </List.Section>
+      {!rows.length && (parent || query) && (
+        <List.EmptyView
+          title={error ? "Could Not Open Folder" : "No Collections"}
+          actions={
+            <ActionPanel>
+              {newCollection}
+              {pages}
+            </ActionPanel>
+          }
+        />
+      )}
+      {!parent &&
+        page === 0 &&
         "inbox".includes(query.trim().toLowerCase()) &&
         item({ id: ANALYSIS_INBOX, name: "Inbox" })}
-      <List.Section title="Collections">{rows.map(item)}</List.Section>
+      <List.Section title="Collections">
+        {rows.filter((n) => !n.folder).map(item)}
+      </List.Section>
     </List>
   );
 }
@@ -796,6 +969,16 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
   const collection = selectedScope ?? initialScope;
   const ready = !!collection && (temporary || !loadingPreference);
   const activeId = collection?.id ?? ALL_ANALYSES;
+  const { data: metadata, revalidate: reloadMetadata } = usePromise(
+    async () => ({
+      tree: await history.library.tree(),
+      texts: new Set((await history.library.ids()).map((r) => r.id)),
+    }),
+    [],
+    { execute: !temporary },
+  );
+  const scopeTitle = (id: string, name: string) =>
+    [metadata?.tree.paths.get(id), name].filter(Boolean).join(" / ");
   const recentRequest = useRef<AbortController>(null);
   const { data: recent = [], revalidate: reloadRecent } = usePromise(
     () => history.recentCollections(recentRequest.current?.signal),
@@ -838,68 +1021,17 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
   const analyze = async (destination = activeId, reuse = true) => {
     if (!ready || request.current || !query.trim()) return;
     const text = query.trim();
-    const input = inspectReadingInput(text);
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
     try {
-      if (reuse && Buffer.byteLength(text, "utf8") <= READING_MAX_BYTES) {
-        const existing = await history.findOriginal(
-          text,
-          controller.signal,
-          destination,
-        );
-        controller.signal.throwIfAborted();
-        if (existing) {
-          push(
-            <OpenReading
-              id={existing}
-              onChanged={() => {
-                void revalidate();
-              }}
-            />,
-          );
-          return;
-        }
-      }
-      if (!input.sentences) return await report(Error(input.error));
-      const generated = await requestReadingAnalysis(text, controller.signal);
-      if (!generated) return;
-      let record: ReadingRecord = generated;
-      try {
-        const saveTo =
-          destination === ALL_ANALYSES ? ANALYSIS_INBOX : destination;
-        const target = await history.collection(saveTo);
-        if (!target)
-          throw Error("Destination collection is no longer available.");
-        record = await history.save({
-          text,
-          analysis: generated.analysis,
-          provider: generated.provider,
-          model: generated.model,
-          ...(destination === TEMPORARY_ANALYSES
-            ? { temporary: true }
-            : saveTo === ANALYSIS_INBOX
-              ? {}
-              : { collection: target }),
-        });
-        if (!record.temporary)
-          void autoBackupReading(record.id).catch(() => {});
-        void revalidate();
-      } catch {
-        await showToast({
-          style: Toast.Style.Failure,
-          title: "Analysis Ready · History Not Saved",
-        });
-      }
-      controller.signal.throwIfAborted();
-      push(
-        <ReadingResults
-          record={record}
-          onChanged={() => {
-            void revalidate();
-          }}
-        />,
+      await launchAnalysis(
+        text,
+        destination,
+        reuse,
+        controller,
+        push,
+        () => void revalidate(),
       );
     } catch {
       if (!controller.signal.aborted)
@@ -1003,6 +1135,11 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
         {reviewing && (
           <CollectionReviewActions
             collection={collection}
+            present={!!metadata?.texts.has(collection.id)}
+            refresh={() => {
+              void reloadMetadata();
+              void revalidate();
+            }}
             empty={!rowId && !analyzeInput}
           />
         )}
@@ -1014,6 +1151,10 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
             {move}
             <Action.Push
               title="Switch Collection"
+              onPop={() => {
+                void reloadMetadata();
+                void revalidate();
+              }}
               icon={Icon.Switch}
               target={
                 <CollectionPicker
@@ -1027,6 +1168,12 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
               icon={Icon.NewFolder}
               target={<NewCollection onCreated={switchCollection} />}
             />
+            {metadata?.tree.index.has(activeId) && (
+              <NodeActions
+                node={metadata.tree.index.get(activeId)!}
+                refresh={() => void reloadMetadata()}
+              />
+            )}
             {collection && (
               <RenameAction
                 collection={collection}
@@ -1085,7 +1232,11 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
             }}
           >
             {scopeOptions.map(({ id, name }) => (
-              <List.Dropdown.Item key={id} value={id} title={name} />
+              <List.Dropdown.Item
+                key={id}
+                value={id}
+                title={scopeTitle(id, name)}
+              />
             ))}
           </List.Dropdown>
         ) : undefined

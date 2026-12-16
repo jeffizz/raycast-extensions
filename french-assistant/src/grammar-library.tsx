@@ -44,7 +44,7 @@ import { pathToFileURL } from "node:url";
 import {
   generate,
   getCodexConfig,
-  getAPIConfig,
+  rememberedConfig,
   getConfig,
   type AIConfig,
 } from "./ai/client";
@@ -1818,22 +1818,6 @@ function readingParameters(config: AIConfig) {
     JSON.stringify([imageConnection(config), config.model])
   );
 }
-async function rememberedConfig({ connection, model }: ModelSelection) {
-  if (connection === "codex") return { ...(await getCodexConfig()), model };
-  const active = await getAPIConfig().catch(() => undefined);
-  const configs = JSON.parse(
-    (await LocalStorage.getItem<string>("vocabulary-ai-providers-v1")) ?? "{}",
-  ) as Record<string, AIConfig>;
-  const config = active?.provider === connection ? active : configs[connection];
-  if (
-    !config?.key?.trim() ||
-    config.provider !== connection ||
-    config.connection === "codex"
-  )
-    throw Error("Choose a model again. The saved connection is unavailable.");
-  return { ...config, model };
-}
-
 export function GenerateReadingGrammar({
   text,
   recordId,

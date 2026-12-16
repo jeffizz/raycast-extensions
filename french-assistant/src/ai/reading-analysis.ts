@@ -57,6 +57,9 @@ const blocked = [
   /\bhttps?:\/\/[^\s/@]+:[^\s/@]+@/i,
 ];
 
+export function containsReadingCredential(value: string) {
+  return blocked.some((pattern) => pattern.test(value));
+}
 export function formatReadingIPA(ipa: string) {
   const bare = ipa
     .trim()
@@ -83,7 +86,7 @@ export function inspectReadingInput(text: string) {
     return {
       error: "Text is too long. Use an excerpt of at most 1,000 characters.",
     };
-  if (blocked.some((pattern) => pattern.test(text)))
+  if (containsReadingCredential(text))
     return {
       error:
         "This text appears to contain a credential. Remove it before sending.",

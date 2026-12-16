@@ -1,3 +1,4 @@
+import { containsReadingCredential } from "./reading-analysis";
 import { imageParameters, type ImageSettings } from "../grammar/image-settings";
 import { LocalStorage, environment } from "@raycast/api";
 import { createHash } from "node:crypto";
@@ -74,6 +75,7 @@ export async function generate(
   force = false,
   cacheOnly = false,
   grammarSettings?: ImageSettings,
+  image?: Parameters<typeof generateCodex>[5],
 ): Promise<AIResult> {
   if (
     config.connection !== "codex" &&
@@ -91,10 +93,17 @@ export async function generate(
     throw Error(
       "Choose fewer words or senses (input limit: 12,000 characters).",
     );
+  if ((task === "collection-image") !== !!image)
+    throw Error("Missing or unexpected image.");
+  const collectionTask =
+    task === "collection-image" || task === "collection-text";
+  if (collectionTask && containsReadingCredential(input))
+    throw Error("Remove possible credentials before sending.");
   const independent = task === "examples" || task === "collocations";
   const quiz = task === "multiple-choice";
   const grammarDraft = task === "reading-grammar" || task === "topic-grammar";
   const cacheable =
+    !collectionTask &&
     task !== "chat" &&
     task !== "reading-chat" &&
     task !== "reading" &&
@@ -105,13 +114,15 @@ export async function generate(
     task !== "grammar-revision" &&
     task !== "collocation-example" &&
     !quiz;
-  const tokens = quiz
-    ? 192
-    : task === "reading"
-      ? 6000
-      : grammarDraft || task === "grammar-taxonomy"
-        ? 8000
-        : 3000;
+  const tokens = collectionTask
+    ? 12000
+    : quiz
+      ? 192
+      : task === "reading"
+        ? 6000
+        : grammarDraft || task === "grammar-taxonomy"
+          ? 8000
+          : 3000;
   const params =
     grammarDraft && grammarSettings
       ? imageParameters(config, grammarSettings)
@@ -191,7 +202,7 @@ export async function generate(
         signal,
         config.cliPath,
         config.model === "CLI default" ? undefined : config.model,
-        undefined,
+        image,
         (grammarSettings?.thinking === "default"
           ? undefined
           : grammarSettings?.thinking) as Parameters<typeof generateCodex>[6],
@@ -224,6 +235,9 @@ export async function generate(
       encodeURIComponent(config.model.replace(/^models\//, "").trim()) +
       ":generateContent",
   };
+  const mime =
+    image?.extension === "jpg" ? "image/jpeg" : "image/" + image?.extension;
+  const base64 = image?.bytes.toString("base64");
   const response = await fetch(urls[config.provider], {
     method: "POST",
     redirect: "error",
@@ -238,7 +252,17 @@ export async function generate(
       gemini
         ? {
             systemInstruction: { parts: [{ text: instruction(task) }] },
-            contents: [{ role: "user", parts: [{ text: input }] }],
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  { text: input },
+                  ...(image
+                    ? [{ inlineData: { mimeType: mime, data: base64 } }]
+                    : []),
+                ],
+              },
+            ],
             generationConfig: {
               responseMimeType: "application/json",
               maxOutputTokens: tokens,
@@ -249,7 +273,18 @@ export async function generate(
             model: config.model,
             messages: [
               { role: "system", content: instruction(task) },
-              { role: "user", content: input },
+              {
+                role: "user",
+                content: image
+                  ? [
+                      { type: "text", text: input },
+                      {
+                        type: "image_url",
+                        image_url: { url: `data:${mime};base64,${base64}` },
+                      },
+                    ]
+                  : input,
+              },
             ],
             response_format: { type: "json_object" },
             ...(params ? {} : vocabularyRequestOptions(config.provider)),
@@ -268,7 +303,10 @@ export async function generate(
   });
   if (!response.ok) {
     await log(config.provider, config.model);
-    const detail = await providerErrorDetail(response, config.key);
+    const detail = image
+      ? (await response.body?.cancel(),
+        "Image request failed. Check model compatibility.")
+      : await providerErrorDetail(response, config.key);
     throw new AIRequestError(
       response.status,
       config.provider,
@@ -338,4 +376,26 @@ async function pruneCache(
       )
       .map((f) => rm(join(dir, f.f), { force: true })),
   );
+}
+
+export async function rememberedConfig({
+  connection,
+  model,
+}: {
+  connection: Provider | "codex";
+  model: string;
+}) {
+  if (connection === "codex") return { ...(await getCodexConfig()), model };
+  const active = await getAPIConfig().catch(() => undefined);
+  const configs = JSON.parse(
+    (await LocalStorage.getItem<string>("vocabulary-ai-providers-v1")) ?? "{}",
+  ) as Record<string, AIConfig>;
+  const config = active?.provider === connection ? active : configs[connection];
+  if (
+    !config?.key?.trim() ||
+    config.provider !== connection ||
+    config.connection === "codex"
+  )
+    throw Error("Choose a model again. The saved connection is unavailable.");
+  return { ...config, model };
 }

@@ -23,12 +23,14 @@ export function ReanalysisModelPicker({
   active,
   onChoose,
   vision = false,
+  collectionText = false,
   grammar = false,
   remembered,
 }: {
   active: AIConfig;
   onChoose: (config: AIConfig) => void;
   vision?: boolean;
+  collectionText?: boolean;
   grammar?: boolean;
   remembered?: ModelSelection;
 }) {
@@ -94,6 +96,7 @@ export function ReanalysisModelPicker({
           rememberedModel ?? (switchedConnection ? "CLI default" : config.model)
         }
         vision={vision}
+        collectionText={collectionText}
         grammar={grammar}
         onChoose={onChoose}
         providerDropdown={dropdown}
@@ -117,6 +120,7 @@ export function ReanalysisModelPicker({
       key={selected}
       config={rememberedModel ? { ...config, model: rememberedModel } : config}
       vision={vision}
+      collectionText={collectionText}
       grammar={grammar}
       onChoose={onChoose}
       providerDropdown={dropdown}
@@ -149,22 +153,26 @@ function ReanalysisCLI({
   onChoose,
   providerDropdown,
   vision,
+  collectionText,
   grammar,
 }: {
   config: AIConfig;
   initialModel: string;
   vision: boolean;
+  collectionText?: boolean;
   grammar?: boolean;
   onChoose: (config: AIConfig) => void;
   providerDropdown?: List.Props["searchBarAccessory"];
 }) {
   const { pop } = useNavigation();
   const [custom, setCustom] = useState(false);
-  const actionTitle = vision
-    ? "Use This Model for Image"
-    : grammar
-      ? "Use This Model for Grammar"
-      : "Reanalyze with This Model";
+  const actionTitle = collectionText
+    ? "Use Model for Text"
+    : vision
+      ? "Use This Model for Image"
+      : grammar
+        ? "Use This Model for Grammar"
+        : "Reanalyze with This Model";
   const submit = (model: string) => {
     pop();
     onChoose({ ...config, model });
@@ -208,9 +216,11 @@ function ReanalysisCLI({
         />
         <Form.Description
           text={
-            vision
-              ? "This choice is remembered for grammar images only. It does not change AI Settings."
-              : "This model applies only to the current reanalysis. It does not change AI Settings."
+            collectionText
+              ? "This model is remembered for this input type only."
+              : vision
+                ? "This choice is remembered for grammar images only. It does not change AI Settings."
+                : "This model applies only to the current reanalysis. It does not change AI Settings."
           }
         />
       </Form>
@@ -224,7 +234,9 @@ function ReanalysisCLI({
       navigationTitle={
         vision
           ? "Choose Vision Model · Codex CLI"
-          : "Reanalyze Original Text · Codex CLI"
+          : collectionText
+            ? "Choose Text Model · Codex CLI"
+            : "Reanalyze Original Text · Codex CLI"
       }
       searchBarAccessory={providerDropdown}
       filtering={false}
@@ -266,9 +278,11 @@ function ReanalysisCatalog({
   onChoose,
   providerDropdown,
   vision,
+  collectionText,
   grammar,
 }: {
   vision: boolean;
+  collectionText?: boolean;
   grammar?: boolean;
   config: AIConfig;
   onChoose: (config: AIConfig) => void;
@@ -308,13 +322,15 @@ function ReanalysisCatalog({
       }
       provider={config.provider}
       initialModel={configured || undefined}
-      navigationTitle={`${vision ? "Choose Vision Model" : grammar ? "Choose Grammar Model" : "Reanalyze Original Text"} · ${providers[config.provider]}`}
+      navigationTitle={`${vision ? "Choose Vision Model" : grammar ? "Choose Grammar Model" : collectionText ? "Choose Text Model" : "Reanalyze Original Text"} · ${providers[config.provider]}`}
       actionTitle={
-        vision
-          ? "Use This Model for Image"
-          : grammar
-            ? "Use This Model for Grammar"
-            : "Reanalyze with This Model"
+        collectionText
+          ? "Use Model for Text"
+          : vision
+            ? "Use This Model for Image"
+            : grammar
+              ? "Use This Model for Grammar"
+              : "Reanalyze with This Model"
       }
       isLoading={isLoading}
       searchBarAccessory={providerDropdown}

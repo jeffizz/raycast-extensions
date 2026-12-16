@@ -1,3 +1,5 @@
+import { renderText } from "./collection-text";
+import { listRemoteTexts, readRemoteText } from "./reading-backup";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -251,6 +253,10 @@ function AnalysisBackupList({
         icon={images ? Icon.Document : Icon.Image}
         onAction={toggle}
       />
+      <Action.Push
+        title="Browse Collection Text Backups"
+        target={<TextBackups />}
+      />
       {result.start > 0 && (
         <Action
           title="Show Newer Backups"
@@ -351,6 +357,79 @@ export function RemoteReadingBackups() {
       images={images}
       toggle={() => setImages((value) => !value)}
       refresh={() => setRevision((value) => value + 1)}
+    />
+  );
+}
+
+function TextBackups() {
+  const [page, setPage] = useState(0);
+  const abortable = useRef<AbortController>(null);
+  const { data, error, isLoading, revalidate } = usePromise(
+    () => listRemoteTexts(webdavConfig(), abortable.current?.signal),
+    [],
+    { abortable },
+  );
+  const actions = (
+    <>
+      <Action
+        title="Refresh Remote Backups"
+        onAction={() => {
+          setPage(0);
+          void revalidate();
+        }}
+      />
+      {page > 0 && (
+        <Action title="Previous Page" onAction={() => setPage(page - 1)} />
+      )}
+      {(data?.length ?? 0) > (page + 1) * 20 && (
+        <Action title="Next Page" onAction={() => setPage(page + 1)} />
+      )}
+    </>
+  );
+  return (
+    <List navigationTitle="Collection Text Backups" isLoading={isLoading}>
+      <List.EmptyView
+        title={error ? "Could Not List Backups" : "No Text Backups"}
+        actions={<ActionPanel>{actions}</ActionPanel>}
+      />
+      {data?.slice(page * 20, page * 20 + 20).map((file) => (
+        <List.Item
+          key={file.name}
+          title={file.title}
+          accessories={[{ text: backupSize(file.size) }]}
+          actions={
+            <ActionPanel>
+              <Action.Push
+                title="Preview Text"
+                target={<RemoteText file={file} />}
+              />
+              {actions}
+            </ActionPanel>
+          }
+        />
+      ))}
+    </List>
+  );
+}
+function RemoteText({ file }: { file: RemoteFile }) {
+  const abortable = useRef<AbortController>(null);
+  const { data, error, isLoading } = usePromise(
+    (name: string) =>
+      readRemoteText(webdavConfig(), name, abortable.current?.signal),
+    [file.name],
+    { abortable },
+  );
+  return (
+    <Detail
+      navigationTitle="Collection Text Backup"
+      isLoading={isLoading}
+      markdown={
+        data
+          ? renderText(data.document).markdown
+          : error
+            ? "Could not verify text backup."
+            : ""
+      }
     />
   );
 }

@@ -80,6 +80,7 @@ export async function importCollectionImage(
   signal: AbortSignal,
   assets: string,
   quality: ImageQuality = 100,
+  compress = true,
 ) {
   signal.throwIfAborted();
   const handle = await open(path, "r");
@@ -103,7 +104,12 @@ export async function importCollectionImage(
     await writeFile(source, bytes, { mode: 0o600, signal });
     await checkCollectionDimensions(source, signal);
     // Avoid a lossy transcode, flattening animations or reducing 16-bit PNGs to 8 bits.
-    if (format !== "png" || bytes[24] > 8 || bytes.includes("acTL"))
+    if (
+      !compress ||
+      format !== "png" ||
+      bytes[24] > 8 ||
+      bytes.includes("acTL")
+    )
       return bytes;
     const output = join(dir, "output.webp");
     try {

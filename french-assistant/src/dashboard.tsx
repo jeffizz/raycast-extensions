@@ -308,7 +308,7 @@ export default function Dashboard() {
               !(await confirmAlert({
                 title: "Restore Analysis History from WebDAV?",
                 message:
-                  "Import missing analyses, their chats and grammar drafts, and missing collection image sets without overwriting local records. Permanent analyses are kept until manually deleted.",
+                  "Import missing folders, collections, texts, image sets, and analyses with their chats and grammar drafts. Keep existing local records. Permanent analyses are kept until manually deleted.",
                 primaryAction: { title: "Restore Analysis History" },
               }))
             )

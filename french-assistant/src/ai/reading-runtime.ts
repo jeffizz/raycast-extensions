@@ -1,10 +1,18 @@
-import { confirmAlert, environment, LocalStorage } from "@raycast/api";
+import {
+  confirmAlert,
+  environment,
+  LocalStorage,
+  showToast,
+  Toast,
+} from "@raycast/api";
 import { generate, getConfig, type AIConfig } from "./client";
 import { providers } from "./core";
 import { inspectReadingInput } from "./reading-analysis";
 import { preferences, webdavConfig } from "../runtime";
 import {
   backupReadings,
+  deleteTextBackup,
+  textFile,
   deleteReadingBackup,
   removeCollectionImage,
   cleanRemoteImages,
@@ -56,6 +64,7 @@ const pending = new Set<string>();
 let sweep = false;
 let uploading: Promise<void> | undefined;
 let deleting = false;
+let notified = false;
 
 export function removeSavedImage(id: string, file: string, files: string[]) {
   return duringDeletion(() =>
@@ -131,7 +140,17 @@ async function drainBackups() {
       sweep = false;
       pending.clear();
       if (!ids) await migrateDrafts().catch(() => {});
-      await backupReadings(readingHistory, webdavConfig(), ids);
+      const result = await backupReadings(readingHistory, webdavConfig(), ids);
+      if (result.failed && !notified) {
+        notified = true;
+        await showToast({
+          style: Toast.Style.Failure,
+          title: "Analysis Backup Incomplete",
+          message:
+            "Some changes could not be backed up. Local data was kept. Check WebDAV and remote conflicts.",
+        });
+      }
+      if (!ids && !result.failed) notified = false;
     }
   } finally {
     if (!deleting) {
@@ -139,4 +158,14 @@ async function drainBackups() {
       sweep = false;
     }
   }
+}
+
+export function removeCollectionText(id: string, revision: string) {
+  return duringDeletion(async () => {
+    if ((await readingHistory.library.read(id))?.revision !== revision)
+      throw Error("Text changed. Please reopen.");
+    if (preferences().webdavUrl)
+      await deleteTextBackup(readingHistory, webdavConfig(), id);
+    await readingHistory.library.remove(id, revision, textFile(id));
+  });
 }

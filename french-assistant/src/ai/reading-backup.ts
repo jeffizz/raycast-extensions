@@ -1,4 +1,10 @@
 import {
+  indexTree,
+  mergeDirectory,
+  type LibraryNode,
+} from "./collection-library";
+import { validateText } from "./collection-text";
+import {
   imageFile,
   imageLimit,
   imageName,
@@ -47,13 +53,11 @@ export function decodeReadingBackup(raw: string, name: string) {
       (!record.collection ||
         typeof record.collection.id !== "string" ||
         !/^[a-z0-9-]{1,100}$/i.test(record.collection.id) ||
-        ["inbox", "temporary"].includes(record.collection.id) ||
+        ["inbox", "all", "temporary"].includes(record.collection.id) ||
         typeof record.collection.name !== "string" ||
         !record.collection.name.trim() ||
         record.collection.name.length > 120 ||
-        record.collection.name.includes("\\n") ||
-        record.collection.name.includes("\\r") ||
-        record.collection.name.includes("\\0"))) ||
+        /[\r\n\0]/.test(record.collection.name))) ||
     typeof record.id !== "string" ||
     !record.id ||
     record.id.length > 100 ||
@@ -131,7 +135,8 @@ async function remote(
   name: string,
   signal?: AbortSignal,
 ) {
-  if (!validName(name)) throw Error("Invalid reading backup filename.");
+  if (!validName(name) && name !== directoryFile && !isTextFile(name))
+    throw Error("Invalid reading backup filename.");
   const response = await requestWebDAV(config, folder + name, { signal });
   if (!response.ok) {
     await response.body?.cancel();
@@ -389,6 +394,13 @@ export async function backupReadings(
     }
   }
   if (folderFailed) return result;
+  if (!only) {
+    try {
+      await backupLibrary(db, config, result);
+    } catch {
+      result.failed++;
+    }
+  }
   if (!only)
     for (const { id } of await db.images.ids()) {
       try {
@@ -507,10 +519,17 @@ export async function restoreReadings(
   const destination = destinationKey(config);
   const result = { restored: 0, skipped: 0, failed: 0 };
   const files = await listFiles(config);
+  const blocked = await restoreDirectory(db, config, files, result);
+  const legacyTexts = await restoreTexts(db, config, files, result, blocked);
   for (const { name } of files.filter((file) => validName(file.name))) {
     try {
       const { raw, etag } = await remote(config, name);
       const snapshot = decodeReadingBackup(raw, name);
+      if (
+        snapshot.record.collection &&
+        blocked.has(snapshot.record.collection.id)
+      )
+        continue;
       if (await db.restore(snapshot.record, snapshot.turns)) {
         if (etag)
           await db.markBackup(snapshot.record.id, {
@@ -531,6 +550,7 @@ export async function restoreReadings(
       const { raw, etag } = await readIndex(config, name);
       const data = decodeImageIndex(raw, name);
       const collection = data.collection;
+      if (blocked.has(collection.id)) continue;
       if (await db.images.get(collection.id)) {
         result.skipped++;
         continue;
@@ -552,6 +572,8 @@ export async function restoreReadings(
       result.failed++;
     }
   }
+  if (legacyTexts.length)
+    await restoreTexts(db, config, legacyTexts, result, blocked, true);
   return result;
 }
 
@@ -666,4 +688,300 @@ export async function removeCollectionImage(
     await cleanRemoteImages(config, async () => true, file);
   }
   await db.images.set(id, next, expected);
+}
+
+const directoryFile = "collections.json";
+export const textFile = (id: string) => "text-" + hash(id) + ".json";
+const isTextFile = (name: string) => /^text-[a-f0-9]{64}\.json$/.test(name);
+export async function listRemoteTexts(
+  config: BackupConfig,
+  signal?: AbortSignal,
+) {
+  const files = await listFiles(config, signal);
+  const titles = new Map<string, string>();
+  if (files.some((f) => f.name === directoryFile)) {
+    try {
+      const { raw } = await remote(config, directoryFile, signal);
+      const nodes = decodeDirectory(raw);
+      const { paths } = indexTree(nodes);
+      for (const n of nodes)
+        if (!n.folder)
+          titles.set(
+            textFile(n.id),
+            [paths.get(n.id), n.name].filter(Boolean).join(" / "),
+          );
+    } catch {
+      // Listing by filename still allows independent previews of healthy texts.
+      signal?.throwIfAborted();
+    }
+  }
+  return files
+    .filter((f) => isTextFile(f.name))
+    .map((f) => ({ ...f, title: titles.get(f.name) ?? f.name }));
+}
+export async function readRemoteText(
+  config: BackupConfig,
+  file: string,
+  signal?: AbortSignal,
+) {
+  if (!isTextFile(file)) throw Error("Invalid text file.");
+  const remoteFile = await remote(config, file, signal);
+  const value = JSON.parse(remoteFile.raw);
+  if (
+    typeof value?.id !== "string" ||
+    ["inbox", "all", "temporary"].includes(value.id) ||
+    textFile(value.id) !== file ||
+    !/^[a-z0-9-]{1,100}$/i.test(value.id)
+  )
+    throw Error("Invalid text backup.");
+  // Early text files contained only id and document. New files also carry a
+  // recovery path for a missing directory, never authoritative over local nodes.
+  const recovery: LibraryNode[] =
+    value.path === undefined ? [] : decodeNodes(value.path);
+  if (value.path !== undefined) {
+    const byId = new Map(recovery.map((n) => [n.id, n]));
+    let n = byId.get(value.id);
+    if (!n || n.folder || recovery.length > 6)
+      throw Error("Invalid collection path.");
+    while (n) {
+      byId.delete(n.id);
+      n = byId.get(n.parent);
+    }
+    if (byId.size) throw Error("Unexpected entries in collection path.");
+  }
+  return {
+    recovery,
+    ...remoteFile,
+    id: value.id as string,
+    document: validateText(value.document),
+  };
+}
+async function saveLibraryFile(
+  db: ReadingHistory,
+  config: BackupConfig,
+  file: string,
+  body: string,
+  revision = "",
+) {
+  const destination = destinationKey(config),
+    digest = hash(body);
+  const tracked = await db.library.tracking(file, destination);
+  if (tracked?.digest === digest) {
+    if (revision)
+      await db.library.mark(file, destination, tracked.etag, digest, revision);
+    return false;
+  }
+  await ensureFolder(config);
+  const put = await requestWebDAV(config, folder + file, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      ...(tracked ? { "If-Match": tracked.etag } : { "If-None-Match": "*" }),
+    },
+    body,
+  });
+  await put.body?.cancel();
+  if (!put.ok && put.status !== 412)
+    throw Error("Could not back up collection data.");
+  const check = await remote(config, file);
+  if (check.raw !== body || !check.etag)
+    throw Error("Collection data changed on WebDAV.");
+  await db.library.mark(file, destination, check.etag, digest, revision);
+  return true;
+}
+async function backupLibrary(
+  db: ReadingHistory,
+  config: BackupConfig,
+  result: { uploaded: number; unchanged: number; failed: number },
+) {
+  const { nodes, index } = await db.library.tree();
+  const destination = destinationKey(config);
+  try {
+    if (
+      nodes.length ||
+      (await db.library.tracking(directoryFile, destination))
+    ) {
+      indexTree(nodes);
+      await saveLibraryFile(
+        db,
+        config,
+        directoryFile,
+        JSON.stringify({ version: 1, nodes }),
+      );
+    }
+  } catch {
+    result.failed++;
+  }
+  // Each text has its own write precondition. A competing directory edit must
+  // not block these writes. Moving a folder alone never rewrites its texts.
+  for (const { id } of await db.library.pendingTexts(destination)) {
+    try {
+      const path: LibraryNode[] = [];
+      let node = index.get(id);
+      if (!node || node.folder) throw Error("Collection unavailable.");
+      while (node) {
+        path.unshift(node);
+        node = index.get(node.parent);
+      }
+      const text = await db.library.read(id);
+      if (!text) continue;
+      const uploaded = await saveLibraryFile(
+        db,
+        config,
+        textFile(id),
+        JSON.stringify({ id, document: text.document, path }),
+        text.revision,
+      );
+      if (uploaded) result.uploaded++;
+      else result.unchanged++;
+    } catch {
+      result.failed++;
+    }
+  }
+}
+async function restoreDirectory(
+  db: ReadingHistory,
+  config: BackupConfig,
+  files: { name: string }[],
+  result: { restored: number; skipped: number; failed: number },
+) {
+  let blocked = new Set<string>();
+  if (!files.some((f) => f.name === directoryFile)) return blocked;
+  try {
+    const { raw, etag } = await remote(config, directoryFile);
+    const incoming = decodeDirectory(raw);
+    await db.library.change((nodes) => {
+      blocked = mergeDirectory(nodes, incoming);
+    }, true);
+    result.failed += blocked.size;
+    const current = await db.library.tree();
+    if (!etag) result.failed++;
+    else if (
+      blocked.size === 0 &&
+      incoming.some(
+        (n) => JSON.stringify(current.index.get(n.id)) !== JSON.stringify(n),
+      )
+    ) {
+      // A local edit based on this same snapshot is safe to keep pending.
+      // Never adopt a newer remote ETag when the corresponding edits were skipped.
+      const previous = await db.library.tracking(
+        directoryFile,
+        destinationKey(config),
+      );
+      if (previous?.etag !== etag) result.failed++;
+    } else if (!blocked.size)
+      await db.library.mark(
+        directoryFile,
+        destinationKey(config),
+        etag,
+        hash(raw),
+      );
+  } catch {
+    result.failed++;
+  }
+  return blocked;
+}
+
+function decodeDirectory(raw: string): LibraryNode[] {
+  const data = JSON.parse(raw);
+  if (data?.version !== 1 || !Array.isArray(data.nodes))
+    throw Error("Invalid directory backup.");
+  return decodeNodes(data.nodes);
+}
+function decodeNodes(value: unknown): LibraryNode[] {
+  if (!Array.isArray(value)) throw Error("Invalid directory entries.");
+  const nodes = value.map(
+    ({ id, name, parent, folder, position }: LibraryNode) => ({
+      id,
+      name,
+      parent,
+      folder,
+      position,
+    }),
+  );
+  indexTree(nodes);
+  return nodes;
+}
+
+async function restoreTexts(
+  db: ReadingHistory,
+  config: BackupConfig,
+  files: { name: string }[],
+  result: { restored: number; skipped: number; failed: number },
+  blocked: Set<string>,
+  retry = false,
+) {
+  const deferred: { name: string }[] = [];
+  const destination = destinationKey(config);
+  for (const { name } of files.filter((f) => isTextFile(f.name))) {
+    try {
+      const { id, document, raw, etag, recovery } = await readRemoteText(
+        config,
+        name,
+      );
+      if (blocked.has(id)) continue;
+      if (!etag) throw Error("Missing text ETag.");
+      const existing = await db.library.read(id);
+      if (existing) {
+        if (JSON.stringify(existing.document) === JSON.stringify(document))
+          await db.library.mark(
+            name,
+            destination,
+            etag,
+            hash(raw),
+            existing.revision,
+          );
+        result.skipped++;
+        continue;
+      }
+      if (!recovery.length && !retry && !(await db.collection(id))) {
+        deferred.push({ name });
+        continue;
+      }
+      if (recovery.length && !(await db.collection(id))) {
+        await db.library.change((nodes) => {
+          if (mergeDirectory(nodes, recovery).size)
+            throw Error("Collection path conflict.");
+        }, true);
+      }
+      await db.library.restoreText(
+        id,
+        document,
+        name,
+        destination,
+        etag,
+        hash(raw),
+      );
+      result.restored++;
+    } catch {
+      result.failed++;
+    }
+  }
+  return deferred;
+}
+export async function deleteTextBackup(
+  db: ReadingHistory,
+  config: BackupConfig,
+  id: string,
+) {
+  const name = textFile(id),
+    tracking = await db.library.tracking(name, destinationKey(config));
+  const response = await requestWebDAV(config, folder + name, {
+    method: "GET",
+  });
+  await response.body?.cancel();
+  if (response.status === 404) return;
+  if (
+    !response.ok ||
+    !tracking ||
+    strongTag(response.headers.get("etag")) !== tracking.etag
+  )
+    throw Error("Could not verify the remote text. Local text kept.");
+  const deleted = await requestWebDAV(config, folder + name, {
+    method: "DELETE",
+    headers: { "If-Match": tracking.etag },
+  });
+  await deleted.body?.cancel();
+  if (![200, 204, 404].includes(deleted.status))
+    throw Error("Remote removal failed. Local text kept.");
 }

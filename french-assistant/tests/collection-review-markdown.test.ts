@@ -68,20 +68,36 @@ test("collection review escapes pipes and keeps each table entry on one line", (
 
 test("collection review occupies the secondary action slot with or without a selected analysis", () => {
   for (const id of ["inbox", "custom"]) {
-    assert.deepEqual(reviewActions(id, true), [
+    assert.deepEqual(reviewActions(id, true, false), [
       "texts",
+      ...(id === "custom" ? ["addText"] : []),
       "collocations",
       "vocabulary",
       "images",
     ]);
-    assert.deepEqual(reviewActions(id, false), [
+    assert.deepEqual(reviewActions(id, false, false), [
       "images",
       "texts",
+      ...(id === "custom" ? ["addText"] : []),
       "collocations",
       "vocabulary",
     ]);
   }
+  assert.deepEqual(reviewActions("custom", true, true), [
+    "document",
+    "texts",
+    "collocations",
+    "vocabulary",
+    "images",
+  ]);
+  assert.deepEqual(reviewActions("custom", false, true), [
+    "images",
+    "document",
+    "texts",
+    "collocations",
+    "vocabulary",
+  ]);
   assert.equal(overviewTitles.texts, "Analyses");
-  assert.deepEqual(reviewActions("all", true), []);
-  assert.deepEqual(reviewActions("temporary", true), []);
+  assert.deepEqual(reviewActions("all", true, true), []);
+  assert.deepEqual(reviewActions("temporary", true, true), []);
 });

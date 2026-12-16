@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sql, sqlite } from "../core/sqlite";
-import { readingQuoteKey } from "./reading-analysis";
+import { restoreCollectionSQL } from "./collection-library";
 import type { AnalysisCollection } from "./reading-history";
 
 export const imageLimit = 16 * 1024 * 1024;
@@ -132,7 +132,7 @@ export class ReadingImages {
     const result = await sqlite(
       this.path,
       `BEGIN IMMEDIATE;
- INSERT OR IGNORE INTO analysis_collections SELECT ${sql(id)},${sql(name)},${sql(readingQuoteKey(name))},'' WHERE ${sql(id)}!='inbox';
+ ${id === "inbox" ? "" : restoreCollectionSQL(id, name)}
  INSERT OR IGNORE INTO analysis_images VALUES(${sql(id)},${sql(JSON.stringify(files))},${sql(destination)},${sql(etag)},${sql(digest)});
  SELECT changes();COMMIT;`,
       false,

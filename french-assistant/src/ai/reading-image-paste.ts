@@ -43,6 +43,7 @@ export async function pastedImage(
   signal: AbortSignal,
   assets: string,
   quality: ImageQuality,
+  purpose: "images" | "ocr" = "images",
 ) {
   const dir = await mkdtemp(join(tmpdir(), "analysis-paste-"));
   try {
@@ -55,7 +56,16 @@ export async function pastedImage(
     if (path === "large") throw Error("Choose an image up to 16 MiB.");
     if (!path)
       throw Error("Copy a screenshot or a PNG, JPEG or WebP image first.");
-    return await importCollectionImage(path, signal, assets, quality);
+    // Automatic OCR must not open arbitrary clipboard file URLs.
+    if (purpose === "ocr" && !/\.(?:png|jpe?g|webp)$/i.test(path))
+      throw Error("Copy a screenshot or a PNG, JPEG or WebP image first.");
+    return await importCollectionImage(
+      path,
+      signal,
+      assets,
+      quality,
+      purpose === "images",
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

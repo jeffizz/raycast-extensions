@@ -90,6 +90,8 @@ export async function recordUsage(
         ? task
         : task === "reading" ||
             task === "reading-chat" ||
+            task === "collection-text" ||
+            task === "collection-image" ||
             task === "collocation-example"
           ? "analysis"
           : task === "reading-grammar" ||
