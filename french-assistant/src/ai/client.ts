@@ -101,7 +101,10 @@ export async function generate(
     throw Error("Remove possible credentials before sending.");
   const independent = task === "examples" || task === "collocations";
   const quiz = task === "multiple-choice";
-  const grammarDraft = task === "reading-grammar" || task === "topic-grammar";
+  const grammarDraft =
+    task === "reading-grammar" ||
+    task === "library-grammar" ||
+    task === "topic-grammar";
   const cacheable =
     !collectionTask &&
     task !== "chat" &&

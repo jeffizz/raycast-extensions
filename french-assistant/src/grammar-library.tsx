@@ -5,6 +5,7 @@ import {
 } from "./grammar/list-selection";
 import { previewImages } from "./ai/reading-quick-look";
 import { grammarImagePath, grammarQuickLook } from "./grammar/source-preview";
+import { libraryGrammarPayload } from "./ai/reading-analysis";
 import { readingDraftScope } from "./ai/reading-history";
 import { readingHistory, autoBackupReading } from "./ai/reading-runtime";
 import {
@@ -359,6 +360,11 @@ function GrammarLibrary({
             />
           </ActionPanel.Section>
           <ActionPanel.Section title="Create Notes">
+            <Action.Push
+              title="Generate from Topic"
+              icon={Icon.Stars}
+              target={<GrammarDraftForm changed={refresh} />}
+            />
             <Action.Push
               title="Generate from Image"
               icon={Icon.Image}
@@ -1053,11 +1059,11 @@ function RelatedNotes({ id, changed }: { id: string; changed: Refresh }) {
   );
 }
 
-function ReviseNote({
+function GrammarDraftForm({
   section,
   changed,
 }: {
-  section: GrammarNote;
+  section?: GrammarNote;
   changed: Refresh;
 }) {
   const { push } = useNavigation();
@@ -1066,15 +1072,17 @@ function ReviseNote({
   useEffect(() => () => job.current?.abort(), []);
   return (
     <Form
-      navigationTitle="Revise Grammar Note"
+      navigationTitle={section ? "Revise Grammar Note" : "Generate from Topic"}
       isLoading={busy}
       actions={
         <ActionPanel>
           <Action.SubmitForm
-            title="Generate Revision Draft"
+            title={
+              section ? "Generate Revision Draft" : "Generate Grammar Draft"
+            }
             onSubmit={async ({ guidance }: { guidance: string }) => {
               if (job.current) return;
-              if (!guidance.trim() || guidance.length > 1500) {
+              if (section && (!guidance.trim() || guidance.length > 1500)) {
                 await report(
                   Error("Enter 1–1,500 characters of revision guidance."),
                 );
@@ -1084,33 +1092,43 @@ function ReviseNote({
               job.current = controller;
               setBusy(true);
               try {
+                const input = section
+                  ? JSON.stringify({
+                      heading: section.title,
+                      document: section.document,
+                      guidance,
+                    })
+                  : libraryGrammarPayload(guidance);
                 const config = await getConfig();
+                controller.signal.throwIfAborted();
+                const model = `${config.connection === "codex" ? "Codex CLI" : config.provider} (${config.model})`;
                 if (
                   !(await confirmAlert({
-                    title: "Send Note for Revision?",
-                    message: `Send this note and your instructions to ${config.connection === "codex" ? "Codex CLI" : config.provider} (${config.model}). No image will be sent and nothing will be saved automatically.`,
-                    primaryAction: { title: "Generate Revision" },
+                    title: section
+                      ? "Send Note for Revision?"
+                      : "Send Grammar Topic?",
+                    message: section
+                      ? `Send this note and your instructions to ${model}. No image will be sent and nothing will be saved automatically.`
+                      : `Send only your topic to ${model}. You can review the draft before saving.`,
+                    primaryAction: {
+                      title: section ? "Generate Revision" : "Generate Draft",
+                    },
                   }))
                 )
                   return;
                 controller.signal.throwIfAborted();
-                const document = section.document;
                 const draft = (
                   await generate(
                     config,
-                    "grammar-revision",
-                    JSON.stringify({
-                      heading: section.title,
-                      document,
-                      guidance,
-                    }),
+                    section ? "grammar-revision" : "library-grammar",
+                    input,
                     controller.signal,
                   )
                 ).items[0]?.grammarDraft;
                 controller.signal.throwIfAborted();
                 if (!draft?.document)
                   throw Error(
-                    "The model did not return a structured revision.",
+                    "The model did not return a structured grammar draft.",
                   );
                 push(
                   <DraftReview
@@ -1130,7 +1148,15 @@ function ReviseNote({
         </ActionPanel>
       }
     >
-      <Form.TextArea id="guidance" title="Revision Instructions" />
+      <Form.TextArea
+        id="guidance"
+        title={section ? "Revision Instructions" : "Grammar Topic"}
+        placeholder={
+          section
+            ? undefined
+            : "Enter a question, expression or rule of thumb (up to 1,000 characters)"
+        }
+      />
     </Form>
   );
 }
@@ -1299,7 +1325,9 @@ function EntryView({
               <Action.Push
                 title="Revise Grammar Note with AI"
                 icon={Icon.Stars}
-                target={<ReviseNote section={data} changed={refreshEntry} />}
+                target={
+                  <GrammarDraftForm section={data} changed={refreshEntry} />
+                }
               />
               {sourcePath && (
                 <Action.Push

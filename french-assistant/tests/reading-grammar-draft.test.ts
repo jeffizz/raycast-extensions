@@ -3,6 +3,7 @@ import test from "node:test";
 import { instruction, parseCandidates } from "../src/ai/core";
 import {
   readingInstruction,
+  libraryGrammarPayload,
   readingGrammarPayload,
 } from "../src/ai/reading-analysis";
 import {
@@ -185,7 +186,11 @@ test("topic and excerpt drafts retain the same example notes as image drafts", (
   const raw = JSON.stringify({ items: [item] });
   const image = parseCandidates(JSON.stringify(item), "image-grammar")[0]
     .grammarDraft!;
-  for (const task of ["topic-grammar", "reading-grammar"] as const) {
+  for (const task of [
+    "library-grammar",
+    "topic-grammar",
+    "reading-grammar",
+  ] as const) {
     assert.match(instruction(task), /JSON object/);
     assert.match(instruction(task), /"note":/);
     const parsed = parseCandidates(raw, task)[0].grammarDraft!;
@@ -231,6 +236,22 @@ test("supplements stay newest first across storage and excerpt regeneration", ()
     2,
   );
   assert.throws(() => storedReadingDrafts(Array(10).fill(next[0])));
+});
+
+test("library grammar sends only the screened topic and requires one draft", () => {
+  const topic = "被影响用 -é，令人……用 -ant";
+  assert.deepEqual(JSON.parse(libraryGrammarPayload(" " + topic + " ")), {
+    topic,
+  });
+  for (const input of [
+    " ",
+    "x".repeat(1001),
+    "password=supersecret123",
+    "a\0b",
+  ])
+    assert.throws(() => libraryGrammarPayload(input));
+  assert.throws(() => parseCandidates('{"items":[]}', "library-grammar"));
+  assert.match(instruction("library-grammar"), /topic alone/);
 });
 
 test("topic requests screen both fields and preserve the original excerpt", () => {

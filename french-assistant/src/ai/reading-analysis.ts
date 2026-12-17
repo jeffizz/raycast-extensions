@@ -106,6 +106,14 @@ export function inspectReadingInput(text: string) {
   return { sentences, warning };
 }
 
+export function libraryGrammarPayload(input: string) {
+  const topic = input.trim();
+  if (!topic) throw Error("Enter a grammar topic first.");
+  const inspected = inspectReadingInput(topic);
+  if (!inspected.sentences) throw Error(inspected.error);
+  return JSON.stringify({ topic });
+}
+
 export function readingGrammarPayload(text: string, topic?: string) {
   for (const value of topic === undefined ? [text] : [text, topic]) {
     const input = inspectReadingInput(value);

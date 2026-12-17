@@ -95,6 +95,7 @@ export async function recordUsage(
             task === "collocation-example"
           ? "analysis"
           : task === "reading-grammar" ||
+              task === "library-grammar" ||
               task === "topic-grammar" ||
               task === "image-grammar" ||
               task === "grammar-placement" ||
