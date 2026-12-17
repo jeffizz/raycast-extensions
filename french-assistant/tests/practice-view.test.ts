@@ -4,6 +4,7 @@ import { emptyLibrary } from "../src/core/model";
 import { applyImport } from "../src/core/importer";
 import {
   practiceLayoutKey,
+  meaningRevealRow,
   practiceListRow,
   supportsDelayedPronunciation,
 } from "../src/core/practice-view";
@@ -108,5 +109,27 @@ test("revealing list meanings is render-only and grading still records the selec
     recordAnswer(lib, q, grade, "", grade !== 1);
     assert.equal(lib.reviews.length, 1);
     assert.equal(lib.reviews[0].rating, grade);
+  }
+});
+
+test("revealing a meaning explicitly reselects only the active sense for new and review cards", () => {
+  for (const question of ["new:meaning", "review:meaning"]) {
+    const second = JSON.stringify([question, "sense2"]);
+    for (const target of [question, second]) {
+      const row = meaningRevealRow(question, target);
+      const native = row.selection(target)!;
+      assert.notEqual(native, target);
+      assert.equal(row.logicalId(native), target);
+      for (const other of [
+        "first:meaning",
+        question,
+        second,
+        JSON.stringify([question, "example-hint"]),
+      ]) {
+        if (other === target) continue;
+        assert.equal(row.selection(other), other);
+        assert.equal(row.logicalId(other), other);
+      }
+    }
   }
 });

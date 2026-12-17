@@ -44,3 +44,18 @@ export function practiceListRow(
       .trim(),
   };
 }
+
+// Change the native selection together with the revealed row, keeping the
+// logical ID stable for hints, study actions and session navigation.
+export function meaningRevealRow(questionId: string, rowId: string) {
+  const nativeId = JSON.stringify([questionId, "revealed", rowId]);
+  return {
+    questionId,
+    selection(id: string | undefined) {
+      return id === rowId ? nativeId : id;
+    },
+    logicalId(id: string) {
+      return id === nativeId ? rowId : id;
+    },
+  };
+}

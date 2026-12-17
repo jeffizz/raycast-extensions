@@ -40,6 +40,7 @@ import {
 import {
   practiceLayoutKey,
   optionalMeaningSpelling,
+  meaningRevealRow,
   practiceListRow,
   supportsDelayedPronunciation,
 } from "./core/practice-view";
@@ -1052,6 +1053,8 @@ function ActivePracticeSession({
     aiAssisted: boolean;
     nextIndex: number;
   }>();
+  const [revealedRow, setRevealedRow] =
+    useState<ReturnType<typeof meaningRevealRow>>();
   const selectionEpoch = useRef(0);
   const renderedSelectionEpoch = selectionEpoch.current;
   const [pendingCount, setPendingCount] = useState(0);
@@ -1548,6 +1551,13 @@ function ActivePracticeSession({
       }}
     />
   ) : null;
+  const revealRow =
+    listLayout &&
+    revealed &&
+    q.mode === "meaning" &&
+    revealedRow?.questionId === q.id
+      ? revealedRow
+      : undefined;
   const returnToCurrentQuestion = () => {
     practiceTime.record();
     setSelected(q.id);
@@ -1631,6 +1641,12 @@ function ActivePracticeSession({
           onAction={() => {
             if (working.current || ending.current) return;
             practiceTime.record();
+            if (listLayout) {
+              const rowId = selectedOutsideQuestion ? q.id : (selected ?? q.id);
+              selectionEpoch.current++;
+              setRevealedRow(meaningRevealRow(q.id, rowId));
+              setSelected(rowId);
+            }
             setRevealed(true);
             void persistProgress(index, answer, true).catch(report);
             if (
@@ -2018,7 +2034,7 @@ function ActivePracticeSession({
                 ? "Type spelling (optional), or press Return to reveal…"
                 : ""
       }
-      selectedItemId={selected}
+      selectedItemId={revealRow?.selection(selected) ?? selected}
       onSelectionChange={(id) => {
         if (challenge || renderedSelectionEpoch !== selectionEpoch.current)
           return;
@@ -2027,7 +2043,7 @@ function ActivePracticeSession({
           initialSelectionPending.current = false;
           setInitialRowsPending(false);
         }
-        if (id) setSelected(id);
+        if (id) setSelected(revealRow?.logicalId(id) ?? id);
       }}
       navigationTitle={`${{ copy: "Copy Spelling", spelling: "Recall Spelling", meaning: "Recall Meaning", gender: "Noun Gender" }[q.mode]} · ${index + 1} / ${queue.length}`}
     >
@@ -2065,7 +2081,7 @@ function ActivePracticeSession({
           return (
             <Fragment key={rowId}>
               <List.Item
-                id={rowId}
+                id={revealRow?.selection(rowId) ?? rowId}
                 title={
                   listLayout
                     ? row.title
