@@ -5,7 +5,9 @@ import {
   Form,
   List,
   confirmAlert,
+  getSelectedText,
   showToast,
+  Toast,
   useNavigation,
   Icon,
 } from "@raycast/api";
@@ -279,6 +281,24 @@ function SentenceActions({
       )}
     </>
   );
+}
+
+async function inspectSelectedText() {
+  const text = await getSelectedText().catch(() => undefined);
+  if (!text) {
+    await showToast({
+      style: Toast.Style.Failure,
+      title:
+        text === undefined ? "Could Not Read Selection" : "Empty Selection",
+    });
+    return;
+  }
+  const preview = text.slice(0, 120);
+  await showToast({
+    title: "Selected Text",
+    message:
+      JSON.stringify(preview) + (text.length > preview.length ? "…" : ""),
+  });
 }
 
 function SentenceNavigation({
@@ -693,6 +713,11 @@ function Reader({
             />
             {review}
             {followAction}
+            <Action
+              title="Inspect Selected Text"
+              shortcut={{ modifiers: ["cmd", "shift"], key: "i" }}
+              onAction={inspectSelectedText}
+            />
             {!draft && !currentSentence && (
               <SentenceNavigation enter move={startSelection} />
             )}
