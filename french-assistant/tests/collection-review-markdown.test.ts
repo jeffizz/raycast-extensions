@@ -1,5 +1,7 @@
 import {
   reviewActions,
+  initialHistoryView,
+  readingReviewActions,
   overviewTitles,
 } from "../src/ai/collection-review-actions";
 import assert from "node:assert/strict";
@@ -100,4 +102,29 @@ test("collection review occupies the secondary action slot with or without a sel
   assert.equal(overviewTitles.texts, "Analyses");
   assert.deepEqual(reviewActions("all", true, true), []);
   assert.deepEqual(reviewActions("temporary", true, true), []);
+});
+
+test("history opens saved Text only for the selected custom collection", () => {
+  const texts = new Set(["custom", "all", "temporary", "inbox"]);
+  for (const id of ["all", "temporary", "inbox"]) {
+    assert.equal(initialHistoryView(id), "history");
+    assert.equal(initialHistoryView(id, texts), "history");
+  }
+  assert.equal(initialHistoryView("custom"), "loading");
+  assert.equal(initialHistoryView("custom", texts), "reading");
+  assert.equal(initialHistoryView("other", texts), "history");
+  assert.deepEqual(readingReviewActions, [
+    "collocations",
+    "vocabulary",
+    "images",
+  ]);
+});
+
+test("history waits for the local auto-open preference and skips Text when disabled", () => {
+  const texts = new Set(["custom"]);
+  assert.equal(initialHistoryView("custom", texts, "loading"), "loading");
+  assert.equal(initialHistoryView("custom", texts, false), "history");
+  assert.equal(initialHistoryView("custom", undefined, false), "history");
+  assert.equal(initialHistoryView("custom", texts, true), "reading");
+  assert.equal(initialHistoryView("custom", texts), "reading");
 });

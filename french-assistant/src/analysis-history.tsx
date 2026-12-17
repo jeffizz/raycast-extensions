@@ -1,7 +1,12 @@
 import { FolderForm, NodeActions } from "./ai/collection-folders";
 import { compareNodes } from "./ai/collection-library";
-import { CollectionTextAction } from "./ai/collection-text-view";
-import { overviewTitles, reviewActions } from "./ai/collection-review-actions";
+import { TextLoader } from "./ai/collection-text-view";
+import {
+  initialHistoryView,
+  overviewTitles,
+  readingReviewActions,
+  reviewActions,
+} from "./ai/collection-review-actions";
 import { CollectionImages } from "./ai/reading-images-view";
 import {
   Action,
@@ -643,6 +648,54 @@ function RenameCollection({
   );
 }
 
+function ReviewLink({
+  collection,
+  kind,
+  shortcut = false,
+}: {
+  collection: AnalysisCollection;
+  kind: CollectionContent | "images";
+  shortcut?: boolean;
+}) {
+  return kind === "images" ? (
+    <Action.Push
+      title="Images"
+      icon={Icon.Image}
+      target={<CollectionImages id={collection.id} />}
+    />
+  ) : (
+    <Action.Push
+      title={overviewTitles[kind]}
+      icon={overviewIcons[kind]}
+      shortcut={shortcut ? { modifiers: ["cmd"], key: "return" } : undefined}
+      target={<CollectionOverview collection={collection} kind={kind} />}
+    />
+  );
+}
+
+function CollectionReader({
+  collection,
+  present,
+}: {
+  collection: AnalysisCollection;
+  present: boolean;
+}) {
+  return (
+    <TextLoader
+      collection={collection}
+      present={present}
+      launch={launchAnalysis}
+      collectionActions={
+        <ActionPanel.Section title="Collection">
+          {readingReviewActions.map((kind) => (
+            <ReviewLink key={kind} collection={collection} kind={kind} />
+          ))}
+        </ActionPanel.Section>
+      }
+    />
+  );
+}
+
 function CollectionReviewActions({
   present,
   refresh,
@@ -660,31 +713,24 @@ function CollectionReviewActions({
     <ActionPanel.Section title="Collection">
       {actions.map((kind) =>
         kind === "document" || kind === "addText" ? (
-          <CollectionTextAction
-            key={kind}
-            present={kind === "document"}
-            refresh={refresh}
-            collection={collection}
-            launch={launchAnalysis}
-          />
-        ) : kind === "images" ? (
           <Action.Push
             key={kind}
-            title="Images"
-            icon={Icon.Image}
-            target={<CollectionImages id={collection.id} />}
+            title={present ? "Text" : "Add Text"}
+            shortcut={
+              present ? { modifiers: ["cmd"], key: "return" } : undefined
+            }
+            icon={Icon.TextDocument}
+            target={
+              <CollectionReader collection={collection} present={present} />
+            }
+            onPop={refresh}
           />
         ) : (
-          <Action.Push
+          <ReviewLink
             key={kind}
-            title={overviewTitles[kind]}
-            icon={overviewIcons[kind]}
-            shortcut={
-              kind === "texts" && !actions.includes("document")
-                ? { modifiers: ["cmd"], key: "return" }
-                : undefined
-            }
-            target={<CollectionOverview collection={collection} kind={kind} />}
+            collection={collection}
+            kind={kind}
+            shortcut={kind === "texts" && !present}
           />
         ),
       )}
@@ -969,7 +1015,11 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
   const collection = selectedScope ?? initialScope;
   const ready = !!collection && (temporary || !loadingPreference);
   const activeId = collection?.id ?? ALL_ANALYSES;
-  const { data: metadata, revalidate: reloadMetadata } = usePromise(
+  const {
+    data: metadata,
+    error: metadataError,
+    revalidate: reloadMetadata,
+  } = usePromise(
     async () => ({
       tree: await history.library.tree(),
       texts: new Set((await history.library.ids()).map((r) => r.id)),
@@ -1011,6 +1061,31 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
     [query, order, page, activeId],
     { abortable, execute: ready },
   );
+  const {
+    value: autoOpenText = true,
+    setValue: setAutoOpenText,
+    isLoading: loadingAutoOpenText,
+  } = useLocalStorage<boolean>("analysis-history-auto-open-text", true);
+  const launched = useRef(false);
+  const entry =
+    temporary || selectedScope || metadataError
+      ? "history"
+      : initialHistoryView(
+          activeId,
+          metadata?.texts,
+          loadingAutoOpenText ? "loading" : autoOpenText,
+        );
+  useEffect(() => {
+    if (launched.current || !ready || !collection || entry === "loading")
+      return;
+    launched.current = true;
+    if (entry === "reading") {
+      push(<CollectionReader collection={collection} present />, () => {
+        void reloadMetadata();
+        void revalidate();
+      });
+    }
+  }, [ready, collection, entry, push, reloadMetadata, revalidate]);
   const current =
     data?.query === query &&
     data.page === page &&
@@ -1086,6 +1161,17 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
           icon={Icon.Clock}
           target={<AnalysisHistory temporary />}
           onPop={() => revalidate()}
+        />
+      )}
+      {!temporary && !loadingAutoOpenText && (
+        <Action
+          title={
+            autoOpenText
+              ? "Disable Auto-Open Reading View"
+              : "Enable Auto-Open Reading View"
+          }
+          icon={Icon.TextDocument}
+          onAction={() => setAutoOpenText(!autoOpenText).catch(report)}
         />
       )}
       <ActionPanel.Submenu title="Sort History" icon={Icon.NumberList}>
@@ -1205,6 +1291,7 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
       {error && <Action title="Retry" onAction={() => revalidate()} />}
     </ActionPanel.Section>
   );
+  if (!launched.current && entry === "loading") return <List isLoading />;
   return (
     <List
       navigationTitle={

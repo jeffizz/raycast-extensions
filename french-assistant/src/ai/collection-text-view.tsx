@@ -42,7 +42,7 @@ import { generate, getConfig } from "./client";
 
 type Props = {
   present: boolean;
-  refresh: () => void;
+  collectionActions: React.ReactNode;
   collection: AnalysisCollection;
   launch: (
     text: string,
@@ -53,25 +53,18 @@ type Props = {
     refresh: () => void,
   ) => Promise<void>;
 };
-export function CollectionTextAction(props: Props) {
-  return (
-    <Action.Push
-      title={props.present ? "Text" : "Add Text"}
-      shortcut={
-        props.present ? { modifiers: ["cmd"], key: "return" } : undefined
-      }
-      onPop={props.refresh}
-      icon={Icon.TextDocument}
-      target={<TextLoader {...props} />}
-    />
-  );
-}
-function TextLoader(props: Props) {
+export function TextLoader(props: Props) {
+  const { pop } = useNavigation();
   const { data, error, isLoading, revalidate } = usePromise(
     async (id: string) => ({ text: await db.library.read(id) }),
     [props.collection.id],
   );
-  return data ? (
+  // A removed Text must never turn a read-only open into a clipboard import.
+  const missing = props.present && !!data && !data.text;
+  useEffect(() => {
+    if (missing) pop();
+  }, [missing, pop]);
+  return data && !missing ? (
     <Reader {...props} saved={data.text} />
   ) : (
     <Detail
@@ -321,7 +314,12 @@ function nextLayout(layout: Layout): Layout {
       : "interleaved";
 }
 type Saved = { revision: string; document: CollectionText };
-function Reader({ collection, launch, saved }: Props & { saved?: Saved }) {
+function Reader({
+  collection,
+  launch,
+  saved,
+  collectionActions,
+}: Props & { saved?: Saved }) {
   const { id, name } = collection;
   const { push, pop } = useNavigation();
   const [record, setRecord] = useState(saved);
@@ -725,6 +723,7 @@ function Reader({ collection, launch, saved }: Props & { saved?: Saved }) {
               }
               layout={layout}
             />
+            {!draft && collectionActions}
             {!draft && !currentSentence && manage}
           </ActionPanel>
         }

@@ -30,3 +30,21 @@ export function reviewActions(
   else actions.unshift("images");
   return actions;
 }
+
+export function initialHistoryView(
+  id: string,
+  texts?: ReadonlySet<string>,
+  autoOpen: boolean | "loading" = true,
+) {
+  if ([ALL_ANALYSES, TEMPORARY_ANALYSES, ANALYSIS_INBOX].includes(id))
+    return "history";
+  if (autoOpen === false) return "history";
+  if (autoOpen === "loading" || !texts) return "loading";
+  return texts.has(id) ? "reading" : "history";
+}
+
+export const readingReviewActions = [
+  "collocations",
+  "vocabulary",
+  "images",
+] as const;
