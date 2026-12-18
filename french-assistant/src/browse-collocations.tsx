@@ -1,59 +1,37 @@
 import { Action, ActionPanel, Icon, List, useNavigation } from "@raycast/api";
 import { useLocalStorage, usePromise } from "@raycast/utils";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { AIWordTool } from "./ai/workflow";
+import { StudyWord } from "./ai/study-examples";
+import { translationValues } from "./core/presentation";
+import { expressionSpeech } from "./core/model";
+import { AIWordActions } from "./ai/workflow";
 import {
   collocationDetailMarkdown,
   collocationSelection,
   inlineCollocationExample,
   inlineExampleId,
 } from "./core/collocation-presentation";
-import {
-  COLLOCATION_PAGE_SIZE,
-  type CollocationSort,
-  type CollocationPos,
-} from "./core/sqlite";
+import { COLLOCATION_PAGE_SIZE, type CollocationSort } from "./core/sqlite";
 import { preferences, report, store } from "./runtime";
 import { speakTexts, stopSpeech } from "./speech";
 
-type Row = Awaited<
-  ReturnType<typeof store.loadCollocationPage>
->["rows"][number];
+type Row = Awaited<ReturnType<typeof store.loadExpressionPage>>["rows"][number];
 type Layout = "inline" | "detail";
 const sortOptions: { value: CollocationSort; title: string }[] = [
   { value: "recent", title: "Recently Viewed" },
   { value: "frequent", title: "Most Viewed" },
   { value: "alphabetical", title: "Alphabetical" },
 ];
-const posLabels: Record<CollocationPos, string> = {
-  all: "All Parts of Speech",
-  verb: "Verbs",
-  noun: "Nouns",
-  adjective: "Adjectives",
-  adverb: "Adverbs",
-};
-const rowId = (row: Row) => `collocation:${row.wordId}:${row.id}`;
-const countLabel = (words: number, collocations: number) =>
-  `${words.toLocaleString()} ${words === 1 ? "word" : "words"} · ${collocations.toLocaleString()} ${collocations === 1 ? "collocation" : "collocations"}`;
-
+const rowId = (row: Row) => row.id;
+const countLabel = (n: number) =>
+  `${n.toLocaleString()} ${n === 1 ? "expression" : "expressions"}`;
 const speakExample = (french: string) => speakTexts([french]).catch(report);
-
-function OpenCandidates({ onAction }: { onAction: () => Promise<void> }) {
-  return (
-    <Action
-      title="Open AI Collocation Candidates"
-      icon={Icon.Stars}
-      shortcut={{ modifiers: ["cmd"], key: "i" }}
-      onAction={onAction}
-    />
-  );
-}
 
 export default function BrowseCollocations() {
   const { push } = useNavigation();
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
-  const [pos, setPos] = useState<CollocationPos>("all");
+
   const [sort, setSort] = useState<CollocationSort>("recent");
   const {
     value: layout,
@@ -69,35 +47,21 @@ export default function BrowseCollocations() {
   const opening = useRef(false);
   const recording = useRef<Promise<void> | undefined>(undefined);
   const { data, error, isLoading, revalidate } = usePromise(
-    async (
-      text: string,
-      pageIndex: number,
-      order: CollocationSort,
-      sensePos: CollocationPos,
-    ) => {
+    async (text: string, pageIndex: number, order: CollocationSort) => {
       const signal = abortable.current?.signal;
       await recording.current;
-      return store.loadCollocationPage(
-        text,
-        pageIndex,
-        order,
-        signal,
-        sensePos,
-      );
+      return store.loadExpressionPage(text, pageIndex, order, signal);
     },
-    [query, page, sort, pos],
+    [query, page, sort],
     { abortable },
   );
   const current =
-    data?.query === query &&
-    data.page === page &&
-    data.sort === sort &&
-    data.pos === pos
+    data?.query === query && data.page === page && data.sort === sort
       ? data
       : undefined;
   const pageCount = Math.max(
     1,
-    Math.ceil((current?.matchingCollocations ?? 0) / COLLOCATION_PAGE_SIZE),
+    Math.ceil((current?.matches ?? 0) / COLLOCATION_PAGE_SIZE),
   );
   const rows = layoutLoading ? [] : (current?.rows ?? []);
   const ids = rows.map(rowId);
@@ -125,7 +89,7 @@ export default function BrowseCollocations() {
     if (recording.current) return;
     // Refresh sort order on the next page load, not mid-read.
     recording.current = store
-      .recordCollocationView(row.wordId, row.id)
+      .recordExpressionView(row.id)
       .catch(async (error) => {
         await report(error);
       })
@@ -133,27 +97,33 @@ export default function BrowseCollocations() {
         recording.current = undefined;
       });
   };
-  const openCandidates = async (wordId: string, senseId: string | null) => {
+  const study = async (row: Row) => {
     if (opening.current) return;
     opening.current = true;
     stopSpeech();
     try {
-      const {
-        words: [word],
-      } = await store.loadWordContent(wordId);
-      if (word.archived) throw Error("This word is now archived.");
+      const lib = await store.loadWordContent(row.id);
+      if (lib.words[0].archived || lib.words[0].entryType !== "expression")
+        throw Error("Expression changed. Refresh and retry.");
       push(
-        <AIWordTool
-          word={word}
-          initialTool="collocations"
-          selectedSenseId={senseId ?? undefined}
-          onSaved={async () => {
-            await revalidate();
-          }}
+        <StudyWord
+          wordId={row.id}
+          libraryId={lib.libraryId}
+          backTitle="Back to Expressions"
+          renderWordActions={(word, senseId, refresh) => (
+            <AIWordActions
+              word={word}
+              selectedSenseId={senseId}
+              onSaved={refresh}
+            />
+          )}
         />,
+        () => {
+          void revalidate();
+        },
       );
-    } catch (error) {
-      await report(error);
+    } catch (e) {
+      await report(e);
     } finally {
       opening.current = false;
     }
@@ -168,22 +138,6 @@ export default function BrowseCollocations() {
         await setLayout(inline ? "detail" : "inline");
       }}
     />
-  );
-  const posAction = (
-    <ActionPanel.Submenu title="Filter by Part of Speech" icon={Icon.Filter}>
-      {(Object.keys(posLabels) as CollocationPos[]).map((value) => (
-        <Action
-          key={value}
-          title={posLabels[value]}
-          icon={pos === value ? Icon.Checkmark : undefined}
-          onAction={() => {
-            if (pos === value) return;
-            setPos(value);
-            changePage(0);
-          }}
-        />
-      ))}
-    </ActionPanel.Submenu>
   );
   const pagingActions = (
     <ActionPanel.Section title="Pages">
@@ -207,12 +161,18 @@ export default function BrowseCollocations() {
   );
   const actions = (row: Row) => {
     const id = rowId(row);
-    const expand = inline && expandedId !== id;
-    const onOpenCandidates = () => openCandidates(row.wordId, row.senseId);
+    const expand = !!row.french && inline && expandedId !== id;
+
     return (
       <ActionPanel>
         <Action
-          title={expand ? "Expand Example" : "Speak Example"}
+          title={
+            !row.french
+              ? "Speak Expression"
+              : expand
+                ? "Expand Example"
+                : "Speak Example"
+          }
           icon={expand ? Icon.BlankDocument : Icon.SpeakerHigh}
           onAction={() => {
             if (expand) {
@@ -221,34 +181,28 @@ export default function BrowseCollocations() {
               setSelection({ active: id, expanded: id });
               return;
             }
-            if (!inline) recordView(row);
-            return speakExample(row.french);
+            if (!inline || !row.french) recordView(row);
+            return speakExample(row.french || expressionSpeech(row.pattern));
           }}
         />
-        <OpenCandidates onAction={onOpenCandidates} />
-        {posAction}
+        <Action
+          title="Study This Expression"
+          shortcut={{ modifiers: ["cmd"], key: "l" }}
+          onAction={() => study(row)}
+        />
+
         {layoutAction}
         {pagingActions}
       </ActionPanel>
     );
   };
 
-  const groups = new Map<string, Row[]>();
-  for (const row of rows) {
-    const group = groups.get(row.wordId);
-    if (group) group.push(row);
-    else groups.set(row.wordId, [row]);
-  }
   const loading = isLoading || layoutLoading;
-  const totals = data
-    ? countLabel(data.totalWords, data.totalCollocations)
-    : "";
+  const totals = data ? countLabel(data.total) : "";
   const status = [
     totals,
-    pos !== "all" ? posLabels[pos] : "",
-    current && (query.trim() || pos !== "all")
-      ? `${countLabel(current.matchingWords, current.matchingCollocations)} found`
-      : "",
+
+    current && query.trim() ? `${countLabel(current.matches)} found` : "",
     current && pageCount > 1 ? `Page ${page + 1} of ${pageCount}` : "",
   ]
     .filter(Boolean)
@@ -257,9 +211,9 @@ export default function BrowseCollocations() {
   return (
     <List
       navigationTitle={
-        status ? `Browse Collocations  —  ${status}` : "Browse Collocations"
+        status ? `Browse Expressions  —  ${status}` : "Browse Expressions"
       }
-      searchBarPlaceholder="Search words, collocations, or meanings"
+      searchBarPlaceholder="Search related words, expressions, or meanings"
       isLoading={loading}
       isShowingDetail={!inline}
       selectedItemId={activeId}
@@ -273,7 +227,7 @@ export default function BrowseCollocations() {
       throttle
       searchBarAccessory={
         <List.Dropdown
-          tooltip="Sort Collocations"
+          tooltip="Sort Expressions"
           value={sort}
           onChange={(value) => {
             const option = sortOptions.find((item) => item.value === value);
@@ -293,7 +247,6 @@ export default function BrowseCollocations() {
       }}
       actions={
         <ActionPanel>
-          {posAction}
           {layoutAction}
           {pagingActions}
           {error && (
@@ -306,56 +259,54 @@ export default function BrowseCollocations() {
         </ActionPanel>
       }
     >
-      {!loading && groups.size === 0 && (
+      {!loading && rows.length === 0 && (
         <List.EmptyView
           icon={error ? Icon.ExclamationMark : Icon.MagnifyingGlass}
           title={
             error
-              ? "Could Not Load Collocations"
-              : query.trim() || pos !== "all"
-                ? "No Matching Collocations"
-                : "No Saved Collocations"
+              ? "Could Not Load Expressions"
+              : query.trim()
+                ? "No Matching Expressions"
+                : "No Saved Expressions"
           }
           description={error?.message}
         />
       )}
-      {Array.from(groups, ([wordId, items]) => (
-        <List.Section key={wordId} title={items[0].word}>
-          {items.map((row) => {
-            const id = rowId(row);
-            const showExample = id === expandedId;
-            const itemActions = actions(row);
-            return (
-              <Fragment key={id}>
-                <List.Item
-                  id={id}
-                  title={row.pattern}
-                  subtitle={row.meaning}
-                  detail={
-                    !inline && id === activeId ? (
-                      <List.Item.Detail
-                        markdown={collocationDetailMarkdown(
-                          row,
-                          preferences().languageMode,
-                        )}
-                      />
-                    ) : undefined
-                  }
-                  actions={itemActions}
-                />
-                {showExample && (
-                  <List.Item
-                    id={inlineExampleId(id)}
-                    icon={Icon.BlankDocument}
-                    {...inlineCollocationExample(row.french, row.translation)}
-                    actions={itemActions}
+      {rows.map((row) => {
+        const id = rowId(row);
+        const showExample = id === expandedId;
+        const itemActions = actions(row);
+        return (
+          <Fragment key={id}>
+            <List.Item
+              id={id}
+              title={row.pattern}
+              subtitle={translationValues(row, preferences().languageMode)
+                .filter(Boolean)
+                .join(" · ")}
+              detail={
+                !inline && id === activeId ? (
+                  <List.Item.Detail
+                    markdown={collocationDetailMarkdown(
+                      row,
+                      preferences().languageMode,
+                    )}
                   />
-                )}
-              </Fragment>
-            );
-          })}
-        </List.Section>
-      ))}
+                ) : undefined
+              }
+              actions={itemActions}
+            />
+            {showExample && (
+              <List.Item
+                id={inlineExampleId(id)}
+                icon={Icon.BlankDocument}
+                {...inlineCollocationExample(row.french, row.translation)}
+                actions={itemActions}
+              />
+            )}
+          </Fragment>
+        );
+      })}
     </List>
   );
 }

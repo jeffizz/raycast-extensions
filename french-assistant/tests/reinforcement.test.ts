@@ -179,7 +179,13 @@ test("bounded candidate pages prioritize confusion members but reject any matchi
     ),
     [],
   );
-  assert.deepEqual(Object.keys(rows[0]), ["id", "word", "rank", "senses"]);
+  assert.deepEqual(Object.keys(rows[0]), [
+    "id",
+    "word",
+    "entryType",
+    "rank",
+    "senses",
+  ]);
   const exact = await store.loadChoiceReferences(libraryId, "word", [
     linked.word,
     "missing",

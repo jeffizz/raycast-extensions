@@ -64,7 +64,7 @@ function collectionName(value: string) {
   return { name, key };
 }
 
-export type CollectionContent = "texts" | "collocations" | "vocabulary";
+export type CollectionContent = "texts" | "expressions" | "vocabulary";
 
 export function readingDraftScope(id: string, text: string) {
   return createHash("sha256")
@@ -115,7 +115,7 @@ export class ReadingHistory {
     return (this.ready ??= (async () => {
       await mkdir(this.root, { recursive: true, mode: 0o700 });
       await this.migrateLegacy();
-      await sqlite(
+      const schema = await sqlite(
         this.path,
         `PRAGMA secure_delete=ON;
         CREATE TABLE IF NOT EXISTS readings(id TEXT PRIMARY KEY, at TEXT NOT NULL, excerpt TEXT NOT NULL, translation TEXT NOT NULL, search TEXT NOT NULL, data TEXT NOT NULL);
@@ -134,8 +134,27 @@ export class ReadingHistory {
         END;
         CREATE TRIGGER IF NOT EXISTS reading_chat_cleanup AFTER DELETE ON readings BEGIN
           DELETE FROM reading_chat_turns WHERE reading_id=OLD.id;
-        END;`,
+        END;
+        PRAGMA user_version;`,
+        false,
+        "list",
       );
+      if (schema.split("\n").at(-1) === "0") {
+        // A new revision queues permanent analyses without discarding their WebDAV ETags.
+        await sqlite(
+          this.path,
+          `BEGIN IMMEDIATE;
+          UPDATE readings SET data=json_set(
+            json_remove(data,'$.analysis.collocations'),
+            '$.analysis.expressions', json_extract(data,'$.analysis.collocations'),
+            '$.revision', lower(hex(randomblob(16)))
+          )
+          WHERE json_type(data,'$.analysis.collocations')='array'
+            AND json_type(data,'$.analysis.expressions') IS NULL;
+          PRAGMA user_version=1;
+          COMMIT;`,
+        );
+      }
       await chmod(this.path, 0o600);
     })().catch((error) => {
       this.ready = undefined;
@@ -257,12 +276,12 @@ export class ReadingHistory {
     const texts = kind === "texts";
     const title = texts
       ? "r.data ->> '$.text'"
-      : kind === "collocations"
+      : kind === "expressions"
         ? "item.value ->> '$.pattern'"
         : "item.value ->> '$.headword'";
     const gloss = texts
       ? "r.data ->> '$.analysis.translation'"
-      : kind === "collocations"
+      : kind === "expressions"
         ? "item.value ->> '$.meaning'"
         : "item.value ->> '$.zh'";
     const count = texts
@@ -298,7 +317,7 @@ export class ReadingHistory {
       source: string;
       candidate:
         | ReadingAnalysis["vocabulary"][number]
-        | ReadingAnalysis["collocations"][number]
+        | ReadingAnalysis["expressions"][number]
         | null;
     }[];
     return {
@@ -366,7 +385,10 @@ export class ReadingHistory {
         row.text,
         row.analysis.translation,
         ...row.analysis.vocabulary.map((item) => item.headword),
-        ...row.analysis.collocations.map((item) => item.headword),
+        ...row.analysis.expressions.flatMap((item) => [
+          item.pattern,
+          item.headword,
+        ]),
       ].join(" "),
     );
   }

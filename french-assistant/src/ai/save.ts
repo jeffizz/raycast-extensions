@@ -1,4 +1,12 @@
-import { canonical, Library, newWord, now, uid, Word } from "../core/model";
+import {
+  EXPRESSION_POS,
+  canonical,
+  Library,
+  newWord,
+  now,
+  uid,
+  Word,
+} from "../core/model";
 import { Candidate, candidateSense, Task } from "./core";
 import { sameSenseHeadword } from "./duplicates";
 import { familyMatchKey } from "./family";
@@ -35,6 +43,17 @@ export function separateSenseHeadword(
     !sameSenseHeadword(headword, word.word)
     ? headword
     : "";
+}
+
+export function autoSaveFirstExamples(word: Word) {
+  return !word.examples.length;
+}
+
+export function expressionSenses(items: Candidate[]) {
+  return (
+    items.length > 0 &&
+    items.every((item) => item.pos?.trim().toLowerCase() === EXPRESSION_POS)
+  );
 }
 
 export function saveAI(
@@ -81,9 +100,7 @@ export function saveAI(
       word.word !== options.word.word ||
       JSON.stringify(word.senses) !== JSON.stringify(options.word.senses) ||
       word.mnemonic !== options.word.mnemonic ||
-      word.collocations !== options.word.collocations ||
-      JSON.stringify(word.collocationEntries) !==
-        JSON.stringify(options.word.collocationEntries) ||
+      word.entryType !== options.word.entryType ||
       JSON.stringify(word.examples) !== JSON.stringify(options.word.examples))
   )
     throw Error("Word content changed. Reopen AI preview.");
@@ -93,17 +110,21 @@ export function saveAI(
     if (lib.words.some((w) => familyMatchKey(w.word) === spellingKey))
       throw Error("Word already exists. Open its AI Senses action instead.");
     word = newWord(options.spelling, candidateSense(items[0]));
+    if (expressionSenses(items)) word.entryType = "expression";
     word.senses = [];
     lib.words.push(word);
   }
   if (task === "senses") {
     const replaced = new Set<string>();
-    items.forEach((item, i) => {
-      const headword = separateSenseHeadword(
-        item,
-        word!,
-        options.separatePronominal,
-      );
+    items.forEach((candidate, i) => {
+      const item =
+        word!.entryType === "expression"
+          ? { ...candidate, pos: EXPRESSION_POS }
+          : candidate;
+      const headword =
+        word!.entryType === "expression"
+          ? undefined
+          : separateSenseHeadword(item, word!, options.separatePronominal);
       if (headword) {
         const sense = { ...candidateSense(item), source };
         let destination = lib.words.find(
@@ -178,31 +199,7 @@ export function saveAI(
           senseId: options.senseId,
         });
   } else if (task === "collocations") {
-    if (!options.senseId || !word.senses.some((s) => s.id === options.senseId))
-      throw Error("Select an existing target sense.");
-    word.collocationEntries ??= [];
-    for (const c of items) {
-      if (!c.pattern || !c.meaning || !c.french || !c.translation)
-        throw Error("Incomplete collocation.");
-      if (
-        !word.collocationEntries.some(
-          (e) =>
-            e.senseId === options.senseId &&
-            canonical(e.pattern) === canonical(c.pattern!),
-        )
-      )
-        word.collocationEntries.push({
-          id: uid(),
-          senseId: options.senseId,
-          pattern: c.pattern,
-          meaning: c.meaning,
-          preposition: c.preposition || undefined,
-          french: c.french,
-          translation: c.translation,
-          source,
-          createdAt: now(),
-        });
-    }
+    throw Error("Use the expression review to save expressions.");
   } else if (task === "mnemonic") {
     const text = items.map((i) => i.text ?? "").join("\n\n");
     word.mnemonic =

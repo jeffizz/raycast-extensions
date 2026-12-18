@@ -51,6 +51,7 @@ test("discovery remains primary and mixed matched/new results are preserved", ()
   const c = {
     pattern: "servir un plat",
     meaning: "端上一道菜",
+    en: "serve a dish",
     preposition: "",
     french: "Je sers un plat.",
     translation: "我端上一道菜。",
@@ -201,7 +202,6 @@ test("duplicate context is bounded, sense-scoped and contains no notes or learni
     },
     { id: "other", senseId: "other", french: "Secret", translation: "Secret" },
   ];
-  w.collocationEntries = [];
   const context = duplicateContext(w, "examples", w.senses[0].id);
   assert.equal(context.length, 1);
   assert.equal(context[0].ref, "0");
@@ -222,10 +222,73 @@ test("duplicate context is bounded, sense-scoped and contains no notes or learni
   }));
   assert.equal(duplicateContext(w, "senses").length, 32);
   assert.equal(duplicateContext(w, "senses")[0].zh.length, 240);
-  assert.match(instruction("collocations"), /practical core collocations/);
+  assert.match(instruction("collocations"), /practical core expressions/);
 });
 
-test("example and collocation matching includes word-level entries without mixing senses", () => {
+test("both prompts prioritize reusable expressions and share French pattern notation", () => {
+  for (const task of ["collocations", "reading"] as const) {
+    const prompt = instruction(task);
+    assert.match(prompt, /common, practical core expressions/);
+    assert.match(prompt, /Never pad the list/);
+    assert.match(prompt, /general grammar rules/);
+    assert.match(
+      prompt,
+      /idioms, discourse connectors and conversational formulas/,
+    );
+    for (const pattern of [
+      "permettre qch à qn",
+      "passer de qch à qch",
+      "avoir du mal à + inf",
+      "il vaut mieux que + subj.",
+      "que + ind.",
+      "en revanche",
+      "ça vaut le coup",
+    ]) {
+      assert.ok(prompt.includes(pattern), pattern);
+    }
+  }
+  assert.match(
+    instruction("reading"),
+    /at most 6 expressions actually used in the supplied text/,
+  );
+  assert.match(
+    instruction("collocations"),
+    /exactly one item for that requested expression/,
+  );
+});
+
+test("expression suggestions may be empty and are limited to five per word", () => {
+  const suggestions = (items: unknown[]) =>
+    parseCandidates(JSON.stringify({ items }), "collocations");
+  assert.deepEqual(suggestions([]), []);
+  assert.throws(() => parseCandidates('{"items":[]}', "senses"));
+  const items = [
+    {
+      pattern: "passer de qch à qch",
+      meaning: "从某事转到另一事",
+      en: "move from one thing to another",
+    },
+    {
+      pattern: "il vaut mieux que + subj.",
+      meaning: "最好……",
+      en: "it is better that",
+    },
+    { pattern: "en revanche", meaning: "相反", en: "on the other hand" },
+    { pattern: "ça vaut le coup", meaning: "值得", en: "it is worth it" },
+    {
+      pattern: "avoir du mal à + inf",
+      meaning: "做某事有困难",
+      en: "have difficulty doing something",
+    },
+  ];
+  assert.deepEqual(
+    suggestions(items).map((item) => item.pattern),
+    items.map((item) => item.pattern),
+  );
+  assert.throws(() => suggestions([...items, items[0]]), /up to 5 expressions/);
+});
+
+test("example matching includes word-level entries without mixing senses", () => {
   const w = word();
   const senseId = w.senses[0].id;
   w.examples = [
@@ -236,17 +299,6 @@ test("example and collocation matching includes word-level entries without mixin
       french: "Une autre phrase.",
       translation: "",
       senseId: "other",
-    },
-  ];
-  w.collocationEntries = [
-    {
-      id: "collocation",
-      pattern: "servir un plat",
-      meaning: "端上一道菜",
-      french: "Je sers un plat.",
-      translation: "",
-      source: { kind: "ai", at: "now" },
-      createdAt: "now",
     },
   ];
   assert.deepEqual(
@@ -260,11 +312,6 @@ test("example and collocation matching includes word-level entries without mixin
   assert.equal(
     candidateMatch({ french: "Une autre phrase." }, w, "examples", senseId),
     undefined,
-  );
-  assert.equal(
-    candidateMatch({ pattern: "servir un plat" }, w, "collocations", senseId)
-      ?.status,
-    "equivalent",
   );
 });
 
@@ -283,17 +330,6 @@ test("usage generation input stays stable after saving, but local matches reflec
     undefined,
   );
   w.examples.push({ id: "e", ...example, senseId });
-  w.collocationEntries = [
-    {
-      id: "c",
-      ...example,
-      ...collocation,
-      pattern: "servir quelque chose à quelqu’un",
-      senseId,
-      source: { kind: "ai", at: "now" },
-      createdAt: "now",
-    },
-  ];
   assert.deepEqual(tasks.map(input), before);
   for (const task of tasks) {
     assert.doesNotMatch(input(task), /existingContent|Il sert|servir qch/);
@@ -304,23 +340,10 @@ test("usage generation input stays stable after saving, but local matches reflec
     "equivalent",
   );
   assert.equal(
-    candidateMatch(collocation, w, "collocations", senseId)?.status,
-    "equivalent",
-  );
-  assert.equal(
     candidateMatch(
       { ...example, french: "Il apporte un plat." },
       w,
       "examples",
-      senseId,
-    )?.status,
-    "overlap",
-  );
-  assert.equal(
-    candidateMatch(
-      { ...collocation, pattern: "servir qch de qn" },
-      w,
-      "collocations",
       senseId,
     )?.status,
     "overlap",

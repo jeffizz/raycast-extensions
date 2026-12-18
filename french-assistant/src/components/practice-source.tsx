@@ -7,6 +7,7 @@ import { autoBackup, report, store } from "../runtime";
 
 type Values = {
   collectionIds: string[];
+  entryType: string;
   pos: string;
   familiarity: string;
 };
@@ -22,9 +23,14 @@ export function PracticeSource({
   const { pop } = useNavigation();
   const settings = modeSettings(library, mode);
   const filters = practiceSourceFilters(settings);
-  const { itemProps, handleSubmit } = useForm<Values>({
+  const {
+    itemProps,
+    handleSubmit,
+    values: form,
+  } = useForm<Values>({
     initialValues: {
       ...filters,
+      entryType: filters.entryType ?? "all",
       collectionIds: collectionSelectionIds(filters.collectionId),
     },
     onSubmit: async (values) => {
@@ -53,7 +59,15 @@ export function PracticeSource({
             sourceFilters: {
               collectionId: "",
               collectionIds: [...new Set(values.collectionIds)],
-              pos: values.pos as PracticeSourceFilters["pos"],
+              ...(mode === "meaning"
+                ? {
+                    entryType:
+                      values.entryType as PracticeSourceFilters["entryType"],
+                  }
+                : {}),
+              pos: (values.entryType === "expression"
+                ? filters.pos
+                : values.pos) as PracticeSourceFilters["pos"],
               familiarity:
                 values.familiarity as PracticeSourceFilters["familiarity"],
             },
@@ -98,13 +112,22 @@ export function PracticeSource({
           <Form.TagPicker.Item key={c.id} value={c.id} title={c.name} />
         ))}
       </Form.TagPicker>
-      <Form.Dropdown title="Part of Speech" {...itemProps.pos}>
-        <Form.Dropdown.Item value="all" title="All" />
-        <Form.Dropdown.Item value="noun" title="Nouns" />
-        <Form.Dropdown.Item value="verb" title="Verbs" />
-        <Form.Dropdown.Item value="adjective" title="Adjectives" />
-        <Form.Dropdown.Item value="adverb" title="Adverbs" />
-      </Form.Dropdown>
+      {mode === "meaning" && (
+        <Form.Dropdown title="Entry Type" {...itemProps.entryType}>
+          <Form.Dropdown.Item value="all" title="All" />
+          <Form.Dropdown.Item value="word" title="Words Only" />
+          <Form.Dropdown.Item value="expression" title="Expressions Only" />
+        </Form.Dropdown>
+      )}
+      {form.entryType !== "expression" && (
+        <Form.Dropdown title="Part of Speech" {...itemProps.pos}>
+          <Form.Dropdown.Item value="all" title="All" />
+          <Form.Dropdown.Item value="noun" title="Nouns" />
+          <Form.Dropdown.Item value="verb" title="Verbs" />
+          <Form.Dropdown.Item value="adjective" title="Adjectives" />
+          <Form.Dropdown.Item value="adverb" title="Adverbs" />
+        </Form.Dropdown>
+      )}
       <Form.Dropdown title="Familiarity" {...itemProps.familiarity}>
         <Form.Dropdown.Item value="all" title="All" />
         <Form.Dropdown.Item value="unmarked" title="No Status" />

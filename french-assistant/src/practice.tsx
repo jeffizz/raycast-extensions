@@ -274,7 +274,7 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
       }
     >
       <List.Section
-        title={`${lib.words.filter((w) => w.practice && !w.archived && (!practiceWordIds || practiceWordIds.includes(w.id))).length} active words included`}
+        title={`${lib.words.filter((w) => w.practice && !w.archived && (!practiceWordIds || practiceWordIds.includes(w.id))).length} active entries included`}
       >
         {modes.map((m) => {
           const filters = practiceSourceFilters(modeSettings(lib, m.mode));
@@ -317,13 +317,16 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
           const autoPronunciation = modeSettings(lib, m.mode).autoSpeak
             ? "On"
             : "Off";
-          const partOfSpeech = {
-            all: "All",
-            noun: "Nouns",
-            verb: "Verbs",
-            adjective: "Adjectives",
-            adverb: "Adverbs",
-          }[filters.pos];
+          const partOfSpeech =
+            filters.entryType === "expression"
+              ? "—"
+              : {
+                  all: "All",
+                  noun: "Nouns",
+                  verb: "Verbs",
+                  adjective: "Adjectives",
+                  adverb: "Adverbs",
+                }[filters.pos];
           const familiarity = {
             all: "All",
             unmarked: "No Status",
@@ -348,6 +351,11 @@ export function PracticeMenu({ wordIds }: { wordIds?: string[] }) {
                     : undefined,
                 );
           const source = [
+            ...(m.mode === "meaning"
+              ? [
+                  `Entry Type · ${filters.entryType === "expression" ? "Expressions Only" : filters.entryType === "word" ? "Words Only" : "All"}\n`,
+                ]
+              : []),
             "| Collections | Part of speech | Familiarity |",
             "| :---: | :---: | :---: |",
             `| ${escapeMD(collectionLabel.replace(/[\r\n]+/g, " "))} | ${partOfSpeech} | ${familiarity} |`,
@@ -615,8 +623,14 @@ type SessionProps = {
 };
 export function PracticeSession(props: SessionProps) {
   const mode = props.mode ?? props.queue[0]?.mode ?? "copy";
+  const entryFilter =
+    mode === "meaning" && props.library
+      ? (practiceSourceFilters(modeSettings(props.library, mode)).entryType ??
+        "all")
+      : "all";
   const sessionKey =
     (mode === "copy" ? "copy-spelling-session" : `practice-session-${mode}`) +
+    (entryFilter === "all" ? "" : "-type-" + entryFilter) +
     (props.collectionId ? `-collection-${props.collectionId}` : "");
   const [ready, setReady] = useState(false);
   const [progress, setProgress] = useState<CopyProgress>();
@@ -674,16 +688,29 @@ export function PracticeSession(props: SessionProps) {
           const collectionMembers = props.collectionId
             ? new Set(collectionWordIds(lib, props.collectionId))
             : undefined;
+          const reps = new Map(
+            lib.cards
+              .filter((c) => c.mode === "meaning")
+              .map((c) => [c.id, Number(c.card.reps ?? 0)]),
+          );
           const remaining = stored.queue.slice(stored.index).flatMap((q) => {
             const item = hydrate(q);
             return item &&
               (!collectionMembers || collectionMembers.has(item.word.id)) &&
+              (mode === "meaning"
+                ? (entryFilter === "all" ||
+                    (item.word.entryType ?? "word") === entryFilter) &&
+                  (q.meaningReps === undefined ||
+                    (reps.get(item.id) ?? 0) === q.meaningReps)
+                : item.word.entryType !== "expression") &&
               !item.word.archived &&
               item.word.practice &&
               (mode === "gender"
                 ? item.sense.gender === item.expected &&
                   ["m", "f"].includes(item.expected)
-                : speechWord(item.word) === item.expected)
+                : (item.word.entryType === "expression"
+                    ? item.word.word
+                    : speechWord(item.word)) === item.expected)
               ? [item]
               : [];
           });
@@ -1325,6 +1352,7 @@ function ActivePracticeSession({
           answer: value,
           correct,
           extraPractice,
+          expectedReps: q.meaningReps,
           updateMeaningFamiliarity: updateFamiliarityFromRating,
         });
         pending.current = save;
@@ -1929,7 +1957,11 @@ function ActivePracticeSession({
       )}
       {revealed && q.mode === "meaning" && (
         <Action
-          title="Study This Word"
+          title={
+            q.word.entryType === "expression"
+              ? "Study This Expression"
+              : "Study This Word"
+          }
           shortcut={{ modifiers: ["cmd"], key: "l" }}
           onAction={() => {
             if (hintRequest.current) {

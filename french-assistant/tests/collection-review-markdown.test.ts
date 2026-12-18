@@ -56,7 +56,7 @@ test("collection vocabulary table includes the full recommended sense", () => {
 
 test("collection review escapes pipes and keeps each table entry on one line", () => {
   const rows = [{ title: "mot | expression", gloss: "释义\n说明" }];
-  for (const kind of ["vocabulary", "collocations"] as const) {
+  for (const kind of ["vocabulary", "expressions"] as const) {
     const lines = collectionReviewMarkdown(kind, rows).split("\n");
     assert.equal(lines.length, 3);
     assert.equal(
@@ -73,7 +73,7 @@ test("collection review occupies the secondary action slot with or without a sel
     assert.deepEqual(reviewActions(id, true, false), [
       "texts",
       ...(id === "custom" ? ["addText"] : []),
-      "collocations",
+      "expressions",
       "vocabulary",
       "images",
     ]);
@@ -81,14 +81,14 @@ test("collection review occupies the secondary action slot with or without a sel
       "images",
       "texts",
       ...(id === "custom" ? ["addText"] : []),
-      "collocations",
+      "expressions",
       "vocabulary",
     ]);
   }
   assert.deepEqual(reviewActions("custom", true, true), [
     "document",
     "texts",
-    "collocations",
+    "expressions",
     "vocabulary",
     "images",
   ]);
@@ -96,7 +96,7 @@ test("collection review occupies the secondary action slot with or without a sel
     "images",
     "document",
     "texts",
-    "collocations",
+    "expressions",
     "vocabulary",
   ]);
   assert.equal(overviewTitles.texts, "Analyses");
@@ -114,7 +114,7 @@ test("history opens saved Text only for the selected custom collection", () => {
   assert.equal(initialHistoryView("custom", texts), "reading");
   assert.equal(initialHistoryView("other", texts), "history");
   assert.deepEqual(readingReviewActions, [
-    "collocations",
+    "expressions",
     "vocabulary",
     "images",
   ]);

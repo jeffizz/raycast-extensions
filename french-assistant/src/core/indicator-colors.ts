@@ -8,7 +8,6 @@ export type DiamondRoundness = keyof typeof diamondRoundnessOptions;
 const colourDefaults = {
   examples: "#52a8ff",
   family: "#a78bfa",
-  collocations: "#29b8a5",
   mnemonic: "#ed9854",
   multiple: "#e879bd",
   chat: "#86868b",
@@ -24,7 +23,6 @@ export type IndicatorColors = {
 export const indicatorLabels: Record<IndicatorColourKey, string> = {
   examples: "Examples",
   family: "Word Family",
-  collocations: "Collocations",
   mnemonic: "Mnemonic",
   multiple: "Multiple Content Types",
   chat: "Word Chat History",

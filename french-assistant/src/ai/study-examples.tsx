@@ -1,8 +1,16 @@
+import { HeadwordAction } from "../components/expressions";
+import {
+  studyLinks,
+  supplementExpressions,
+  type ExpressionDraft,
+} from "../core/expressions";
+import { translationValues } from "../core/presentation";
+import { preferences } from "../runtime";
 import { Action, ActionPanel, Detail, useNavigation } from "@raycast/api";
 import { useRef, useState } from "react";
 import { usePromise } from "@raycast/utils";
 import type { Example, Word } from "../core/model";
-import { uid } from "../core/model";
+import { uid, EXPRESSION_POS } from "../core/model";
 import { exampleCell, highlightExample } from "../core/example-markdown";
 import { studyMnemonicMarkdown } from "../core/mnemonic-markdown";
 import { md } from "../core/presentation";
@@ -15,6 +23,7 @@ import {
   sameSenseHeadword,
 } from "./duplicates";
 import type { Candidate } from "./core";
+import { autoSaveFirstExamples } from "./save";
 
 export async function saveFirstExamples(
   libraryId: string,
@@ -47,6 +56,7 @@ export async function saveFirstExamples(
     (current) => {
       if (
         hasExamples(current) ||
+        current.entryType !== word.entryType ||
         current.word !== word.word ||
         JSON.stringify(current.senses.find(({ id }) => id === senseId)) !==
           JSON.stringify(originalSense)
@@ -102,7 +112,7 @@ const noteTasks = ["mnemonic", "collocations", "family"] as const;
 type NoteTask = (typeof noteTasks)[number];
 const noteLabels = {
   mnemonic: "Mnemonic",
-  collocations: "Collocations",
+  collocations: "Expressions",
   family: "Word Family",
 };
 
@@ -123,17 +133,9 @@ async function localNotes(
 ) {
   const activeSense = studySense(word, selectedSenseId)?.id;
   const notes: Partial<Record<NoteTask, string>> = {};
+  if (word.entryType === "expression") return notes;
   if (word.mnemonic?.trim())
     notes.mnemonic = studyMnemonicMarkdown(word.mnemonic);
-  const collocations = word.collocationEntries?.filter(
-    ({ senseId }) => !senseId || senseId === activeSense,
-  );
-  if (collocations?.length)
-    notes.collocations = collocations
-      .map(({ pattern, meaning }) => "- " + md(pattern) + " · " + md(meaning))
-      .join("\n");
-  else if (word.collocations?.trim())
-    notes.collocations = md(word.collocations);
   const links = (word.familyLinks ?? [])
     .filter(({ senseId }) => senseId === activeSense)
     .slice(0, 12);
@@ -223,13 +225,14 @@ export function StudyWord({
         lib,
         abortable.current!.signal,
         selectedSenseId,
-        allowInitialGeneration.current,
+        false,
       ),
     [wordId, libraryId],
     { abortable },
   );
   const notesAbort = useRef<AbortController | null>(null);
   const [fetched, setFetched] = useState<Partial<Record<NoteTask, string>>>({});
+  const [firstExamples, setFirstExamples] = useState<Example[]>([]);
   const [preview, setPreview] = useState<Example[]>([]);
   const [senseCandidates, setSenseCandidates] = useState<Candidate[]>([]);
   const { data: loadedNotes, isLoading: notesLoading } = usePromise(
@@ -237,15 +240,50 @@ export function StudyWord({
       if (!word) return {};
       const signal = notesAbort.current!.signal;
       const result = await localNotes(word, libraryId, selectedSenseId);
+      const linked = await studyLinks(store, word, libraryId, signal);
+      const line = (pattern: string, zh: string, en: string) =>
+        "- " +
+        md(
+          [
+            pattern,
+            ...translationValues({ zh, en }, preferences().languageMode),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        );
+      if (linked.length)
+        result.collocations = linked
+          .map((w) => line(w.word, w.zh, w.en))
+          .join("\n");
+      else if (word.relatedHeadword)
+        result.collocations = md(word.relatedHeadword);
       if (signal.aborted) return result;
       setFetched(result);
       const cacheOnly = !allowInitialGeneration.current;
       const sense = studySense(word, selectedSenseId);
       const failures: string[] = [];
+      if (sense && autoSaveFirstExamples(word) && !cacheOnly) {
+        try {
+          const updated = await loadStudyExamples(
+            word.id,
+            libraryId,
+            signal,
+            sense.id,
+          );
+          if (!signal.aborted)
+            setFirstExamples(
+              updated.examples.filter((e) => e.senseId === sense.id),
+            );
+        } catch {
+          if (!signal.aborted) failures.push("Examples");
+        }
+      }
       if (
         sense &&
-        word.examples.length &&
-        !word.examples.some((example) => example.senseId === sense.id)
+        !autoSaveFirstExamples(word) &&
+        !word.examples.some(
+          (example) => example.senseId === sense.id || !example.senseId,
+        )
       ) {
         try {
           const response = await generate(
@@ -276,6 +314,39 @@ export function StudyWord({
         }
       }
       for (const task of noteTasks) {
+        if (signal.aborted || word.entryType === "expression") break;
+        if (task === "collocations" && linked.length < 5) {
+          try {
+            const response = await generate(
+              await getConfig(),
+              task,
+              noteInput(word, task, selectedSenseId),
+              signal,
+              false,
+              cacheOnly,
+            );
+            const extra = supplementExpressions(
+              linked.map((w) => w.word),
+              response.items as ExpressionDraft[],
+            );
+            if (!signal.aborted && extra.length)
+              setFetched((previous) => ({
+                ...previous,
+                collocations: [
+                  result.collocations,
+                  "**AI Suggestions · Not Saved**",
+                  extra
+                    .map((c) => line(c.pattern, c.meaning, c.en ?? ""))
+                    .join("\n"),
+                ]
+                  .filter(Boolean)
+                  .join("\n\n"),
+              }));
+          } catch {
+            failures.push("Expressions");
+          }
+          continue;
+        }
         if (signal.aborted) break;
         if (result[task]) continue;
         try {
@@ -316,13 +387,17 @@ export function StudyWord({
   );
 
   const sense = word && studySense(word, selectedSenseId);
-  const savedExamples =
-    word?.examples.filter((example) => example.senseId === sense?.id) ?? [];
+  const savedExamples = word?.examples.length
+    ? word.examples.filter(
+        (example) => example.senseId === sense?.id || !example.senseId,
+      )
+    : firstExamples;
   const examples = savedExamples.length ? savedExamples : preview;
   const refresh = async () => {
     allowInitialGeneration.current = false;
     notesAbort.current?.abort();
     setPreview([]);
+    setFirstExamples([]);
     setFetched({});
     setSenseCandidates([]);
     await revalidate();
@@ -346,7 +421,13 @@ export function StudyWord({
 
   const senseLine = ({ pos, zh, en }: Pick<Candidate, "pos" | "zh" | "en">) =>
     "- " +
-    [pos, zh, en]
+    [
+      pos,
+      ...translationValues(
+        { zh: zh ?? "", en: en ?? "" },
+        preferences().languageMode,
+      ),
+    ]
       .filter((value): value is string => !!value?.trim())
       .map(md)
       .join(" · ");
@@ -375,7 +456,13 @@ export function StudyWord({
 
   return (
     <Detail
-      navigationTitle="Study This Word"
+      navigationTitle={
+        !word
+          ? "Study"
+          : word.entryType === "expression"
+            ? "Study This Expression"
+            : "Study This Word"
+      }
       isLoading={isLoading || notesLoading}
       markdown={
         error
@@ -385,9 +472,14 @@ export function StudyWord({
             : [
                 [
                   "**" + md(word.word) + "**",
-                  sense?.pos && md(sense.pos),
-                  sense?.zh && md(sense.zh),
-                  sense?.en && md(sense.en),
+                  word.entryType === "expression"
+                    ? EXPRESSION_POS
+                    : sense?.pos && md(sense.pos),
+                  ...(sense
+                    ? translationValues(sense, preferences().languageMode)
+                        .filter(Boolean)
+                        .map(md)
+                    : []),
                 ]
                   .filter(Boolean)
                   .join(" · "),
@@ -396,12 +488,20 @@ export function StudyWord({
                     ? table
                     : "AI examples · Not saved\n\n" + table
                   : "No saved examples for this sense.",
+                word.entryType === "expression" &&
+                  word.notes &&
+                  "### Usage\n\n" + md(word.notes),
                 fetched.mnemonic,
                 ...noteTasks
                   .filter((task) => task !== "mnemonic")
                   .map((task) =>
                     fetched[task]
-                      ? "### " + noteLabels[task] + "\n\n" + fetched[task]
+                      ? "### " +
+                        (word.entryType === "expression"
+                          ? "Related Headword"
+                          : noteLabels[task]) +
+                        "\n\n" +
+                        fetched[task]
                       : "",
                   ),
                 loadedNotes && !notesLoading ? otherSensesMarkdown : "",
@@ -423,6 +523,13 @@ export function StudyWord({
               onAction={() => speakTexts([french]).catch(report)}
             />
           ))}
+          {word && (
+            <HeadwordAction
+              word={word}
+              libraryId={libraryId}
+              refresh={refresh}
+            />
+          )}
           {word && renderWordActions(word, sense?.id, refresh)}
           <Action title={backTitle} onAction={pop} />
           {error && (

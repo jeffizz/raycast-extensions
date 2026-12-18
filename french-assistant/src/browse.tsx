@@ -1,3 +1,5 @@
+import { HeadwordAction, ConvertAction } from "./components/expressions";
+import { entryPos } from "./core/model";
 import {
   Action,
   ActionPanel,
@@ -38,7 +40,7 @@ import { autoBackup, preferences, report, store, useLibrary } from "./runtime";
 import { speakWord, stopSpeech } from "./speech";
 import { StudyWord } from "./ai/study-examples";
 import { AIWordActions, AIWorkflow } from "./ai/workflow";
-import { safeVocabulary } from "./ai/core";
+import { safeVocabulary, safeExpression } from "./ai/core";
 import { familyMatchKey } from "./ai/family";
 import { AddToGroup, WordActions } from "./components/word";
 import FrenchBasics from "./basics";
@@ -62,8 +64,18 @@ import {
   selectWordRange,
   setSelectionFamiliarity,
 } from "./core/browse-selection";
-export type Filters = { pos: string; familiarity: string; practice: string };
-const defaults: Filters = { pos: "all", familiarity: "all", practice: "all" };
+export type Filters = {
+  entryType: string;
+  pos: string;
+  familiarity: string;
+  practice: string;
+};
+const defaults: Filters = {
+  entryType: "all",
+  pos: "all",
+  familiarity: "all",
+  practice: "all",
+};
 export default function Browse() {
   return <VocabularyList />;
 }
@@ -304,7 +316,12 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
           (!remaining || remaining.has(w.id)) &&
           (globalSearch || !recentErrors || recent.has(w.id)) &&
           (globalSearch ||
-            (matchesWordFilters(w, filter.pos, filter.familiarity) &&
+            (matchesWordFilters(
+              w,
+              filter.pos,
+              filter.familiarity,
+              filter.entryType,
+            ) &&
               (filter.practice === "all" ||
                 w.practice === (filter.practice === "included")))) &&
           matchesSearch(w, query),
@@ -537,13 +554,11 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
   const accessories = (w: Word): List.Item.Accessory[] => {
     const pos = preferences().listPOS;
     return [
-      ...(!listLayout && pos === "right"
-        ? [{ text: w.senses[0]?.pos ?? "" }]
-        : []),
+      ...(!listLayout && pos === "right" ? [{ text: entryPos(w) ?? "" }] : []),
       ...contentAccessories(w, chatPresence?.has(w.id)),
     ];
   };
-  const newHeadword =
+  const canCreate =
     !archived &&
     !processing &&
     !loading &&
@@ -551,14 +566,14 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
     !filterLoading &&
     !collectionLoading &&
     !orderLoading &&
-    !batchBusy
-      ? safeVocabulary(query)
-      : "";
+    !batchBusy;
+  const newHeadword = canCreate ? safeVocabulary(query) : "";
+  const expression = canCreate ? safeExpression(query) : "";
   const newHeadwordKey = familyMatchKey(newHeadword);
   const browseViews = !archived && (
     <ActionPanel.Section title="Browse Views">
       <Action.Push
-        title="Browse Collocations"
+        title="Browse Expressions"
         icon={Icon.Text}
         target={<BrowseCollocations />}
         onPop={() => {
@@ -580,7 +595,7 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
       />
     </ActionPanel.Section>
   );
-  const addSearchWord =
+  const addWord =
     newHeadwordKey &&
     !lib.words.some((word) => familyMatchKey(word.word) === newHeadwordKey) ? (
       <Action.Push
@@ -594,6 +609,31 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
           <AIWorkflow initialSpelling={newHeadword} onSaved={safeRefresh} />
         }
       />
+    ) : undefined;
+  const addExpression =
+    expression &&
+    !lib.words.some(
+      (w) => w.word.toLowerCase() === expression.toLowerCase(),
+    ) ? (
+      <Action.Push
+        title="Generate Expression with AI"
+        icon={Icon.Stars}
+        target={
+          <AIWorkflow
+            task="collocations"
+            initialSpelling={expression}
+            prefillFromClipboard={false}
+            onSaved={safeRefresh}
+          />
+        }
+      />
+    ) : undefined;
+  const addSearchWord =
+    addWord || addExpression ? (
+      <>
+        {addWord}
+        {addExpression}
+      </>
     ) : undefined;
   return (
     <List
@@ -726,7 +766,7 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
             subtitle={
               listLayout
                 ? [
-                    sense.pos,
+                    entryPos(w, sense),
                     ...translationValues(
                       sense,
                       sessionTranslationLanguage(baseLanguage, showEnglish),
@@ -737,7 +777,7 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
                     .replace(/\s+/g, " ")
                     .trim()
                 : preferences().listPOS === "below"
-                  ? w.senses[0]?.pos
+                  ? entryPos(w)
                   : undefined
             }
             icon={
@@ -813,7 +853,11 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
                   {browseViews}
                   {searchActions}
                   <Action
-                    title="Study This Word"
+                    title={
+                      w.entryType === "expression"
+                        ? "Study This Expression"
+                        : "Study This Word"
+                    }
                     shortcut={{ modifiers: ["cmd"], key: "l" }}
                     icon={Icon.Document}
                     onAction={() => {
@@ -835,6 +879,18 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
                       );
                     }}
                   />
+                  <HeadwordAction
+                    word={w}
+                    libraryId={lib.libraryId}
+                    refresh={safeRefresh}
+                  />
+                  {!marked.length && (
+                    <ConvertAction
+                      word={w}
+                      libraryId={lib.libraryId}
+                      refresh={safeRefresh}
+                    />
+                  )}
                   <WordActions
                     word={w}
                     pronominalNormalizationLibraryId={lib.libraryId}
@@ -1023,7 +1079,13 @@ function FilterForm({
   onSave: (v: Filters) => void;
 }) {
   const { pop } = useNavigation();
+  const [entryType, setEntryType] = useState(initial.entryType ?? "all");
   const options: Record<keyof Filters, string[][]> = {
+    entryType: [
+      ["all", "All"],
+      ["word", "Words Only"],
+      ["expression", "Expressions Only"],
+    ],
     pos: [
       ["all", "All"],
       ["noun", "Nouns"],
@@ -1052,7 +1114,8 @@ function FilterForm({
             onSubmit={(v: Filters & { collection: string[] }) => {
               onCollectionChange(collectionSelectionKey(v.collection));
               onSave({
-                pos: v.pos,
+                entryType,
+                pos: entryType === "expression" ? initial.pos : v.pos,
                 familiarity: v.familiarity,
                 practice: v.practice,
               });
@@ -1072,13 +1135,21 @@ function FilterForm({
           <Form.TagPicker.Item key={c.id} value={c.id} title={c.name} />
         ))}
       </Form.TagPicker>
-      {(Object.keys(options) as (keyof Filters)[]).map((k) => (
-        <Form.Dropdown key={k} id={k} title={k} defaultValue={initial[k]}>
-          {options[k].map(([value, title]) => (
-            <Form.Dropdown.Item key={value} value={value} title={title} />
-          ))}
-        </Form.Dropdown>
-      ))}
+      {(Object.keys(options) as (keyof Filters)[])
+        .filter((k) => k !== "pos" || entryType !== "expression")
+        .map((k) => (
+          <Form.Dropdown
+            key={k}
+            id={k}
+            title={k === "entryType" ? "Entry Type" : k}
+            onChange={k === "entryType" ? setEntryType : undefined}
+            defaultValue={initial[k] ?? "all"}
+          >
+            {options[k].map(([value, title]) => (
+              <Form.Dropdown.Item key={value} value={value} title={title} />
+            ))}
+          </Form.Dropdown>
+        ))}
     </Form>
   );
 }

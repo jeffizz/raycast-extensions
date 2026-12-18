@@ -1,3 +1,9 @@
+import { ExpressionOptions } from "../components/expressions";
+import {
+  expressionEntry,
+  expressionMatches,
+  type ExpressionDraft,
+} from "../core/expressions";
 import {
   Action,
   ActionPanel,
@@ -20,6 +26,7 @@ import {
   comparisonInput,
   providers,
   safeVocabulary,
+  safeExpression,
   Task,
   parseCandidates,
 } from "./core";
@@ -39,7 +46,13 @@ import {
 import { WordFamily } from "./family-view";
 import { familyMatchBatch, familyMatchKey } from "./family";
 import { saveFirstExamples } from "./study-examples";
-import { candidateSaveSummary, saveAI, separateSenseHeadword } from "./save";
+import {
+  autoSaveFirstExamples,
+  candidateSaveSummary,
+  expressionSenses,
+  saveAI,
+  separateSenseHeadword,
+} from "./save";
 import { md } from "../core/presentation";
 import { stopSpeech } from "../speech";
 import { WordChatView } from "./word-chat-view";
@@ -54,10 +67,12 @@ type WordToolProps = {
 type SwitchActions = (senseId?: string) => React.ReactElement;
 
 function wordToolMenu({
+  expression,
   current,
   allowChat = true,
   onChoose,
 }: {
+  expression?: boolean;
   current?: WordTool;
   allowChat?: boolean;
   onChoose: (tool: WordTool) => void;
@@ -69,20 +84,30 @@ function wordToolMenu({
       shortcut={{ modifiers: ["cmd"], key: "i" }}
     >
       {wordTasks
-        .filter((task) => task !== current)
+        .filter(
+          (task) =>
+            task !== current &&
+            (!expression || task === "senses" || task === "examples"),
+        )
         .map((task) => (
           <Action
             key={task}
-            title={task[0].toUpperCase() + task.slice(1)}
+            title={
+              task === "collocations"
+                ? "Expressions"
+                : task[0].toUpperCase() + task.slice(1)
+            }
             onAction={() => onChoose(task)}
           />
         ))}
-      {current !== "family" && (
+      {!expression && current !== "family" && (
         <Action title="Word Family" onAction={() => onChoose("family")} />
       )}
       {allowChat && current !== "chat" && (
         <Action
-          title="Chat About This Word"
+          title={
+            expression ? "Chat About This Expression" : "Chat About This Word"
+          }
           onAction={() => onChoose("chat")}
         />
       )}
@@ -93,6 +118,7 @@ function wordToolMenu({
 export function AIWordActions(props: WordToolProps) {
   const { push } = useNavigation();
   return wordToolMenu({
+    expression: props.word.entryType === "expression",
     allowChat: props.allowChat,
     onChoose: (tool) => {
       if (tool === "chat") stopSpeech();
@@ -115,6 +141,7 @@ export function AIWordTool({
   const switchActions: SwitchActions = (nextSense = senseId) =>
     wordToolMenu({
       current: tool,
+      expression: word.entryType === "expression",
       allowChat,
       onChoose: (next) => {
         if (next === "chat") stopSpeech();
@@ -153,6 +180,14 @@ export function AIWordTool({
     />
   );
 }
+async function expressionLibrary() {
+  const header = await store.libraryStamp();
+  return {
+    ...emptyLibrary(),
+    libraryId: header.libraryId,
+    revision: header.revision,
+  };
+}
 export function AIWorkflow({
   word,
   task = "senses",
@@ -176,12 +211,15 @@ export function AIWorkflow({
     lib:
       word && !group
         ? await store.loadWordContent(word.id)
-        : await store.load(false),
+        : task === "collocations"
+          ? await expressionLibrary()
+          : await store.load(false),
     config: await getConfig(),
     clipboard:
-      word || group || !prefillFromClipboard
+      initialSpelling ??
+      (word || group || !prefillFromClipboard
         ? ""
-        : safeVocabulary(initialSpelling ?? (await Clipboard.readText()) ?? ""),
+        : safeVocabulary((await Clipboard.readText()) ?? "")),
   }));
   const switchAction = switchActions?.();
   if (isLoading)
@@ -253,7 +291,10 @@ function GenerateForm({
   const requestLock = useRef(false);
   useEffect(() => () => controller.current?.abort(), []);
   const direct =
-    !!word && !group && (task === "senses" || word.senses.length === 1);
+    !!word &&
+    !group &&
+    task !== "collocations" &&
+    (task === "senses" || word.senses.length === 1);
   const [review, setReview] = useState<React.ReactElement>();
   const started = useRef(false);
   const run = async (
@@ -267,7 +308,10 @@ function GenerateForm({
     try {
       const spelling = group
         ? ""
-        : (word?.word ?? safeVocabulary(values.spelling ?? ""));
+        : (word?.word ??
+          (task === "collocations" ? safeExpression : safeVocabulary)(
+            values.spelling ?? "",
+          ));
       if (!group && !spelling)
         throw Error(
           "Enter a short vocabulary word or phrase, not private information.",
@@ -327,8 +371,13 @@ function GenerateForm({
         input,
         controller.current.signal,
       );
+      if (task === "collocations" && !word && result.items.length !== 1)
+        throw Error("Expected a single expression. Regenerate to retry.");
       const reviewWord =
-        task === "examples" && word && !word.examples.length && values.sense
+        task === "examples" &&
+        word &&
+        autoSaveFirstExamples(word) &&
+        values.sense
           ? await saveFirstExamples(
               data.lib.libraryId,
               word,
@@ -375,7 +424,7 @@ function GenerateForm({
   };
   const defaults = {
     spelling: word?.word ?? data.clipboard,
-    sense: initialSenseId,
+    sense: task === "collocations" ? "" : initialSenseId,
     members: group?.wordIds.slice(0, 6) ?? [],
   };
   const {
@@ -492,6 +541,9 @@ function GenerateForm({
       )}
       {word && task !== "senses" && (
         <Form.Dropdown title="Target Sense" {...itemProps.sense}>
+          {task === "collocations" && (
+            <Form.Dropdown.Item value="" title="All Meanings" />
+          )}
           {word.senses.map((s) => (
             <Form.Dropdown.Item
               key={s.id}
@@ -561,13 +613,41 @@ function CandidateReview({
   } = useLocalStorage<boolean>("ai-separate-pronominal", true);
   const [editedWord, setEditedWord] = useState<Word>();
   const [currentResult, setCurrentResult] = useState(result);
-  const [items, setItems] = useState(result.items);
+  const reviewItems = (candidates: Candidate[]) =>
+    task === "collocations" && word
+      ? candidates.map((c) => ({ ...c, headword: word.word }))
+      : candidates;
+  const [items, setItems] = useState(() => reviewItems(result.items));
   const [selected, setSelected] = useState<number[]>([]);
   const [targets, setTargets] = useState<Record<number, string>>({});
   const [allowNew, setAllowNew] = useState<Record<number, boolean>>({});
   const displayedWord = editedWord ?? word;
+  const patterns = items.map((c) => c.pattern ?? "");
+  const matchAbort = useRef<AbortController>(null);
+  const expressionCheck = usePromise(
+    (p: string[]) =>
+      expressionMatches(store, p, libraryId, matchAbort.current?.signal),
+    [patterns],
+    {
+      execute: task === "collocations" && !!items.length,
+      abortable: matchAbort,
+    },
+  );
   const matchFor = (c: Candidate) =>
-    candidateMatch(c, displayedWord, task, senseId);
+    task === "collocations" &&
+    expressionCheck.data?.matches[items.indexOf(c)]?.length
+      ? {
+          status: "overlap" as const,
+          senseId: undefined,
+          summary: expressionCheck.data.matches[items.indexOf(c)]
+            .map((m) =>
+              [m.archived ? "Archived" : "", m.word, m.zh, m.en]
+                .filter(Boolean)
+                .join(" · "),
+            )
+            .join("\n"),
+        }
+      : candidateMatch(c, displayedWord, task, senseId);
   const editExample = async (id: string, candidate?: Candidate) => {
     if (!displayedWord || busy) return;
     const old = displayedWord.examples.find((example) => example.id === id);
@@ -640,6 +720,53 @@ function CandidateReview({
           "Choose an explicit update or Treat as New before saving covered content.",
         );
       const chosen = selected.map((i) => items[i]);
+      const options = {
+        word,
+        spelling,
+        task,
+        senseId,
+        items: chosen,
+        separatePronominal,
+        provider,
+        model,
+        generatedAt: currentResult.generatedAt,
+        targets: selected.map((i) => targets[i] ?? ""),
+        collectionId: collection,
+        groupId: group?.id,
+        groupBefore: group ? JSON.stringify(group) : undefined,
+        append,
+      };
+      if (
+        task === "collocations" ||
+        (!word && !group && task === "senses" && expressionSenses(chosen))
+      ) {
+        const drafts = emptyLibrary();
+        if (task === "collocations") {
+          drafts.words = chosen.map((c) =>
+            expressionEntry(c as ExpressionDraft, {
+              kind: "ai",
+              provider,
+              model,
+              at: currentResult.generatedAt ?? new Date().toISOString(),
+            }),
+          );
+        } else {
+          saveAI(drafts, { ...options, collectionId: undefined });
+        }
+        push(
+          <ExpressionOptions
+            drafts={drafts.words}
+            libraryId={libraryId}
+            refresh={async () => onSaved?.()}
+            initialCollections={collection ? [collection] : []}
+            onComplete={() => {
+              pop();
+              if (!direct) pop();
+            }}
+          />,
+        );
+        return;
+      }
       if (
         !(await confirmAlert({
           title: "Save selected AI content?",
@@ -657,22 +784,6 @@ function CandidateReview({
         }))
       )
         return;
-      const options = {
-        word,
-        spelling,
-        task,
-        senseId,
-        items: chosen,
-        separatePronominal,
-        provider,
-        model,
-        generatedAt: currentResult.generatedAt,
-        targets: selected.map((i) => targets[i] ?? ""),
-        collectionId: collection,
-        groupId: group?.id,
-        groupBefore: group ? JSON.stringify(group) : undefined,
-        append,
-      };
       if (
         word &&
         !group &&
@@ -711,12 +822,14 @@ function CandidateReview({
   };
   const common = (
     <>
-      <Action title="Save Selected Candidates" onAction={save} />
+      {items.length > 0 && (
+        <Action title="Save Selected Candidates" onAction={save} />
+      )}
       {!busy && switchAction}
       {!busy && onChangeOptions && (
         <Action title="Change Generation Options" onAction={onChangeOptions} />
       )}
-      {task === "senses" && (
+      {task === "senses" && word?.entryType !== "expression" && (
         <Action
           title={
             separatePronominal
@@ -728,7 +841,7 @@ function CandidateReview({
           }}
         />
       )}
-      {!word && !group && (
+      {!word && task !== "collocations" && !group && (
         <ActionPanel.Submenu title="Collection">
           {[{ id: "", name: "No Collection" }, ...collections].map((c) => (
             <Action
@@ -771,8 +884,10 @@ function CandidateReview({
           try {
             regeneration.current = new AbortController();
             const next = await regenerate(regeneration.current.signal);
+            if (task === "collocations" && !word && next.items.length !== 1)
+              throw Error("Expected a single expression.");
             setCurrentResult(next);
-            setItems(next.items);
+            setItems(reviewItems(next.items));
             setSelected([]);
             setTargets({});
             setAllowNew({});
@@ -796,6 +911,13 @@ function CandidateReview({
       searchBarPlaceholder="Select candidates, edit, then save…"
       actions={<ActionPanel>{common}</ActionPanel>}
     >
+      {task === "collocations" && !items.length && (
+        <List.EmptyView
+          title="No Core Expressions Found"
+          description="Try another sense or choose All Meanings."
+          actions={<ActionPanel>{common}</ActionPanel>}
+        />
+      )}
       {task === "senses" && word && (
         <List.Section title="Existing Senses">
           {word.senses.map((s) => (
@@ -944,7 +1066,7 @@ function CandidateReview({
                       }}
                     />
                   )}
-                  {matchFor(c) && (
+                  {task !== "collocations" && matchFor(c) && (
                     <Action
                       title={
                         task === "senses"
@@ -1038,29 +1160,6 @@ function existingContentPreview(
         .filter(Boolean)
         .join("\n\n"),
     }));
-  } else if (task === "collocations") {
-    title = "Existing Collocations";
-    rows = existingForSense(word.collocationEntries ?? [], senseId).map(
-      (item) => ({
-        id: `collocation-${item.id}`,
-        title: item.pattern,
-        subtitle: item.senseId ? undefined : "Word-Level",
-        markdown: [
-          `### ${md(item.pattern)}`,
-          md(item.meaning),
-          md(item.french),
-          md(item.translation),
-        ]
-          .filter(Boolean)
-          .join("\n\n"),
-      }),
-    );
-    if (word.collocations?.trim())
-      rows.push({
-        id: "legacy",
-        title: "Legacy Collocations",
-        markdown: word.collocations,
-      });
   } else if (task === "mnemonic") {
     title = "Existing Mnemonic";
     rows = word.mnemonic?.trim()

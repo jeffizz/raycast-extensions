@@ -62,13 +62,13 @@ test("enrichment and familiarity occupy a single composite symbol", () => {
   assert.equal(enrichmentStatus(word).color, "#e879bd");
   assert.ok(statusTooltip(word).includes("Mnemonic"));
 });
-test("compact tooltips omit mnemonic only above three enrichment types", () => {
+test("compact tooltips omit legacy collocations", () => {
   const word = sample();
   word.familiarity = "known";
   word.examples = [{ id: "e", french: "x", translation: "" }];
   word.mnemonic = "cue";
-  word.collocations = "legacy";
-  assert.equal(statusTooltip(word), "Know\nExp(1)\nColl(+)\nMnemonic");
+  Object.assign(word, { collocations: "legacy" });
+  assert.equal(statusTooltip(word), "Know\nExp(1)\nMnemonic");
   word.familyLinks = [
     {
       senseId: word.senses[0].id,
@@ -77,7 +77,7 @@ test("compact tooltips omit mnemonic only above three enrichment types", () => {
       source: { kind: "ai", at: "now" },
     },
   ];
-  assert.equal(statusTooltip(word), "Know\nExp(1)\nFamily(1)\nColl(+)");
+  assert.equal(statusTooltip(word), "Know\nExp(1)\nFamily(1)\nMnemonic");
   const dashboard = read("dashboard.tsx");
   assert.ok(
     dashboard.indexOf('title="Personalization"') >
@@ -90,10 +90,10 @@ test("compact tooltips omit mnemonic only above three enrichment types", () => {
 test("each enrichment category has a distinct colour and multiple types share one colour", () => {
   const word = sample();
   const colours = new Set<string>();
-  for (const kind of ["examples", "family", "collocations", "mnemonic"]) {
+  for (const kind of ["examples", "family", "mnemonic"]) {
     word.examples = [];
     delete word.familyLinks;
-    delete word.collocations;
+
     delete word.mnemonic;
     if (kind === "examples")
       word.examples = [{ id: "e", french: "x", translation: "" }];
@@ -106,12 +106,12 @@ test("each enrichment category has a distinct colour and multiple types share on
           source: { kind: "ai", at: new Date().toISOString() },
         },
       ];
-    if (kind === "collocations") word.collocations = "Legacy text";
+
     if (kind === "mnemonic") word.mnemonic = "Cue";
     colours.add(enrichmentStatus(word).color!);
     assert.ok(svg(word).includes("<circle"));
   }
-  assert.equal(colours.size, 4);
+  assert.equal(colours.size, 3);
 });
 test("family cache capacity and shared rendering remain wired correctly", () => {
   const family = read("ai/family-view.tsx"),

@@ -18,6 +18,7 @@ export function compactCopyQueue(queue: Question[]) {
     id: q.id,
     wordId: q.word.id,
     expected: q.expected,
+    ...(q.meaningReps !== undefined ? { meaningReps: q.meaningReps } : {}),
   }));
 }
 export type SessionResult = {

@@ -66,7 +66,11 @@ export function WordActions({
   return (
     <>
       <Action
-        title="Speak Word and Articles"
+        title={
+          w.entryType === "expression"
+            ? "Speak Expression"
+            : "Speak Word and Articles"
+        }
         icon={Icon.SpeakerHigh}
         shortcut={{ modifiers: ["cmd"], key: "b" }}
         onAction={() => speakWord(w).catch(report)}
@@ -420,6 +424,10 @@ export function Examples({ wordId }: { wordId: string }) {
                 }
                 try {
                   await store.updateWord(wordId, (w) => {
+                    if (w.entryType === "expression" && !v.translation.trim())
+                      throw Error(
+                        "Expression examples require a Chinese translation.",
+                      );
                     if (e) {
                       const i = w.examples.findIndex((x) => x.id === e.id);
                       if (i < 0) throw Error("Example was removed.");
@@ -465,7 +473,11 @@ export function Examples({ wordId }: { wordId: string }) {
     >
       <List.EmptyView
         title="No examples"
-        description="Add French examples with optional translations."
+        description={
+          w?.entryType === "expression"
+            ? "Add French examples with Chinese translations."
+            : "Add French examples with optional translations."
+        }
       />
       {w?.examples.map((e) => (
         <List.Item

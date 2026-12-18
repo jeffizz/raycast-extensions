@@ -115,7 +115,6 @@ export async function generate(
     task !== "grammar-placement" &&
     task !== "grammar-taxonomy" &&
     task !== "grammar-revision" &&
-    task !== "collocation-example" &&
     !quiz;
   const tokens = collectionTask
     ? 12000
@@ -150,13 +149,15 @@ export async function generate(
   const hash = createHash("sha256")
     .update(
       JSON.stringify([
-        task === "mnemonic"
-          ? 13
-          : task === "senses" || task === "family" || task === "comparison"
-            ? 11
-            : independent
-              ? 12
-              : 6,
+        task === "collocations"
+          ? 15
+          : task === "mnemonic"
+            ? 13
+            : task === "senses" || task === "family" || task === "comparison"
+              ? 11
+              : independent
+                ? 12
+                : 6,
         config.connection ?? "api",
         config.cliPath ?? "",
         config.provider,

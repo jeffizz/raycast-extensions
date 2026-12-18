@@ -19,6 +19,7 @@ export type Question = {
   sense: Sense;
   mode: Mode;
   due: number;
+  meaningReps?: number;
   expected: string;
 };
 export function questions(
@@ -53,7 +54,7 @@ export function practiceSourceQuestions(
     let eligible = false;
     let rated = false;
     let dueNow = false;
-    const expected = speechWord(w);
+    const expected = w.entryType === "expression" ? w.word : speechWord(w);
     for (const s of mode === "gender" ? w.senses : w.senses.slice(0, 1)) {
       if (
         mode === "gender" &&
@@ -77,6 +78,9 @@ export function practiceSourceQuestions(
           sense: s,
           mode,
           due,
+          ...(mode === "meaning"
+            ? { meaningReps: Number(c?.card.reps ?? 0) }
+            : {}),
           expected: mode === "gender" ? s.gender : expected || w.word,
         });
     }
@@ -179,7 +183,12 @@ export function recordAnswer(
   updateMeaningFamiliarity = false,
 ) {
   const w = lib.words.find((w) => w.id === q.word.id);
-  if (!w || w.archived || !w.practice)
+  if (
+    !w ||
+    w.archived ||
+    !w.practice ||
+    (q.mode !== "meaning" && w.entryType === "expression")
+  )
     throw Error("This word is no longer active in the practice library.");
   const at = now();
   w.updatedAt = at;

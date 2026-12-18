@@ -186,7 +186,7 @@ const source = {
     sentenceTranslations: ["你好！"],
     grammar: [],
     vocabulary: [],
-    collocations: [],
+    expressions: [],
   },
   provider: "fixture",
   model: "test",

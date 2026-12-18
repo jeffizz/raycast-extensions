@@ -1,3 +1,4 @@
+import { EXPRESSION_POS } from "./model";
 import type { Mode, Sense, Word } from "./model";
 import type { LanguageMode } from "./presentation";
 import { translationValues } from "./presentation";
@@ -33,7 +34,7 @@ export function practiceListRow(
   return {
     title: mode === "spelling" && !shown ? String(position + 1) : word.word,
     subtitle: [
-      sense.pos,
+      word.entryType === "expression" ? EXPRESSION_POS : sense.pos,
       ...(mode === "meaning" && !shown
         ? []
         : translationValues(sense, language)),

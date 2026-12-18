@@ -54,19 +54,14 @@ export function duplicateContext(
   const rows =
     task === "senses"
       ? word.senses.map((s) => ({ pos: s.pos, zh: s.zh, en: s.en }))
-      : task === "collocations"
-        ? existingForSense(word.collocationEntries ?? [], senseId).map((e) => ({
-            pattern: e.pattern,
-            meaning: e.meaning,
+      : task === "examples"
+        ? existingForSense(word.examples, senseId).map((e) => ({
+            french: e.french,
+            translation: e.translation,
           }))
-        : task === "examples"
-          ? existingForSense(word.examples, senseId).map((e) => ({
-              french: e.french,
-              translation: e.translation,
-            }))
-          : task === "mnemonic" && word.mnemonic?.trim()
-            ? [{ text: word.mnemonic }]
-            : [];
+        : task === "mnemonic" && word.mnemonic?.trim()
+          ? [{ text: word.mnemonic }]
+          : [];
   // Temporary indices refer only to this bounded snapshot, never library IDs.
   return rows
     .slice(0, 32)
@@ -84,12 +79,21 @@ export function generationInput(
   senseId: string,
 ) {
   const senses = word?.senses
-    .filter((sense) => task === "senses" || sense.id === senseId)
+    .filter(
+      (sense) =>
+        task === "senses" ||
+        (task === "collocations" && !senseId) ||
+        sense.id === senseId,
+    )
     .map(({ pos, zh, en }) => ({ pos, zh, en }));
+  const entryType = word?.entryType === "expression" ? "expression" : undefined;
+  if (task === "collocations" && !word)
+    return JSON.stringify({ expression: spelling });
   if (task === "examples" || task === "collocations")
-    return JSON.stringify({ word: spelling, senses });
+    return JSON.stringify({ word: spelling, entryType, senses });
   return JSON.stringify({
     word: spelling,
+    entryType,
     existingContent: duplicateContext(word, task, senseId),
     senses,
   });
@@ -101,53 +105,30 @@ const phraseKey = (value: string) =>
     .replace(/\s*([.!?。！？]+)$/u, "")
     .trim();
 
-const patternKey = (value: string) =>
-  phraseKey(value)
-    .replace(/\bquelque chose\b/gu, "qch")
-    .replace(/\bquelqu'un\b/gu, "qn")
-    .replace(/\binfinitif\b/gu, "inf")
-    .replace(/\s*\+\s*/gu, " ");
-
 function localUsageMatch(
   c: Candidate,
   word: Word | undefined,
-  task: "examples" | "collocations",
   senseId?: string,
 ) {
   if (!word) return;
-  const examples = task === "examples";
-  const normalize = examples ? phraseKey : patternKey;
-  const target = normalize((examples ? c.french : c.pattern) ?? "");
+  const target = phraseKey(c.french ?? "");
   if (!target) return;
-  const gloss = phraseKey((examples ? c.translation : c.meaning) ?? "");
-  const rows = examples
-    ? existingForSense(word.examples, senseId).map((e) => ({
-        phrase: e.french,
-        gloss: e.translation,
-        preposition: "",
-      }))
-    : existingForSense(word.collocationEntries ?? [], senseId).map((e) => ({
-        phrase: e.pattern,
-        gloss: e.meaning,
-        preposition: e.preposition ?? "",
-      }));
+  const gloss = phraseKey(c.translation ?? "");
+  const rows = existingForSense(word.examples, senseId).map((e) => ({
+    phrase: e.french,
+    gloss: e.translation,
+  }));
   let overlap:
     | { status: "overlap"; senseId?: undefined; ref: string; summary: string }
     | undefined;
   for (const [index, row] of rows.entries()) {
-    const samePhrase = normalize(row.phrase) === target;
-    const conflictingPreposition =
-      !examples &&
-      row.preposition.trim() &&
-      c.preposition?.trim() &&
-      key(row.preposition) !== key(c.preposition);
+    const samePhrase = phraseKey(row.phrase) === target;
     const match = {
       senseId: undefined,
       ref: String(index),
       summary: [row.phrase, row.gloss].filter(Boolean).join(" · "),
     };
-    if (samePhrase && !conflictingPreposition)
-      return { ...match, status: "equivalent" as const };
+    if (samePhrase) return { ...match, status: "equivalent" as const };
     if (samePhrase || (gloss && phraseKey(row.gloss) === gloss))
       overlap ??= { ...match, status: "overlap" };
   }
@@ -160,8 +141,8 @@ export function candidateMatch(
   task: Task,
   senseId?: string,
 ) {
-  if (task === "examples" || task === "collocations")
-    return localUsageMatch(c, word, task, senseId);
+  if (task === "examples") return localUsageMatch(c, word, senseId);
+  if (task === "collocations") return;
   const rows = duplicateContext(word, task, senseId);
   if (
     task === "senses" &&

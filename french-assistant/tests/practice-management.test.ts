@@ -48,7 +48,7 @@ test("practice exposes the entire AI Vocabulary menu only after revealing the an
   assert.equal((source.match(/<AIWordActions\b/g) ?? []).length, 2);
   assert.match(
     source,
-    /\{revealed && q.mode === "meaning" && \(\s*<Action\s+title="Study This Word"[\s\S]*?<StudyWord[\s\S]*?renderWordActions=\{[^\n]*\n\s*<AIWordActions/,
+    /\{revealed && q.mode === "meaning" && \(\s*<Action\s+title=\{[\s\S]*?"Study This Expression"[\s\S]*?"Study This Word"[\s\S]*?<StudyWord[\s\S]*?renderWordActions=\{[^\n]*\n\s*<AIWordActions/,
   );
   assert.match(source, /\{revealed && \(\s*<AIWordActions\b[^>]*\/>\s*\)\}/);
   assert.doesNotMatch(source, /allowChat=/);

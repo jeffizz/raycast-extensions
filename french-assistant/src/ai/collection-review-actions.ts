@@ -7,7 +7,7 @@ import {
 
 export const overviewTitles: Record<CollectionContent, string> = {
   texts: "Analyses",
-  collocations: "Collocations",
+  expressions: "Expressions",
   vocabulary: "Vocabulary (Recommended)",
 };
 
@@ -21,7 +21,7 @@ export function reviewActions(
   hasText: boolean,
 ): ReviewAction[] {
   if (id === ALL_ANALYSES || id === TEMPORARY_ANALYSES) return [];
-  const actions: ReviewAction[] = ["texts", "collocations", "vocabulary"];
+  const actions: ReviewAction[] = ["texts", "expressions", "vocabulary"];
   if (id !== ANALYSIS_INBOX) {
     if (hasText) actions.unshift("document");
     else actions.splice(1, 0, "addText");
@@ -44,7 +44,7 @@ export function initialHistoryView(
 }
 
 export const readingReviewActions = [
-  "collocations",
+  "expressions",
   "vocabulary",
   "images",
 ] as const;

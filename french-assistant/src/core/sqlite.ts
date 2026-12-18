@@ -134,7 +134,7 @@ const schema = `PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS words(id TEXT PRIMARY KEY,word TEXT NOT NULL,archived INTEGER NOT NULL,practice INTEGER NOT NULL,familiarity TEXT NOT NULL,updated_at TEXT NOT NULL,data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS words_lookup ON words(word);
-CREATE TABLE IF NOT EXISTS collocation_word_views(
+CREATE TABLE IF NOT EXISTS expression_views(
   word_id TEXT PRIMARY KEY REFERENCES words(id) ON DELETE CASCADE,
   viewed_at TEXT NOT NULL,
   view_count INTEGER NOT NULL
@@ -152,26 +152,44 @@ CREATE INDEX IF NOT EXISTS reviews_word ON reviews(word_id,at);
 PRAGMA user_version=1;`;
 export const COLLOCATION_PAGE_SIZE = 40;
 export type CollocationSort = "recent" | "frequent" | "alphabetical";
-const sensePosPatterns = {
-  noun: ["n.*", "noun", "noun[ ./:;,(-]*", "nom", "nom[ ./:;,(-]*"],
-  verb: ["v.*", "verb", "verb[ ./:;,(-]*", "verbe", "verbe[ ./:;,(-]*"],
-  adjective: ["adj.*", "adj", "adjective", "adjectif"],
-  adverb: ["adv.*", "adv", "adverb", "adverbe"],
-} as const;
-export type CollocationPos = "all" | keyof typeof sensePosPatterns;
 type CollocationRow = {
-  wordId: string;
-  word: string;
   id: string;
+  word: string;
   pattern: string;
-  meaning: string;
+  zh: string;
+  en: string;
   french: string;
   translation: string;
-  senseId: string | null;
-  pos: string | null;
-  zh: string | null;
-  en: string | null;
 };
+function addCollectionMemberships(
+  words: Word[],
+  collectionIds: readonly string[],
+) {
+  const ids = [...new Set(collectionIds)];
+  return ids.length
+    ? `
+      CREATE TEMP TABLE collection_guard(ok INTEGER CONSTRAINT collection_exists CHECK(ok=1));
+      INSERT INTO collection_guard SELECT count(*)=${ids.length}
+      FROM meta m, json_each(m.value,'$.settings.collections') c
+      WHERE m.key='header' AND (c.value ->> '$.id') IN (${ids.map(sql).join(",")});
+      ${words
+        .flatMap((word) =>
+          ids.map(
+            (id) => `
+        UPDATE meta SET value=json_insert(value, (
+          SELECT c.fullkey || '.wordIds[#]' FROM json_each(meta.value,'$.settings.collections') c
+          WHERE (c.value ->> '$.id')=${sql(id)}
+        ), ${sql(word.id)}) WHERE key='header' AND NOT EXISTS (
+          SELECT 1 FROM json_each(meta.value,'$.settings.collections') c, json_each(c.value,'$.wordIds') member
+          WHERE (c.value ->> '$.id')=${sql(id)} AND member.value=${sql(word.id)}
+        );
+      `,
+          ),
+        )
+        .join("")}
+    `
+    : "";
+}
 
 export class Store {
   path: string;
@@ -292,6 +310,11 @@ export class Store {
     baseline?: Library,
   ) {
     await this.init();
+    if (replace)
+      for (const word of next.words) {
+        Reflect.deleteProperty(word, "collocations");
+        Reflect.deleteProperty(word, "collocationEntries");
+      }
     validateLibrary(next);
     next.revision = replace ? next.revision + 1 : expected + 1;
     const header = {
@@ -606,7 +629,7 @@ export class Store {
         WHERE h.key='header'
           AND EXISTS (SELECT 1 FROM json_each(c.value,'$.wordIds') m WHERE m.value=${sql(targetId)})
       )
-      SELECT w.id, w.word, json_extract(w.data,'$.senses') AS senses,
+      SELECT w.id, w.word, w.data ->> '$.entryType' AS entryType, json_extract(w.data,'$.senses') AS senses,
         CASE WHEN linked.id IS NOT NULL THEN 0 WHEN family.id IS NOT NULL THEN 1
           WHEN abs(length(w.word)-length(target.word))*5 < max(length(w.word),length(target.word))*2
             AND (substr(w.word,1,2)=substr(target.word,1,2) COLLATE NOCASE
@@ -615,10 +638,11 @@ export class Store {
       FROM words w CROSS JOIN target
       LEFT JOIN linked ON linked.id=w.id LEFT JOIN family ON family.id=w.id LEFT JOIN peers ON peers.id=w.id
       WHERE w.archived=0 AND w.practice=1 AND w.id<>${sql(targetId)}
+        AND coalesce(w.data ->> '$.entryType','word')=coalesce(target.data ->> '$.entryType','word')
         AND length(json_extract(w.data,'$.senses'))<=12000
         AND EXISTS (SELECT 1 FROM meta WHERE key='header' AND json_extract(value,'$.libraryId')=${sql(libraryId)})
-        AND (SELECT json_extract(s.value,'$.pos') FROM json_each(w.data,'$.senses') s
-          WHERE trim(json_extract(s.value,'${gloss}'))<>'' ORDER BY s.key LIMIT 1)=${sql(pos)}
+        AND (target.data ->> '$.entryType' IS 'expression' OR (SELECT json_extract(s.value,'$.pos') FROM json_each(w.data,'$.senses') s
+          WHERE trim(json_extract(s.value,'${gloss}'))<>'' ORDER BY s.key LIMIT 1)=${sql(pos)})
       ORDER BY rank, w.id LIMIT ${limit} OFFSET ${offset};`,
         true,
       )) || "[]",
@@ -641,7 +665,7 @@ export class Store {
       (await sqlite(
         this.path,
         `
-      SELECT w.id, w.word, CASE WHEN length(json_extract(w.data,'$.senses'))<=12000
+      SELECT w.id, w.word, w.data ->> '$.entryType' AS entryType, CASE WHEN length(json_extract(w.data,'$.senses'))<=12000
         THEN json_extract(w.data,'$.senses') ELSE '' END AS senses,
         w.archived, w.practice
       FROM words w WHERE w.${by} IN (${values.map(sql).join(",")})
@@ -663,34 +687,29 @@ export class Store {
     }));
   }
 
-  async recordCollocationView(wordId: string, collocationId: string) {
+  async recordExpressionView(wordId: string) {
     await this.init();
     await sqlite(
       this.path,
-      `INSERT INTO collocation_word_views(word_id, viewed_at, view_count)
-      SELECT w.id, ${sql(now())}, 1 FROM words w
-      WHERE w.id=${sql(wordId)} AND w.archived=0 AND EXISTS (
-        SELECT 1 FROM json_each(w.data,'$.collocationEntries') j
-        WHERE j.value ->> '$.id'=${sql(collocationId)}
-      )
+      `INSERT INTO expression_views(word_id,viewed_at,view_count)
+    SELECT id,${sql(now())},1 FROM words WHERE id=${sql(wordId)} AND archived=0 AND data ->> '$.entryType'='expression'
       ON CONFLICT(word_id) DO UPDATE SET
-        viewed_at=max(collocation_word_views.viewed_at, excluded.viewed_at),
-        view_count=collocation_word_views.view_count+1;`,
+        viewed_at=max(expression_views.viewed_at, excluded.viewed_at),
+        view_count=expression_views.view_count+1;`,
     );
   }
 
-  async loadCollocationPage(
+  async loadExpressionPage(
     query: string,
     page: number,
     sort: CollocationSort = "recent",
     signal?: AbortSignal,
-    pos: CollocationPos = "all",
   ) {
     await this.init();
     const search = query.trim().slice(0, 512);
     const offset = page * COLLOCATION_PAGE_SIZE;
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(page))
-      throw Error("Invalid collocation page.");
+      throw Error("Invalid expression page.");
 
     // SQLite's built-in case folding is ASCII-only. Match French variants
     // with GLOB classes, escaping all metacharacters from user input.
@@ -704,85 +723,52 @@ export class Store {
       }).join("")}*`,
     );
     const condition = search
-      ? ["w.word", "j.value ->> '$.pattern'", "j.value ->> '$.meaning'"]
-          .map((expr) => `(${expr}) GLOB ${needle}`)
-          .join(" OR ")
+      ? `(w.word GLOB ${needle} OR (w.data ->> '$.relatedHeadword') GLOB ${needle}
+       OR EXISTS(SELECT 1 FROM json_each(w.data,'$.senses') s WHERE (s.value ->> '$.zh') GLOB ${needle} OR (s.value ->> '$.en') GLOB ${needle}))`
       : "1";
-
-    const posCondition =
-      pos === "all"
-        ? "1"
-        : `EXISTS (
-      SELECT 1 FROM json_each(w.data,'$.senses') s
-      WHERE s.value ->> '$.id' = j.value ->> '$.senseId'
-        AND (${sensePosPatterns[pos].map((pattern) => `lower(trim(s.value ->> '$.pos')) GLOB ${sql(pattern)}`).join(" OR ")})
-    )`;
-    const filtered = !!search || pos !== "all";
-    const order = (prefix = "") =>
-      [
-        ...(sort === "frequent" ? [`${prefix}viewCount DESC`] : []),
-        ...(sort !== "alphabetical" ? [`${prefix}viewedAt DESC`] : []),
-        `${prefix}word COLLATE NOCASE`,
-        `${prefix}wordId`,
-        `${prefix}slot`,
-      ].join(", ");
+    const active = `w.archived=0 AND w.data ->> '$.entryType'='expression'`;
+    const order =
+      sort === "alphabetical"
+        ? ""
+        : (sort === "frequent" ? "v.view_count DESC," : "") +
+          "v.viewed_at DESC,";
     const raw = await sqlite(
       this.path,
-      `WITH matching AS NOT MATERIALIZED (
-        SELECT w.id AS wordId, w.word, j.key AS slot, j.value AS entry
-        FROM words w JOIN json_each(w.data,'$.collocationEntries') j
-        WHERE w.archived=0 AND (${condition}) AND (${posCondition})
-      ), page AS (
-        SELECT m.*, v.viewed_at AS viewedAt, v.view_count AS viewCount
-        FROM matching m LEFT JOIN collocation_word_views v ON v.word_id=m.wordId
-        ORDER BY ${order()}
-        LIMIT ${COLLOCATION_PAGE_SIZE} OFFSET ${offset}
-      )
-      SELECT
-        (SELECT count(*) FROM words WHERE archived=0 AND json_array_length(data,'$.collocationEntries')>0) AS totalWords,
-        (SELECT coalesce(sum(json_array_length(data,'$.collocationEntries')),0) FROM words WHERE archived=0) AS totalCollocations,
-        ${filtered ? "(SELECT count(DISTINCT wordId) FROM matching)" : "NULL"} AS matchingWords,
-        ${filtered ? "(SELECT count(*) FROM matching)" : "NULL"} AS matchingCollocations,
-        (SELECT json_group_array(json(row_data)) FROM (
-          SELECT json_object(
-            'wordId',p.wordId,'word',p.word,'id',p.entry ->> '$.id',
-            'pattern',p.entry ->> '$.pattern','meaning',p.entry ->> '$.meaning',
-            'french',p.entry ->> '$.french','translation',p.entry ->> '$.translation',
-            'senseId',s.value ->> '$.id',
-            'pos',s.value ->> '$.pos','zh',s.value ->> '$.zh','en',s.value ->> '$.en'
-          ) AS row_data
-          FROM page p JOIN words w ON w.id=p.wordId
-          LEFT JOIN json_each(w.data,'$.senses') s
-            ON s.value ->> '$.id' = p.entry ->> '$.senseId'
-          ORDER BY ${order("p.")}
-        )) AS rows;`,
+      `SELECT (SELECT count(*) FROM words w WHERE ${active}) AS total,
+ (SELECT count(*) FROM words w WHERE ${active} AND ${condition}) AS matches,
+ (SELECT json_group_array(json(row)) FROM (SELECT json_object(
+ 'id',w.id,'pattern',w.word,'word',coalesce(w.data ->> '$.relatedHeadword',''),
+ 'zh',w.data ->> '$.senses[0].zh','en',w.data ->> '$.senses[0].en',
+ 'french',coalesce(w.data ->> '$.examples[0].french',''),'translation',coalesce(w.data ->> '$.examples[0].translation','')
+ ) AS row FROM words w LEFT JOIN expression_views v ON v.word_id=w.id WHERE ${active} AND ${condition}
+ ORDER BY ${order} w.word COLLATE NOCASE,w.id LIMIT ${COLLOCATION_PAGE_SIZE} OFFSET ${offset})) AS rows`,
       true,
       "json",
       { signal, maxBytes: 2 * 1024 * 1024 },
     );
-    const [result] = JSON.parse(raw) as [
-      {
-        totalWords: number;
-        totalCollocations: number;
-        matchingWords: number | null;
-        matchingCollocations: number | null;
-        rows: string;
-      },
-    ];
+    const [result] = JSON.parse(raw);
     return {
       query,
       page,
       sort,
-      pos,
-      totalWords: result.totalWords,
-      totalCollocations: result.totalCollocations,
-      matchingWords: result.matchingWords ?? result.totalWords,
-      matchingCollocations:
-        result.matchingCollocations ?? result.totalCollocations,
+      total: result.total as number,
+      matches: result.matches as number,
       rows: JSON.parse(result.rows) as CollocationRow[],
     };
   }
-
+  async libraryStamp() {
+    await this.init();
+    const [stamp] = JSON.parse(
+      await sqlite(
+        this.path,
+        "SELECT value ->> '$.libraryId' AS libraryId,value ->> '$.revision' AS revision FROM meta WHERE key='header'",
+        true,
+      ),
+    );
+    if (!stamp?.libraryId || !Number.isSafeInteger(stamp.revision))
+      throw Error("Library unavailable.");
+    return stamp as { libraryId: string; revision: number };
+  }
   async vocabularyCollectionOptions(libraryId: string, signal?: AbortSignal) {
     await this.init();
     const raw = await sqlite(
@@ -800,34 +786,18 @@ export class Store {
   }
 
   async insertWordContent(
-    word: Word,
+    input: Word | Word[],
     libraryId: string,
     revision: number,
     collectionIds: readonly string[] = [],
   ) {
     await this.init();
     const candidate = emptyLibrary();
-    candidate.words = [word];
+    const words = Array.isArray(input) ? input : [input];
+    if (!words.length || words.length > 8)
+      throw Error("Invalid entry selection.");
+    candidate.words = words;
     validateLibrary(candidate);
-    const ids = [...new Set(collectionIds)];
-    const memberships = ids.length
-      ? `
-      CREATE TEMP TABLE collection_guard(ok INTEGER CONSTRAINT collection_exists CHECK(ok=1));
-      INSERT INTO collection_guard SELECT count(*)=${ids.length}
-      FROM meta m, json_each(m.value,'$.settings.collections') c
-      WHERE m.key='header' AND (c.value ->> '$.id') IN (${ids.map(sql).join(",")});
-      ${ids
-        .map(
-          (id) => `
-        UPDATE meta SET value=json_insert(value, (
-          SELECT c.fullkey || '.wordIds[#]' FROM json_each(meta.value,'$.settings.collections') c
-          WHERE (c.value ->> '$.id')=${sql(id)}
-        ), ${sql(word.id)}) WHERE key='header';
-      `,
-        )
-        .join("")}
-    `
-      : "";
     try {
       await sqlite(
         this.path,
@@ -838,8 +808,8 @@ export class Store {
           AND json_extract(value,'$.libraryId')=${sql(libraryId)}
           AND json_extract(value,'$.revision')=${sql(String(revision))}+0
         ));
-        INSERT INTO words VALUES(${sql(word.id)},${sql(word.word)},${+word.archived},${+word.practice},${sql(word.familiarity)},${sql(word.updatedAt)},${sql(JSON.stringify(word))});
-        ${memberships}
+        ${words.map((word) => `INSERT INTO words VALUES(${sql(word.id)},${sql(word.word)},${+word.archived},${+word.practice},${sql(word.familiarity)},${sql(word.updatedAt)},${sql(JSON.stringify(word))});`).join("\n")}
+        ${addCollectionMemberships(words, collectionIds)}
         UPDATE meta SET value=json_set(value,'$.revision',json_extract(value,'$.revision')+1) WHERE key='header';
         COMMIT;`,
       );
@@ -883,6 +853,7 @@ export class Store {
     libraryId?: string,
     expectedRevision?: number,
     maxBytes?: number,
+    collectionIds: readonly string[] = [],
   ) {
     await this.init();
     const rows = JSON.parse(
@@ -911,9 +882,14 @@ export class Store {
       ${libraryId === undefined ? "" : `AND EXISTS(SELECT 1 FROM meta WHERE key='header' AND json_extract(value,'$.libraryId')=${sql(libraryId)})`}
       ${expectedRevision === undefined ? "" : `AND EXISTS(SELECT 1 FROM meta WHERE key='header' AND json_extract(value,'$.revision')=${sql(String(expectedRevision))} + 0)`};
       CREATE TEMP TABLE edit_guard(ok INTEGER CHECK(ok=1));INSERT INTO edit_guard VALUES(changes());
+      ${addCollectionMemberships([word], collectionIds)}
       UPDATE meta SET value=json_set(value,'$.revision',json_extract(value,'$.revision')+1) WHERE key='header';COMMIT;`,
       );
     } catch (e) {
+      if (String(e).includes("collection_exists"))
+        throw Error(
+          "A selected vocabulary collection no longer exists. Reopen the review.",
+        );
       if (String(e).includes("CHECK constraint"))
         throw Error("Word changed in another command. Refresh and retry.");
       throw e;
@@ -927,6 +903,7 @@ export class Store {
       answer: string;
       correct: boolean;
       extraPractice?: boolean;
+      expectedReps?: number;
       updateMeaningFamiliarity?: boolean;
     },
   ): Promise<Word> {
@@ -953,6 +930,14 @@ export class Store {
     if (lib.libraryId !== libraryId)
       throw Error("Library changed. Reopen practice.");
     const mode = question.mode;
+    if (
+      mode === "meaning" &&
+      options.expectedReps !== undefined &&
+      Number(lib.cards[0]?.card.reps ?? 0) !== options.expectedReps
+    )
+      throw Error(
+        "This card was rated in another session. Resume practice to refresh the queue.",
+      );
     if (!options.extraPractice && mode !== "copy") {
       const usage = (await this.practiceDailyUsage(lib, [mode])).get(mode)!;
       if (!limitDailyQueue(lib, mode, [question], undefined, usage).length)
@@ -1100,7 +1085,7 @@ export class Store {
     // Backup status belongs to this computer, not to the portable library.
     await sqlite(
       path,
-      "DELETE FROM meta WHERE key <> 'header'; DROP TABLE IF EXISTS collocation_word_views; DROP TABLE IF EXISTS practice_time; PRAGMA journal_mode=DELETE; VACUUM;",
+      "DELETE FROM meta WHERE key <> 'header'; DROP TABLE IF EXISTS expression_views; DROP TABLE IF EXISTS collocation_word_views; DROP TABLE IF EXISTS practice_time; PRAGMA journal_mode=DELETE; VACUUM;",
     );
     return path;
   }
@@ -1115,6 +1100,48 @@ export class Store {
       UPDATE meta SET value=json_set(value,'$.revision',json_extract(value,'$.revision')+1,'$.settings',json('{}')) WHERE key='header';
       COMMIT;`,
     );
+  }
+  async removeLegacyCollocations(
+    libraryId: string,
+    revision: number,
+    expected: number,
+  ) {
+    await this.init();
+    const snapshot = join(
+      this.root,
+      "backups",
+      `before-expressions-${uid()}.sqlite`,
+    );
+    await mkdir(join(this.root, "backups"), { recursive: true, mode: 0o700 });
+    await sqlite(this.path, `VACUUM INTO ${sql(snapshot)};`);
+    await chmod(snapshot, 0o600);
+    if (
+      JSON.parse(await sqlite(snapshot, "PRAGMA quick_check;", true))[0]
+        ?.quick_check !== "ok"
+    )
+      throw Error("Safety snapshot failed verification.");
+    // A snapshot is usable only for the exact library revision reviewed by the caller.
+    const guard = `(SELECT count(*) FROM meta WHERE key='header' AND value ->> '$.libraryId'=${sql(libraryId)} AND value ->> '$.revision'=${Number(revision)})=1
+      AND (SELECT coalesce(sum(json_array_length(data,'$.collocationEntries')),0) FROM words)=${Number(expected)}
+      AND NOT EXISTS(SELECT 1 FROM words WHERE length(trim(coalesce(data ->> '$.collocations','')))>0 OR json_type(data,'$.collocationEntries') NOT IN ('array','null'))`;
+    if (
+      JSON.parse(await sqlite(snapshot, `SELECT (${guard}) AS ok`, true))[0]
+        ?.ok !== 1
+    )
+      throw Error("Unexpected legacy records or revision.");
+    const at = sql(now());
+    await sqlite(
+      this.path,
+      `BEGIN IMMEDIATE;
+      CREATE TEMP TABLE cleanup_guard(ok INTEGER NOT NULL CHECK(ok=1));
+      INSERT INTO cleanup_guard VALUES(${guard});
+      UPDATE words SET data=json_set(json_remove(data,'$.collocationEntries','$.collocations'),'$.updatedAt',${at}),updated_at=${at}
+        WHERE json_type(data,'$.collocationEntries') IS NOT NULL OR json_type(data,'$.collocations') IS NOT NULL;
+      UPDATE meta SET value=json_set(value,'$.revision',json_extract(value,'$.revision')+1) WHERE key='header';
+      DROP TABLE IF EXISTS collocation_word_views;
+      COMMIT;`,
+    );
+    return snapshot;
   }
   async backupLocal(label = "manual") {
     const lib = await this.load();

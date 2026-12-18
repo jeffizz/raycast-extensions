@@ -9,7 +9,7 @@ export function collectionReviewMarkdown(
     gloss: string;
     candidate?:
       | ReadingAnalysis["vocabulary"][number]
-      | ReadingAnalysis["collocations"][number]
+      | ReadingAnalysis["expressions"][number]
       | null;
   }[],
 ) {
@@ -36,7 +36,7 @@ export function collectionReviewMarkdown(
     ].join("\n");
   }
   return [
-    "| Collocation | Meaning |",
+    "| Expression | Meaning |",
     "| --- | --- |",
     ...rows.map(({ title, gloss }) => `| ${cell(title)} | ${cell(gloss)} |`),
   ].join("\n");

@@ -23,17 +23,6 @@ function validContentSource(value: ContentSource | undefined) {
       ))
   );
 }
-export type Collocation = {
-  id: string;
-  senseId?: string;
-  pattern: string;
-  meaning: string;
-  preposition?: string;
-  french: string;
-  translation: string;
-  source: ContentSource;
-  createdAt: string;
-};
 export type Sense = {
   source?: ContentSource;
   id: string;
@@ -66,8 +55,8 @@ export type Word = {
   senses: Sense[];
   notes: string;
   mnemonic?: string;
-  collocations?: string;
-  collocationEntries?: Collocation[];
+  entryType?: "word" | "expression";
+  relatedHeadword?: string;
   examples: Example[];
   tags: string[];
   familiarity: Familiarity;
@@ -107,7 +96,9 @@ export type Review = {
   expected: string;
   log?: unknown;
 };
+export type EntryFilter = "all" | "word" | "expression";
 export type PracticeSourceFilters = {
+  entryType?: EntryFilter;
   collectionIds?: string[];
   collectionId: string;
   pos: "all" | "noun" | "verb" | "adjective" | "adverb";
@@ -177,10 +168,31 @@ export function cleanWord(text: string) {
     text.replace(/\([^)]*\)|（[^）]*）|\[[^\]]*\]/gu, "").split(/[,，]/u)[0],
   );
 }
+export function validHeadword(value: string) {
+  return (
+    value.length <= 100 && /^[\p{L}\p{M}][\p{L}\p{M} ’'()-]*$/u.test(value)
+  );
+}
+export const EXPRESSION_POS = "expr.";
+export function entryPos(w: Word, sense = w.senses[0]) {
+  return w.entryType === "expression" ? EXPRESSION_POS : sense?.pos;
+}
+export function expressionSpeech(text: string) {
+  return canonical(
+    text
+      .replace(/\bqch\b/giu, "quelque chose")
+      .replace(/\bqn\b/giu, "quelqu'un")
+      .replace(/\s*\+?\s*\b(?:inf|subj|ind)\b\.?|\.\.\.|…/giu, " ")
+      .replace(/\s*\+\s*/g, " "),
+  );
+}
 export function speechWord(w: Word) {
+  if (w.entryType === "expression")
+    return w.speech.trim() || expressionSpeech(w.word);
   return cleanWord(w.speech.trim() || w.word);
 }
 export function mnemonicPhrases(w: Word): string[] {
+  if (w.entryType === "expression") return [];
   return [
     ...new Set(
       w.senses
@@ -190,6 +202,7 @@ export function mnemonicPhrases(w: Word): string[] {
   ];
 }
 export function articles(w: Word, s: Sense): string[] {
+  if (w.entryType === "expression") return [];
   if (w.articleOverride.trim())
     return w.articleOverride
       .split("\n")
@@ -286,6 +299,8 @@ export function validateLibrary(value: unknown): asserts value is Library {
         filters !== undefined &&
         (!filters ||
           typeof filters !== "object" ||
+          (filters.entryType !== undefined &&
+            !["all", "word", "expression"].includes(filters.entryType)) ||
           typeof filters.collectionId !== "string" ||
           (filters.collectionIds !== undefined &&
             (!Array.isArray(filters.collectionIds) ||
@@ -361,9 +376,7 @@ export function validateLibrary(value: unknown): asserts value is Library {
       (w.meaningFamiliaritySuccessStreak !== undefined &&
         w.meaningFamiliaritySuccessStreak !== 0 &&
         w.meaningFamiliaritySuccessStreak !== 1) ||
-      [w.mnemonic, w.collocations].some(
-        (v) => v !== undefined && typeof v !== "string",
-      ) ||
+      [w.mnemonic].some((v) => v !== undefined && typeof v !== "string") ||
       typeof w.archived !== "boolean" ||
       typeof w.practice !== "boolean" ||
       [w.notes, w.speech, w.articleOverride, w.createdAt, w.updatedAt].some(
@@ -390,27 +403,15 @@ export function validateLibrary(value: unknown): asserts value is Library {
         throw Error("Invalid sense in backup.");
       ids.add(s.id);
     }
-    if (w.collocationEntries !== undefined) {
-      if (!Array.isArray(w.collocationEntries))
-        throw Error("Invalid collocations in backup.");
-      const entryIds = new Set<string>();
-      for (const e of w.collocationEntries) {
-        if (
-          !e ||
-          typeof e.id !== "string" ||
-          entryIds.has(e.id) ||
-          [e.pattern, e.meaning, e.french, e.translation, e.createdAt].some(
-            (v) => typeof v !== "string",
-          ) ||
-          !e.source ||
-          !validContentSource(e.source) ||
-          (e.senseId !== undefined && typeof e.senseId !== "string") ||
-          (e.preposition !== undefined && typeof e.preposition !== "string")
-        )
-          throw Error("Invalid collocation in backup.");
-        entryIds.add(e.id);
-      }
-    }
+    if (
+      (w.entryType !== undefined &&
+        !["word", "expression"].includes(w.entryType)) ||
+      (w.relatedHeadword !== undefined &&
+        (w.entryType !== "expression" ||
+          typeof w.relatedHeadword !== "string" ||
+          !validHeadword(w.relatedHeadword)))
+    )
+      throw Error("Invalid expression metadata.");
     if (w.familyLinks !== undefined) {
       if (!Array.isArray(w.familyLinks))
         throw Error("Invalid word family links.");

@@ -108,7 +108,7 @@ test("thinking override is DeepSeek-only and Word Family is inside the AI submen
   );
   const submenu = actions.indexOf("<ActionPanel.Submenu");
   const family = actions.indexOf('title="Word Family"');
-  const chat = actions.indexOf('title="Chat About This Word"');
+  const chat = actions.indexOf('"Chat About This Word"');
   assert.ok(submenu >= 0 && submenu < family && family < chat);
   assert.doesNotMatch(actions.slice(family, chat), /icon=/);
   assert.doesNotMatch(actions, /with AI|Generate /);

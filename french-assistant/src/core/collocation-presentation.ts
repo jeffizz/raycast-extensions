@@ -27,34 +27,21 @@ export function inlineCollocationExample(french: string, translation: string) {
 
 type DetailContent = {
   word: string;
-  pos: string | null;
-  zh: string | null;
-  en: string | null;
+  zh: string;
+  en: string;
   pattern: string;
-  meaning: string;
   french: string;
   translation: string;
 };
-
 export function collocationDetailMarkdown(
   row: DetailContent,
   language?: LanguageMode,
 ) {
-  const sense = [
-    `**${md(oneLine(row.word))}**`,
-    row.pos ? md(oneLine(row.pos)) : "",
-    ...translationValues({ zh: row.zh ?? "", en: row.en ?? "" }, language)
-      .map(oneLine)
-      .filter(Boolean)
-      .map(md),
-  ]
-    .filter(Boolean)
-    .join(" · ");
   return [
-    sense,
     `## ${md(row.pattern)}`,
-    md(row.meaning),
-    "---",
+    ...translationValues(row, language).filter(Boolean).map(md),
+    row.word && "Related Headword · " + md(row.word),
+    row.french && "---",
     md(oneLine(row.french)),
     md(oneLine(row.translation)),
   ]

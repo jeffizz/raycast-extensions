@@ -51,12 +51,14 @@ import {
 } from "../src/ai/reading-history";
 import {
   lookupReadingWords,
-  readingCollocationMatch,
   readingWordStatus,
-  saveReadingCollocation,
   saveReadingVocabulary,
 } from "../src/ai/reading-lexicon";
 import { newWord } from "../src/core/model";
+import {
+  expressionEntry,
+  selectExpressionExamples,
+} from "../src/core/expressions";
 import { candidateSense } from "../src/ai/core";
 import { Store, sqlite } from "../src/core/sqlite";
 import { excerptSpeechRoute } from "../src/tts/segments";
@@ -85,18 +87,22 @@ test("reading limits count characters rather than UTF-8 bytes", () => {
   );
 });
 
-test("collocation generation requires one short example with a translation", () => {
-  const item = {
-    french: "Je tiens compte du contexte.",
-    translation: "我会考虑上下文。",
-  };
-  const parse = (items: unknown[]) =>
-    parseCandidates(JSON.stringify({ items }), "collocation-example");
-  assert.deepEqual(parse([item]), [item]);
-  assert.throws(() => parse([item, item]));
-  assert.throws(() => parse([{ ...item, translation: " " }]));
-  assert.throws(() => parse([{ ...item, french: "Je tiens compte de qch." }]));
-  assert.match(instruction("collocation-example"), /everyday A2–B1/);
+test("legacy reading candidates remain readable, but fresh results need English", () => {
+  const old = JSON.stringify({
+    ...analysis,
+    expressions: undefined,
+    collocations: [{ ...fixed, en: undefined }],
+  });
+  assert.equal(parseReadingAnalysis(old).expressions[0].meaning, fixed.meaning);
+  assert.throws(() => parseCandidates(old, "reading"), /English/);
+  assert.equal("collocations" in parseReadingAnalysis(old), false);
+  assert.match(instruction("reading"), /"expressions":\[/);
+  assert.doesNotMatch(instruction("reading"), /"collocations":/);
+  assert.equal(
+    parseCandidates(JSON.stringify(analysis), "reading")[0].reading
+      ?.expressions[0].pattern,
+    fixed.pattern,
+  );
 });
 
 const original = "Je vois la porte. J’en parle souvent.";
@@ -117,6 +123,7 @@ const fixed = {
   pattern: "parler de qch",
   preposition: "de",
   meaning: "谈论某事",
+  en: "talk about something",
   usage: "en 对应 de 补语",
 };
 const analysis = {
@@ -124,13 +131,45 @@ const analysis = {
   sentenceTranslations: ["我看到了门。", "我经常谈起它。"],
   grammar: [{ quote: "en", label: "副代词", explanation: "替代 de 补语" }],
   vocabulary: [candidate],
-  collocations: [fixed],
+  expressions: [fixed],
 };
 const source = {
   provider: "Test",
   model: "Fixture",
   generatedAt: "2025-01-01T00:00:00.000Z",
 };
+
+test("reading allows zero expressions and keeps the exact quote distinct from its reusable pattern", () => {
+  const parse = (expressions: unknown[]) =>
+    parseCandidates(JSON.stringify({ ...analysis, expressions }), "reading")[0]
+      .reading!.expressions;
+  assert.deepEqual(parse([]), []);
+  const item = { ...fixed, quote: "J’en parle", pattern: "parler de qch" };
+  assert.deepEqual(parse([item]), [item]);
+  assert.throws(() => parse(Array(7).fill(item)), /list/);
+});
+
+test("a verified reading sentence is previewed and only its checked pair is retained", () => {
+  const draft = expressionEntry(
+    { ...fixed, ...readingExample(original, analysis, fixed) },
+    { kind: "ai", at: source.generatedAt },
+  );
+  assert.equal(draft.examples[0].french, "J’en parle souvent.");
+  assert.equal(draft.examples[0].translation, "我经常谈起它。");
+  assert.deepEqual(selectExpressionExamples([draft], {})[0].examples, []);
+  assert.deepEqual(
+    selectExpressionExamples([draft], { [draft.examples[0].id]: true })[0],
+    draft,
+  );
+  const missing = expressionEntry(
+    {
+      ...fixed,
+      ...readingExample(original, analysis, { ...fixed, sentence: 1 }),
+    },
+    { kind: "ai", at: source.generatedAt },
+  );
+  assert.deepEqual(missing.examples, []);
+});
 
 test("reading follow-ups preserve the source and honor the AI history window and byte budget", () => {
   const excerpt = { text: original, analysis };
@@ -229,7 +268,7 @@ test("reading checks input and keeps a validated original source sentence", () =
     parseReadingAnalysis(
       JSON.stringify({
         ...analysis,
-        collocations: [{ ...fixed, sentence: 0 }],
+        expressions: [{ ...fixed, sentence: 0 }],
       }),
     ),
   );
@@ -450,6 +489,64 @@ test("analysis history migrates the old SQLite file without overwriting the new 
   }
 });
 
+test("legacy analysis arrays migrate once, retaining chat and ETags and queuing only permanent changes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "fv-expression-history-"));
+  try {
+    const db = new ReadingHistory(root);
+    const collection = await db.createCollection("Article");
+    const input = {
+      text: original,
+      analysis,
+      provider: "Test",
+      model: "Fixture",
+    };
+    const saved = await db.save({ ...input, collection });
+    const temp = await db.save({
+      ...input,
+      temporary: true,
+      analysis: { ...analysis, expressions: [] },
+    });
+    const current = await db.save(input);
+    const turn = { id: "t", question: "Why?", answer: "Because." };
+    await db.addChatTurn(saved.id, turn);
+    const tracking = {
+      destination: "test",
+      etag: '"old"',
+      digest: "legacy",
+      chatToken: [collection.id, collection.name, turn.id].join(":"),
+    };
+    await db.markBackup(saved.id, tracking);
+    await db.markBackup(current.id, { ...tracking, chatToken: "" });
+    assert.deepEqual(await Array.fromAsync(db.pendingBackupIds("test")), []);
+    await sqlite(
+      join(root, ANALYSIS_HISTORY_FILENAME),
+      `
+      UPDATE readings SET data=json_set(json_remove(data,'$.analysis.expressions'),'$.analysis.collocations',json_extract(data,'$.analysis.expressions'))
+      WHERE id<>'${current.id}';
+      PRAGMA user_version=0;`,
+    );
+    const next = new ReadingHistory(root);
+    const updated = await next.read(saved.id);
+    assert.ok(updated.revision);
+    assert.deepEqual(updated, { ...saved, revision: updated.revision });
+    assert.deepEqual(await next.read(current.id), current);
+    assert.deepEqual((await next.read(temp.id)).analysis.expressions, []);
+    assert.deepEqual(await next.chatTurns(saved.id), [turn]);
+    assert.deepEqual(await next.backupTracking(saved.id, "test"), tracking);
+    assert.deepEqual(await Array.fromAsync(next.pendingBackupIds("test")), [
+      saved.id,
+    ]);
+    assert.equal(
+      (await next.collectionContent(collection.id, "expressions", 0)).rows[0]
+        .title,
+      fixed.pattern,
+    );
+    assert.deepEqual(await new ReadingHistory(root).read(saved.id), updated);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("WebDAV analysis deletion targets one backup and requires a matching ETag", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "fv-reading-webdav-delete-"));
   try {
@@ -604,6 +701,32 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
       unchanged: 0,
       failed: 0,
     });
+    // Simulate a v1 file written before the analysis field rename.
+    const path = "/dav/analysis-history/v1/" + readingBackupName(record.id);
+    const uploaded = files.get(path)!;
+    const remoteRecord = JSON.parse(String(uploaded.body));
+    assert.equal(
+      remoteRecord.record.analysis.expressions[0].pattern,
+      fixed.pattern,
+    );
+    const legacy = remoteRecord.record.analysis;
+    legacy.collocations = legacy.expressions;
+    delete legacy.expressions;
+    delete legacy.collocations[0].en;
+    files.set(path, { body: JSON.stringify(remoteRecord), etag: '"legacy"' });
+    const oldMac = new ReadingHistory(join(root, "old-backup"));
+    assert.equal((await restoreReadings(oldMac, config)).restored, 1);
+    assert.equal(
+      (await oldMac.read(record.id)).analysis.expressions[0].meaning,
+      fixed.meaning,
+    );
+    assert.equal((await backupReadings(oldMac, config)).uploaded, 1);
+    const rewritten = JSON.parse(String(files.get(path)!.body));
+    assert.equal("collocations" in rewritten.record.analysis, false);
+    assert.equal(rewritten.record.analysis.expressions[0].en, undefined);
+    assert.deepEqual(rewritten.turns, [turn]);
+    assert.equal((await backupReadings(oldMac, config)).uploaded, 0);
+    files.set(path, uploaded);
     let collection = await local.createCollection("Article A");
     const newer = await local.createCollection("Article B");
     await local.useCollection(collection.id);
@@ -657,24 +780,24 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
       analysis.vocabulary.map(({ headword }) => headword),
     );
     assert.deepEqual(
-      (await local.collectionContent(collectionId, "collocations", 0)).rows.map(
+      (await local.collectionContent(collectionId, "expressions", 0)).rows.map(
         ({ title }) => title,
       ),
-      analysis.collocations.map(({ pattern }) => pattern),
+      analysis.expressions.map(({ pattern }) => pattern),
     );
     const firstPage = await local.collectionContent(
       collectionId,
-      "collocations",
+      "expressions",
       0,
     );
-    assert.equal(firstPage.total, analysis.collocations.length);
+    assert.equal(firstPage.total, analysis.expressions.length);
     assert.deepEqual(
       firstPage.rows.map(({ candidate }) => candidate),
-      analysis.collocations,
+      analysis.expressions,
     );
     const emptyPage = await local.collectionContent(
       collectionId,
-      "collocations",
+      "expressions",
       1,
     );
     assert.equal(emptyPage.total, firstPage.total);
@@ -879,7 +1002,7 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
   }
 });
 
-test("reading saves match the contextual sense, guard archives, and preserve collocation IDs", async () => {
+test("reading saves match the contextual sense, guard archives, and preserve example IDs", async () => {
   const root = await mkdtemp(join(tmpdir(), "fv-reading-lexicon-"));
   try {
     const store = new Store(root);
@@ -980,44 +1103,7 @@ test("reading saves match the contextual sense, guard archives, and preserve col
       ),
       /already saved/,
     );
-    await saveReadingCollocation(
-      store,
-      fixed,
-      source,
-      word,
-      lookup.libraryId,
-      senseId,
-      example,
-    );
-    const saved = (await store.loadWordContent(word.id)).words[0];
-    const entry = readingCollocationMatch(saved, fixed, senseId)!;
-    assert.equal(entry.french, example.french);
-    await assert.rejects(
-      saveReadingCollocation(
-        store,
-        fixed,
-        source,
-        saved,
-        lookup.libraryId,
-        senseId,
-        example,
-      ),
-      /already saved/,
-    );
-    await saveReadingCollocation(
-      store,
-      { ...fixed, meaning: "谈及某事" },
-      source,
-      saved,
-      lookup.libraryId,
-      senseId,
-      example,
-      entry.id,
-    );
-    const updated = (await store.loadWordContent(word.id)).words[0];
-    assert.equal(updated.collocationEntries?.length, 1);
-    assert.equal(updated.collocationEntries?.[0].id, entry.id);
-    assert.equal(updated.collocationEntries?.[0].meaning, "谈及某事");
+    const updated = word;
     await saveReadingVocabulary(
       store,
       { ...candidate, zh: "交谈" },
@@ -1030,7 +1116,6 @@ test("reading saves match the contextual sense, guard archives, and preserve col
     const replaced = (await store.loadWordContent(word.id)).words[0];
     assert.equal(replaced.senses[0].id, senseId);
     assert.equal(replaced.senses[0].zh, "交谈");
-    assert.equal(replaced.collocationEntries?.[0].senseId, senseId);
     assert.equal(replaced.examples[0].senseId, senseId);
     await assert.rejects(
       store.insertWordContent(

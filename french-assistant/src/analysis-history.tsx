@@ -195,7 +195,7 @@ function NewCollection({
 
 const overviewIcons: Record<CollectionContent, Icon> = {
   texts: Icon.TextDocument,
-  collocations: Icon.Link,
+  expressions: Icon.Link,
   vocabulary: Icon.Book,
 };
 
@@ -232,7 +232,7 @@ function CollectionOverviewPage({
     setValue: setMarkdownLayout,
     isLoading: loadingLayout,
   } = useLocalStorage<boolean>(
-    `analysis-collection-review-markdown-${kind}`,
+    `analysis-collection-review-markdown-${kind === "expressions" ? "collocations" : kind}`,
     true,
   );
   const [selected, setSelected] = useState<string>();
@@ -251,13 +251,15 @@ function CollectionOverviewPage({
     const candidate = row.candidate;
     if (!candidate) return;
     return "pattern" in candidate
-      ? { kind: "collocation", value: candidate }
+      ? { kind: "expression", value: candidate }
       : { kind: "vocabulary", value: candidate };
   };
   const heads = [
     ...new Set(
       current?.rows.flatMap(({ candidate }) =>
-        candidate ? [candidate.headword] : [],
+        candidate
+          ? ["pattern" in candidate ? candidate.pattern : candidate.headword]
+          : [],
       ),
     ),
   ];
@@ -340,8 +342,8 @@ function CollectionOverviewPage({
           translation: record.analysis.translation,
         };
       const item =
-        view === "collocations"
-          ? record.analysis.collocations[position]
+        view === "expressions"
+          ? record.analysis.expressions[position]
           : record.analysis.vocabulary[position];
       if (!item || JSON.stringify(item) !== candidate)
         throw Error(
@@ -455,7 +457,10 @@ function CollectionOverviewPage({
       {current?.rows.map((row) => {
         const id = rowId(row);
         const item = itemFor(row);
-        const head = item?.value.headword;
+        const head =
+          item?.kind === "expression"
+            ? item.value.pattern
+            : item?.value.headword;
         const local =
           head && matches.data?.keys.join("\\n") === heads.join("\\n")
             ? matches.data.groups.find((group) => group.byHeadword.has(head))
@@ -470,8 +475,8 @@ function CollectionOverviewPage({
             : item.kind === "vocabulary"
               ? readingWordStatus(item.value, words, local.limited)
               : words.some((word) => !word.archived)
-                ? "Review Destination Sense"
-                : "No Active Destination";
+                ? "Review Existing Entry"
+                : "New Expression";
         const reviewAction = item &&
           local &&
           status !== "Saved Sense" &&
@@ -480,7 +485,7 @@ function CollectionOverviewPage({
               title={
                 item.kind === "vocabulary"
                   ? "Review Vocabulary"
-                  : "Review Collocation"
+                  : "Save Expression"
               }
               icon={Icon.PlusCircle}
               onAction={async () => {
@@ -491,7 +496,7 @@ function CollectionOverviewPage({
                   const candidate =
                     item.kind === "vocabulary"
                       ? record.analysis.vocabulary[row.position]
-                      : record.analysis.collocations[row.position];
+                      : record.analysis.expressions[row.position];
                   if (
                     JSON.stringify(candidate) !== JSON.stringify(item.value)
                   ) {
@@ -501,9 +506,17 @@ function CollectionOverviewPage({
                     );
                   }
                   const fresh = await lookupReadingWords(store, [
-                    item.value.headword,
+                    item.kind === "expression"
+                      ? item.value.pattern
+                      : item.value.headword,
                   ]);
-                  openReadingSave(item, record, fresh, push, refreshMatches);
+                  await openReadingSave(
+                    item,
+                    record,
+                    fresh,
+                    push,
+                    refreshMatches,
+                  );
                 } catch (error) {
                   await report(error);
                 } finally {
@@ -525,7 +538,13 @@ function CollectionOverviewPage({
                 ? [
                     item.kind === "vocabulary"
                       ? readingVocabularyDetail(item.value)
-                      : [row.title, row.gloss]
+                      : [
+                          row.title,
+                          row.gloss,
+                          item.value.en ?? "",
+                          item.value.usage,
+                          item.value.headword,
+                        ]
                           .filter(Boolean)
                           .map(md)
                           .join("\n\n"),

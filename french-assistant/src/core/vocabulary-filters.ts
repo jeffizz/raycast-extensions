@@ -4,7 +4,12 @@ export function matchesWordFilters(
   word: Word,
   pos: string,
   familiarity: string,
+  entryType = "all",
 ) {
+  if (entryType !== "all" && (word.entryType ?? "word") !== entryType)
+    return false;
+  if (entryType === "expression") pos = "all";
+  if (pos !== "all" && word.entryType === "expression") return false;
   const familiarityMatches =
     familiarity === "all" ||
     (familiarity === "fuzzy"

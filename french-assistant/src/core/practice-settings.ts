@@ -60,13 +60,29 @@ export function modeIncludes(
 ) {
   const settings = modeSettings(lib, mode);
   const word = candidate ?? lib.words.find((w) => w.id === wordId);
-  if (!word) return false;
+  if (!word || (mode !== "meaning" && word.entryType === "expression"))
+    return false;
+  const filters = practiceSourceFilters(settings);
+  if (
+    mode === "meaning" &&
+    filters.entryType &&
+    filters.entryType !== "all" &&
+    (word.entryType ?? "word") !== filters.entryType
+  )
+    return false;
   if (scope !== undefined) {
     if (scope === "default" || scope === "selected") return true;
     return matchesWordFilters(word, "all", scope);
   }
-  const filters = practiceSourceFilters(settings);
-  if (!matchesWordFilters(word, filters.pos, filters.familiarity)) return false;
+  if (
+    !matchesWordFilters(
+      word,
+      filters.pos,
+      filters.familiarity,
+      filters.entryType,
+    )
+  )
+    return false;
   return (
     !filters.collectionId ||
     !!collectionSelectionMembers(lib, filters.collectionId)?.includes(wordId)

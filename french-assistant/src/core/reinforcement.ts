@@ -96,7 +96,7 @@ export function reinforceAfterChoice(
     });
   return { ...state, tasks, gap: 0 };
 }
-type ChoiceWord = Pick<Word, "id" | "word" | "senses">;
+type ChoiceWord = Pick<Word, "id" | "word" | "senses" | "entryType">;
 export type SenseChoice = Choice & { senseId: string; en: string; zh: string };
 const glosses = (text: string) =>
   text
@@ -156,7 +156,8 @@ export function choicePool(
     const option = choiceSense(candidate, english);
     if (
       !option ||
-      option.pos !== sense.pos ||
+      (candidate.entryType ?? "word") !== (target.entryType ?? "word") ||
+      (target.entryType !== "expression" && option.pos !== sense.pos) ||
       target.senses.some((other) => matches(other, option)) ||
       selected.some((other) => matches(other, option))
     )

@@ -93,7 +93,7 @@ Check implementation and tests rather than restoring an outdated README behaviou
 
 - Generate from Topic sends only the screened topic after confirmation using the active AI Settings model. Require one structured draft, uncached and independent of reading history. Review before saving.
 - Keep grammar independent of vocabulary and reading history; store notes, categories and retained sources under the extension support path, never in Git. Grammar backups follow the existing WebDAV automatic backup setting. Keep the remote namespace separate; verify snapshots and retained images before publishing the index or restoring into an empty library. Batch image checks are explicit and keep only paths and results in memory. Generate and review one image at a time; never stage or back up unsaved batch items.
-- Scope grammar to reusable rules and constructions; keep vocabulary-specific patterns in Collocations. Preserve entry IDs when editing or moving categories. Notes may belong to up to five nested categories, without a primary category. Taxonomy proposals are read-only; whole-library requests send metadata only, and focused requests may additionally include the selected note or draft after confirmation.
+- Scope grammar to reusable rules and constructions; keep vocabulary-specific patterns in Expressions. Preserve entry IDs when editing or moving categories. Notes may belong to up to five nested categories, without a primary category. Taxonomy proposals are read-only; whole-library requests send metadata only, and focused requests may additionally include the selected note or draft after confirmation.
 - Keep reading analysis prompts and results separate from opt-in grammar drafting. Reading grammar drafting sends only the inspected original excerpt using an explicitly selected connection and model. Keep drafts separate from the analysis payload and saved-note links in Grammar Library. Explore Related Grammar remembers its own model and parameters, shows its provider in the action title, reuses saved drafts and sends the inspected excerpt without a second confirmation on a miss or explicit regeneration. Explicitly request a JSON object in the grammar prompt. Keep Explore Related Grammar second on the original result row, before Continue with AI. In Grammar Drafts, Return toggles split and full detail and Review as New Note opens the editable form directly. In Related Grammar, Command-Return on typed text sends the screened topic and original excerpt, preferring relevant original sentences as examples. Prepend and select its single draft. Mark manual drafts with a pencil and allow confirmed removal only for these drafts, preserving saved notes. Keep up to two supplements across excerpt regeneration alongside up to three excerpt drafts within 320,000 bytes. Match local notes by draft titles and aliases without source subtitles. Use the image draft example note conventions for both text prompts. Keep GRAMMAR-PROMPTS.md in sync. Remember image model choice separately from AI Settings; never silently switch the connection.
 - Bound search pages and hierarchy previews. Hierarchy previews read only category and note titles, never bodies or images. Open one source image at a time. Image generation requires explicit confirmation. Use a vision API or pass the single image as a Codex CLI attachment within its temporary isolated directory; do not enable image or filesystem tools. Keep images only on explicit save. Regeneration from a retained image must create a reviewable draft, preserving the original entry ID and image when updating in place. Never save a draft without review. Do not make live paid requests in automated validation.
 
@@ -102,7 +102,7 @@ Check implementation and tests rather than restoring an outdated README behaviou
 ## Analysis collections
 
 - Keep folders inside Analyze French Text. Preserve Collection terminology and IDs. Allow five folder levels, one parent, same names across folders, recursive collection counts, natural and manual sibling ordering and confirmed empty-folder deletion only.
-- On initial launch, wait for the local Auto-Open Reading View preference (default on, shared across collections, toggled in Analysis History). Open saved Text for the restored custom collection only when enabled. Changing the preference affects future launches only. Keep history accessible after Back and refresh. While reading or selecting a sentence, group Collocations, Vocabulary (Recommended) and Images under Collection. Use native Back to return to the originating view. Never start clipboard import on automatic open.
+- On initial launch, wait for the local Auto-Open Reading View preference (default on, shared across collections, toggled in Analysis History). Open saved Text for the restored custom collection only when enabled. Changing the preference affects future launches only. Keep history accessible after Back and refresh. While reading or selecting a sentence, group Expressions, Vocabulary (Recommended) and Images under Collection. Use native Back to return to the originating view. Never start clipboard import on automatic open.
 - Each custom Collection has one optional Text, independent of Images and Analyses. Compare pasted originals after whitespace reflow. Check the clipboard once for an image on Add Text. Read it again only on explicit paste. Never send automatically. Confirm sends, review OCR and Chinese translations before saving, and discard OCR images. Keep generation uncached. Preserve sentence IDs on append and keep reading position and display preferences local.
 - Open generated Text drafts in Reading View and return there after every save. Always reopen Text in Reading View. Offer List View in Actions without a shortcut or persistence. Preserve natural paragraphs separately from sentence IDs. Live selection takes precedence over asynchronous resume storage.
 - Keep List View for filtering, search and editing. In saved Reading View, Return, Control-N and Control-P resume the last selected sentence without moving. If unavailable, Control-P starts at the last sentence and the others at the first. During selection Return speaks the original without moving. Control-N advances and Control-P moves back. Wrap immediately in full text. In Follow Current Paragraph, warn at either boundary and wrap only on a second move in the same direction. Reset confirmation on movement, selection restart or mode change. Default to manual scrolling and keep the same full Detail mounted on selection entry, movement and exit. Remember Follow Current Paragraph locally and offer it without a shortcut. In that mode keep a stable context window with the entire active paragraph until crossing a paragraph boundary. Command-Return analyzes or opens the selection. Control-[ returns to clean text. Render translations as plain paragraphs. Never persist or copy cursor styling.
@@ -117,12 +117,8 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
 - Practice grading updates one word, one review and (except Copy) one card atomically.
   Compute daily eligibility without loading all review history into Node.
 - Reuse existing vocabulary references. Keep rendered rows and caches bounded; avoid global growing maps.
-- Open Browse Collocations, Browse Confusion Groups, and French Basics from Browse Vocabulary → Actions → Browse Views, not root search. Keep the parent list mounted and leave the subviews' search state independent.
-- Browse Collocations counts, filters and sorts active structured entries in SQLite. A part-of-speech filter
-  matches the linked sense, never another sense of the same word. Keep only one bounded
-  page and one inline preview or detail row; cancel superseded queries and never append pages to the heap.
-  Record one local per-word view on explicit inline expansion or speech from the detail pane, not per
-  selection or replay from the expanded row; exclude view stats from backups.
+- Open Browse Expressions, Browse Confusion Groups, and French Basics from Browse Vocabulary → Actions → Browse Views, not root search. Keep the parent list mounted and leave the subviews' search state independent.
+- Browse Expressions counts, filters and sorts active expression entries in SQLite. Keep one bounded page and one inline preview or detail row. Cancel superseded queries. Count views locally per expression on expansion or explicit detail speech and exclude them from backups.
 - Keep Analyze French Text as the shortcut launcher for the Analysis History view so global hotkey recall can resume the view.
 - Analyze French Text rejects new excerpts over 1,000 characters. Original-text speech is explicit and
   uses ElevenLabs only for 176–250 characters and rejects longer text; up to 175 uses the existing provider preference.
@@ -192,9 +188,9 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
   sentence on Return. Analyze French Text from an example saves a temporary analysis and returns to the
   same practice view. Open multiple choice as a child so native Back returns to the normal session.
   Study This Word loads missing notes sequentially on open, preferring saved data and then the shared AI tool cache.
-  Senses, Examples, Mnemonic, Collocations and Word Family each have a bounded local disk cache (90 days, 400 entries).
+  Senses, Examples, Mnemonic, Expressions and Word Family each have a bounded local disk cache (90 days, 400 entries).
   AI generation cache hits refresh the last-used timestamp. Expiry and capacity eviction use that timestamp.
-  Never persist study previews except the first examples for an otherwise empty word.
+  Study and AI Examples automatically save the first batch when a word or expression has no examples. Keep other study previews unsaved. The optional single example offered when creating an expression is a separate opt-in.
 - Preserve current session order, answer/reveal state and progress during unrelated content/relationship edits.
   Archive/global practice exclusions apply independently of source filters.
 - Recall Meaning reinforcement is configurable (Again 0–3, Hard 0–2; defaults 2/1). Both zero clears the queue.
@@ -236,12 +232,11 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
 - In practice, show the entire AI Vocabulary menu only after the current answer is revealed.
   Browse does not use this restriction.
 - Word Family is inside AI Vocabulary, immediately before Chat About This Word. Show saved links and cached/generated candidates.
-  Example, collocation and mnemonic review shows saved content separately from AI candidates.
+  Example, expression and mnemonic review shows saved content separately from AI candidates.
   Mnemonics use one or two very short cues from morphology, word family, semantic links,
   words similar in spelling, sound, or meaning, or known anecdotes, without usage examples.
   Keep multiline mnemonic cues together in Study This Word.
-  Word Family has its own 30-day / 300-entry disk cache. Examples and collocations share a separate
-  30-day / 300-entry disk cache, generated from the word and selected sense without saved content.
+  Generate examples and expressions without saved content, using the shared study caches.
   Compare those candidates locally against current entries; Senses and Mnemonic keep their existing policy.
 - Existing Word Family headwords (including archived records) allow linking only to a compatible specific sense,
   not adding/replacing senses or linking a mismatched POS. Same-batch genuinely new heads can share multiple senses.
@@ -250,12 +245,14 @@ Raycast's approximately 100 MB extension heap limit is a practical constraint.
   Word Family maps explicit suffix and reflexive labels to matching headwords but preserves construction
   annotations. AI sense matching may compare known constructions to plain lemmas within the current word.
   Match keys do not rewrite local spellings.
-- Senses/collocations prioritize common, core, accurate content, not novelty relative to local data.
+- Senses/expressions prioritize common, core, accurate content, not novelty relative to local data.
   Equivalent candidates may still be returned and explicitly used to update existing content; never auto-overwrite.
 - Provenance is shown in Manage Senses, not ordinary word details.
   AI noun onset comes from the same response (unknown if uncertain); known onset is not overwritten.
-- Structured collocations retain stable IDs and sense references, separate from Notes/legacy text.
-  Pattern placeholders use qch/qn/inf; complete example sentences do not.
+- Store expressions as independent vocabulary entries with optional entryType (default word). Use expr. on rows. Preserve import format. Confirm single-entry conversion only, block linked entries and preserve IDs, history and batch. Filter Browse and Recall Meaning by entry type, ignoring POS for Expressions Only. Keep separate sessions by type, shared daily quotas, same-type choice pools and no spelling, copy or gender practice for expressions.
+- A single editable relatedHeadword can be empty or absent from the library. Resolve in both directions by spelling on demand. No per-row link indicators or global index. Study This Word shows up to five active saved expressions, then distinct AI previews to fill vacancies. Expression AI tools are Senses, Examples and Chat only.
+- Share selection and notation across AI Vocabulary and reading. Prioritize common, practical expressions worth recalling as a unit, including lexical frames, idioms, connectors and conversational formulas. Skip free combinations and grammar rules. Accept zero suggestions. Limit suggestions to five per word across all meanings or one sense, without binding entries to that sense. Reading extracts up to six from the text with exact quotes. Preserve fixed wording, accents, prepositions, reflexives and complement order. Use qch, qn, inf, à + inf, de + inf, que + subj. and que + ind. only in patterns.
+- New AI expressions require Chinese and English meanings. When adding new vocabulary with AI, treat an all-expr. sense selection as one expression. Keep existing and imported entry types unchanged. Show the shared save form for AI expressions and reading expressions. Offer optional multiple vocabulary collections and show each paired French and Chinese example with its own unchecked Save Example box. Save selected memberships and content atomically. Check active and archived matches across types before insert. Require review for variants and updates. Store reading candidates in analysis.expressions. Migrate legacy arrays atomically, including Chinese-only candidates. Queue migrated permanent analyses for conditional WebDAV updates with existing ETags, including on legacy restore.
 - Record reported usage, distinguish unknown from zero and exclude cache hits. Do not issue real paid AI/TTS
   requests just to prove a code change works unless explicitly requested.
 

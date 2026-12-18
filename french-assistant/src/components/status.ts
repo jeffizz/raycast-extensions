@@ -28,13 +28,6 @@ export function enrichmentStatus(word: Word) {
           detail: `Family(${word.familyLinks.length})`,
         }
       : undefined,
-    word.collocationEntries?.length || word.collocations?.trim()
-      ? {
-          name: "Collocations",
-          color: colors.collocations,
-          detail: `Coll(${word.collocationEntries?.length || (word.collocations?.trim() ? "+" : 0)})`,
-        }
-      : undefined,
     word.mnemonic?.trim()
       ? {
           name: "Mnemonic",

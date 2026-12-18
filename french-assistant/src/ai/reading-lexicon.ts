@@ -1,23 +1,18 @@
 import {
   canonical,
   emptyLibrary,
-  now,
   uid,
   type Sense,
   type Word,
 } from "../core/model";
 import { sql, sqlite, type Store } from "../core/sqlite";
-import {
-  candidateMatch,
-  existingForSense,
-  sameSenseHeadword,
-} from "./duplicates";
+import { sameSenseHeadword } from "./duplicates";
 import { familyMatchKey } from "./family";
 import { readingQuoteKey, type ReadingAnalysis } from "./reading-analysis";
 import { saveAI } from "./save";
 
 export type ReadingWord = ReadingAnalysis["vocabulary"][number];
-export type ReadingCollocation = ReadingAnalysis["collocations"][number];
+export type ReadingExpression = ReadingAnalysis["expressions"][number];
 export type ReadingExample = { french: string; translation: string };
 export type ReadingSource = {
   provider: string;
@@ -30,6 +25,7 @@ type Match = {
   id: string;
   word: string;
   archived: boolean;
+  expression: number;
   senses: Pick<Sense, "id" | "pos" | "zh" | "en">[];
 };
 const sameWord = (a: string, b: string) =>
@@ -37,6 +33,7 @@ const sameWord = (a: string, b: string) =>
 
 function caseGlob(value: string) {
   return Array.from(value, (c) => {
+    if ("*?[".includes(c)) return "[" + c + "]";
     const upper = c.toLocaleUpperCase("fr");
     return upper !== c && Array.from(upper).length === 1 ? `[${c}${upper}]` : c;
   }).join("");
@@ -69,8 +66,8 @@ export async function lookupReadingWords(
     SELECT
       (SELECT json_extract(value,'$.libraryId') FROM meta WHERE key='header') AS libraryId,
       (SELECT json_extract(value,'$.revision') FROM meta WHERE key='header') AS revision,
-      (SELECT json_group_array(json_object('id',id,'word',word,'archived',archived,'senses',json(senses))) FROM (
-        SELECT w.id,w.word,w.archived,
+      (SELECT json_group_array(json_object('id',id,'word',word,'archived',archived,'expression',expression,'senses',json(senses))) FROM (
+        SELECT w.id,w.word,w.archived,(w.data ->> '$.entryType' IS 'expression') AS expression,
           CASE WHEN length(CAST(json_extract(w.data,'$.senses') AS BLOB))<=4096
           THEN json_extract(w.data,'$.senses') ELSE '[]' END AS senses
         FROM words w WHERE ${conditions.length ? conditions.join(" OR ") : "0"}
@@ -115,7 +112,9 @@ export function readingWordStatus(
   matches: Match[],
   limited: boolean,
 ) {
-  const active = matches.filter((word) => !word.archived);
+  const active = matches.filter((word) => !word.archived && !word.expression);
+  if (!active.length && matches.some((w) => w.expression && !w.archived))
+    return "Existing Expression";
   if (
     active.some((word) =>
       word.senses.some((sense) => sameReadingSense(item, sense)),
@@ -182,7 +181,11 @@ export async function saveReadingVocabulary(
   await store.updateWord(
     snapshot.id,
     (word) => {
-      if (word.archived || !sameWord(word.word, spelling))
+      if (
+        word.entryType === "expression" ||
+        word.archived ||
+        !sameWord(word.word, spelling)
+      )
         throw Error("The destination word changed.");
       if (senseId) {
         const before = snapshot.senses.find((s) => s.id === senseId);
@@ -210,92 +213,6 @@ export async function saveReadingVocabulary(
       saveAI(draft, { ...options, word: snapshot });
       if (example)
         addExample(word, word.senses[word.senses.length - 1].id, example);
-    },
-    libraryId,
-    undefined,
-    READING_WORD_BYTES,
-  );
-}
-
-export function readingCollocationMatch(
-  word: Word,
-  item: ReadingCollocation,
-  senseId: string,
-) {
-  const match = candidateMatch(item, word, "collocations", senseId);
-  return match?.status === "equivalent"
-    ? existingForSense(word.collocationEntries ?? [], senseId)[
-        Number(match.ref)
-      ]
-    : undefined;
-}
-
-export async function saveReadingCollocation(
-  store: Store,
-  item: ReadingCollocation,
-  source: ReadingSource,
-  snapshot: Word,
-  libraryId: string,
-  senseId: string,
-  example: ReadingExample,
-  replaceId?: string,
-) {
-  if (!example.french.trim() || !example.translation.trim())
-    throw Error(
-      "A collocation requires a French example and its Chinese translation.",
-    );
-  await store.updateWord(
-    snapshot.id,
-    (word) => {
-      const before = snapshot.senses.find((s) => s.id === senseId);
-      if (
-        !before ||
-        word.archived ||
-        !sameWord(word.word, item.headword) ||
-        JSON.stringify(before) !==
-          JSON.stringify(word.senses.find((s) => s.id === senseId))
-      )
-        throw Error("The destination sense changed. Reopen the review.");
-      const equivalent = readingCollocationMatch(word, item, senseId);
-      if (replaceId) {
-        const old = snapshot.collocationEntries?.find(
-          (entry) => entry.id === replaceId,
-        );
-        if (
-          !old ||
-          equivalent?.id !== replaceId ||
-          JSON.stringify(old) !== JSON.stringify(equivalent)
-        )
-          throw Error("The saved collocation changed. Reopen the review.");
-        Object.assign(equivalent, {
-          ...example,
-          senseId,
-          meaning: item.meaning,
-          preposition: item.preposition,
-          source: {
-            kind: "ai",
-            provider: source.provider,
-            model: source.model,
-            at: source.generatedAt || now(),
-          },
-        });
-        return;
-      }
-      if (equivalent)
-        throw Error(
-          "This collocation is already saved. Review it before updating.",
-        );
-      const draft = emptyLibrary();
-      draft.words = [word];
-      saveAI(draft, {
-        word: snapshot,
-        spelling: word.word,
-        task: "collocations",
-        items: [{ ...item, ...example }],
-        targets: [],
-        senseId,
-        ...source,
-      });
     },
     libraryId,
     undefined,

@@ -97,6 +97,7 @@ export async function readChoiceMaterial(
     key: hash([2, libraryId, english, id]),
     target: hash([
       word.word,
+      word.entryType ?? "word",
       word.senses.map(({ id, pos, zh, en }) => [id, pos, zh, en]),
     ]),
   };

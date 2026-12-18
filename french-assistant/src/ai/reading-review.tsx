@@ -1,3 +1,5 @@
+import { ExpressionOptions } from "../components/expressions";
+import { expressionEntry } from "../core/expressions";
 import { providers } from "./core";
 import { GenerateReadingGrammar, readingModel } from "../grammar-library";
 import {
@@ -14,7 +16,7 @@ import {
 } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
 import { useEffect, useRef, useState } from "react";
-import { generate, getConfig, type AIConfig } from "./client";
+import { getConfig, type AIConfig } from "./client";
 import { ReanalysisModelPicker } from "./reanalysis-model-picker";
 import { VocabularyList } from "../browse";
 import { md } from "../core/presentation";
@@ -47,13 +49,11 @@ import { ReadingChatView } from "./reading-chat-view";
 import {
   lookupReadingWords,
   READING_WORD_BYTES,
-  readingCollocationMatch,
   readingWordStatus,
   sameReadingSense,
-  saveReadingCollocation,
   saveReadingVocabulary,
   type ReadingWord,
-  type ReadingCollocation,
+  type ReadingExpression,
   type ReadingExample,
 } from "./reading-lexicon";
 
@@ -61,16 +61,17 @@ export function canReviewReadingItem(
   item: Item,
   data: Awaited<ReturnType<typeof lookupReadingWords>>,
 ) {
+  if (item.kind === "expression") return true;
   const matches = data.byHeadword.get(item.value.headword) ?? [];
   return (
-    matches.some((match) => !match.archived) ||
+    matches.some((match) => !match.archived && !match.expression) ||
     (item.kind === "vocabulary" && !matches.length && !data.limited)
   );
 }
 
 export type Item =
   | { kind: "vocabulary"; value: ReadingWord }
-  | { kind: "collocation"; value: ReadingCollocation };
+  | { kind: "expression"; value: ReadingExpression };
 
 export function openReadingSave(
   item: Item,
@@ -79,13 +80,37 @@ export function openReadingSave(
   push: ReturnType<typeof useNavigation>["push"],
   onSaved: () => Promise<unknown>,
 ) {
+  if (item.kind === "expression") {
+    try {
+      const draft = expressionEntry(
+        {
+          ...item.value,
+          ...readingExample(record.text, record.analysis, item.value),
+        },
+        {
+          kind: "ai",
+          provider: record.provider,
+          model: record.model,
+          at: record.at,
+        },
+      );
+      return push(
+        <ExpressionOptions
+          drafts={[draft]}
+          libraryId={data.libraryId}
+          refresh={onSaved}
+        />,
+      );
+    } catch (error) {
+      return report(error);
+    }
+  }
   const matches = data.byHeadword.get(item.value.headword) ?? [];
-  const active = matches.filter((match) => !match.archived);
+  const active = matches.filter(
+    (match) => !match.archived && !match.expression,
+  );
   const example = readingExample(record.text, record.analysis, item.value);
-  if (
-    !active.length &&
-    (item.kind === "collocation" || matches.length || data.limited)
-  )
+  if (!active.length && (matches.length || data.limited))
     throw Error(
       "No eligible vocabulary destination. Refresh local matches and try again.",
     );
@@ -130,7 +155,7 @@ function ReadingSave({
   expectedLibraryId,
   onSaved,
 }: {
-  item: Item;
+  item: Extract<Item, { kind: "vocabulary" }>;
   example?: ReadingExample;
   record: ReadingRecord;
   wordId?: string;
@@ -141,14 +166,6 @@ function ReadingSave({
   const busy = useRef(false);
   const [saving, setSaving] = useState(false);
   const [chosen, setChosen] = useState<string>();
-  const [exampleSource, setExampleSource] = useState("");
-  const [generated, setGenerated] = useState<{
-    senseId: string;
-    example: ReadingExample;
-  }>();
-  const [generating, setGenerating] = useState(false);
-  const generation = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => generation.current?.abort(), []);
   const { data, error, isLoading } = usePromise(
     (id?: string) =>
       id
@@ -158,8 +175,7 @@ function ReadingSave({
   );
   const word = data?.words[0];
   const v = item.value;
-  const isVocabulary = item.kind === "vocabulary";
-  const addingWord = isVocabulary && !wordId;
+  const addingWord = !wordId;
   const collectionRequest = useRef<AbortController>(null);
   const {
     data: collections,
@@ -171,80 +187,14 @@ function ReadingSave({
     [expectedLibraryId],
     { abortable: collectionRequest, execute: addingWord },
   );
-  const equivalentSense = isVocabulary
-    ? word?.senses.find((sense) => sameReadingSense(item.value, sense))
-    : undefined;
-  const senseId = chosen ?? (isVocabulary ? (equivalentSense?.id ?? "") : "");
-  const existing =
-    word && !isVocabulary && senseId
-      ? readingCollocationMatch(word, item.value, senseId)
-      : undefined;
+  const equivalentSense = word?.senses.find((s) =>
+    sameReadingSense(item.value, s),
+  );
+  const senseId = chosen ?? equivalentSense?.id ?? "";
   const invalid =
     !!error ||
     (!!word && (word.archived || data?.libraryId !== expectedLibraryId));
   const targetSense = word?.senses.find((sense) => sense.id === senseId);
-  const collocationExample =
-    exampleSource === "original"
-      ? example
-      : exampleSource === "generated" && generated?.senseId === senseId
-        ? generated.example
-        : undefined;
-  const generateExample = async () => {
-    if (
-      item.kind !== "collocation" ||
-      !word ||
-      !targetSense ||
-      invalid ||
-      exampleSource !== "generated" ||
-      generation.current ||
-      busy.current
-    )
-      return;
-    const controller = new AbortController();
-    generation.current = controller;
-    setGenerating(true);
-    setGenerated(undefined);
-    try {
-      const config = await getConfig();
-      controller.signal.throwIfAborted();
-      const result = await generate(
-        config,
-        "collocation-example",
-        JSON.stringify({
-          headword: item.value.headword,
-          pattern: item.value.pattern,
-          meaning: item.value.meaning,
-          sense: {
-            pos: targetSense.pos,
-            zh: targetSense.zh,
-            en: targetSense.en,
-          },
-        }),
-        controller.signal,
-      );
-      controller.signal.throwIfAborted();
-      const candidate = result.items[0];
-      if (!candidate?.french || !candidate.translation)
-        throw Error("The AI did not return a complete example.");
-      setGenerated({
-        senseId,
-        example: {
-          french: candidate.french,
-          translation: candidate.translation,
-        },
-      });
-    } catch (cause) {
-      if (!controller.signal.aborted) await report(cause);
-    } finally {
-      generation.current = undefined;
-      if (!controller.signal.aborted) setGenerating(false);
-    }
-  };
-  const resetExample = () => {
-    generation.current?.abort();
-    setGenerating(false);
-    setGenerated(undefined);
-  };
   const submit = async ({
     saveExample,
     vocabularyCollections = [],
@@ -254,7 +204,6 @@ function ReadingSave({
   }) => {
     if (
       busy.current ||
-      generation.current ||
       isLoading ||
       invalid ||
       (wordId && !word) ||
@@ -264,37 +213,20 @@ function ReadingSave({
     busy.current = true;
     setSaving(true);
     try {
-      const replacingSense = isVocabulary && !!senseId && !equivalentSense;
-      if (
-        isVocabulary &&
-        senseId &&
-        !replacingSense &&
-        (!example || !saveExample)
-      )
+      const replacingSense = !!senseId && !equivalentSense;
+      if (senseId && !replacingSense && (!example || !saveExample))
         throw Error(
           "Enable Save Original Sentence as Example to use an existing sense.",
         );
-      if (!isVocabulary && (!word || !targetSense || !collocationExample))
-        throw Error(
-          "Choose a destination sense and provide a French example with its Chinese translation.",
-        );
       const destination = word?.word ?? v.headword;
-      const action = isVocabulary
-        ? senseId
-          ? replacingSense
-            ? "Replace Sense"
-            : "Save Example"
-          : word
-            ? "Add Sense"
-            : "Add Word"
-        : existing
-          ? "Update Collocation"
-          : "Save Collocation";
-      const preview = isVocabulary
-        ? saveExample
-          ? example
-          : undefined
-        : collocationExample;
+      const action = senseId
+        ? replacingSense
+          ? "Replace Sense"
+          : "Save Example"
+        : word
+          ? "Add Sense"
+          : "Add Word";
+      const preview = saveExample ? example : undefined;
       if (
         !(await confirmAlert({
           title: action + "?",
@@ -324,35 +256,22 @@ function ReadingSave({
         model: record.model,
         generatedAt: record.at,
       };
-      if (item.kind === "vocabulary") {
-        await saveReadingVocabulary(
-          store,
-          item.value,
-          source,
-          word && data
-            ? {
-                snapshot: word,
-                libraryId: data.libraryId,
-                senseId: senseId || undefined,
-              }
-            : undefined,
-          saveExample ? example : undefined,
-          expectedLibraryId,
-          replacingSense,
-          addingWord ? vocabularyCollections : [],
-        );
-      } else if (word && data && collocationExample) {
-        await saveReadingCollocation(
-          store,
-          item.value,
-          source,
-          word,
-          data.libraryId,
-          senseId,
-          collocationExample,
-          existing?.id,
-        );
-      }
+      await saveReadingVocabulary(
+        store,
+        item.value,
+        source,
+        word && data
+          ? {
+              snapshot: word,
+              libraryId: data.libraryId,
+              senseId: senseId || undefined,
+            }
+          : undefined,
+        saveExample ? example : undefined,
+        expectedLibraryId,
+        replacingSense,
+        addingWord ? vocabularyCollections : [],
+      );
       void autoBackup();
       void onSaved();
       await showToast({
@@ -370,47 +289,21 @@ function ReadingSave({
 
   return (
     <Form
-      navigationTitle={
-        isVocabulary ? "Review Vocabulary" : "Review Collocation"
-      }
-      isLoading={isLoading || loadingCollections || saving || generating}
+      navigationTitle="Review Vocabulary"
+      isLoading={isLoading || loadingCollections || saving}
       actions={
         !invalid ? (
           <ActionPanel>
-            {!generating &&
-              (isVocabulary || (targetSense && collocationExample)) && (
-                <Action.SubmitForm title="Review and Save" onSubmit={submit} />
-              )}
-            {generating ? (
-              <Action title="Cancel Generation" onAction={resetExample} />
-            ) : !saving && targetSense && exampleSource === "generated" ? (
-              <Action
-                title={
-                  collocationExample ? "Regenerate Example" : "Generate Example"
-                }
-                icon={Icon.Stars}
-                onAction={generateExample}
-              />
-            ) : null}
+            <Action.SubmitForm title="Review and Save" onSubmit={submit} />
           </ActionPanel>
         ) : undefined
       }
     >
       <Form.Description
         title="Candidate"
-        text={
-          item.kind === "vocabulary"
-            ? [
-                v.headword,
-                item.value.pos,
-                formatReadingIPA(item.value.ipa),
-                item.value.zh,
-                item.value.en,
-              ].join(" · ")
-            : [item.value.pattern, item.value.meaning, item.value.usage].join(
-                " · ",
-              )
-        }
+        text={[v.headword, v.pos, formatReadingIPA(v.ipa), v.zh, v.en].join(
+          " · ",
+        )}
       />
       {invalid && (
         <Form.Description text="The destination could not be loaded or has changed. Go back and refresh the local matches." />
@@ -429,9 +322,6 @@ function ReadingSave({
       {addingWord && collectionError && (
         <Form.Description text="Vocabulary collections could not be loaded. You can still save without a collection." />
       )}
-      {!isVocabulary && word && (
-        <Form.Description title="Destination Word" text={word.word} />
-      )}
       {word && (
         <Form.Dropdown
           id="sense"
@@ -439,16 +329,12 @@ function ReadingSave({
           value={senseId}
           onChange={(value) => {
             if (value === senseId) return;
-            resetExample();
+
             setChosen(value);
           }}
         >
-          {isVocabulary ? (
-            !equivalentSense && (
-              <Form.Dropdown.Item value="" title="Add New Sense" />
-            )
-          ) : (
-            <Form.Dropdown.Item value="" title="Select a Saved Sense" />
+          {!equivalentSense && (
+            <Form.Dropdown.Item value="" title="Add New Sense" />
           )}
           {word.senses
             .filter(
@@ -459,7 +345,7 @@ function ReadingSave({
                 key={sense.id}
                 value={sense.id}
                 title={
-                  (isVocabulary && !equivalentSense ? "Replace: " : "") +
+                  (!equivalentSense ? "Replace: " : "") +
                   ([sense.pos, sense.zh, sense.en]
                     .filter(Boolean)
                     .join(" · ") || "Untitled Sense")
@@ -468,77 +354,20 @@ function ReadingSave({
             ))}
         </Form.Dropdown>
       )}
-      {existing && (
-        <Form.Description
-          title="Saved Collocation"
-          text={[
-            existing.pattern,
-            existing.meaning,
-            existing.french,
-            existing.translation,
-          ]
-            .filter(Boolean)
-            .join("\n")}
-        />
-      )}
-      {!isVocabulary && (
-        <Form.Dropdown
-          id="exampleSource"
-          title="Example Source"
-          value={exampleSource}
-          onChange={(value) => {
-            if (value === exampleSource) return;
-            resetExample();
-            setExampleSource(value);
-          }}
-        >
-          <Form.Dropdown.Item value="" title="Choose an Example Source" />
-          {example && (
-            <Form.Dropdown.Item
-              value="original"
-              title="Use Original Sentence"
-            />
-          )}
-          <Form.Dropdown.Item value="generated" title="Generate with AI" />
-        </Form.Dropdown>
-      )}
-      {!isVocabulary &&
-        exampleSource === "generated" &&
-        !collocationExample && (
-          <Form.Description
-            text={
-              targetSense
-                ? "Choose Generate Example to send the pattern and selected sense to your configured AI provider. The original passage is not sent."
-                : "Select a destination sense before generating an example."
-            }
-          />
-        )}
-      {isVocabulary && example && (
+      {example && (
         <Form.Description
           title="Source Sentence"
           text={example.french + "\n" + example.translation}
         />
       )}
-      {!isVocabulary && collocationExample && (
-        <Form.Description
-          title={
-            exampleSource === "original"
-              ? "Original Example"
-              : "AI-Generated Example"
-          }
-          text={
-            collocationExample.french + "\n" + collocationExample.translation
-          }
-        />
-      )}
-      {isVocabulary && example && (
+      {example && (
         <Form.Checkbox
           id="saveExample"
           label="Save Original Sentence as Example"
           defaultValue={false}
         />
       )}
-      {isVocabulary && !example && (
+      {!example && (
         <Form.Description text="No matching source sentence and translation could be verified for this item." />
       )}
     </Form>
@@ -714,9 +543,10 @@ function ReadingResultView({
       openingChat.current = false;
     }
   };
-  const heads = [...analysis.vocabulary, ...analysis.collocations].map(
-    (item) => item.headword,
-  );
+  const heads = [
+    ...analysis.vocabulary.map((item) => item.headword),
+    ...analysis.expressions.map((item) => item.pattern),
+  ];
   const abortable = useRef<AbortController>(null);
   const { data, isLoading, revalidate } = usePromise(
     (keys: string[]) =>
@@ -725,17 +555,26 @@ function ReadingResultView({
     { abortable },
   );
 
+  const savingExpression = useRef(false);
   const saveAction = (item: Item) => {
     if (!data || !canReviewReadingItem(item, data)) return undefined;
     return (
       <Action
         title={
-          item.kind === "vocabulary"
-            ? "Review Vocabulary"
-            : "Review Collocation"
+          item.kind === "vocabulary" ? "Review Vocabulary" : "Save Expression"
         }
         icon={Icon.PlusCircle}
-        onAction={() => openReadingSave(item, record, data, push, revalidate)}
+        onAction={async () => {
+          if (savingExpression.current) return;
+          savingExpression.current = true;
+          try {
+            await openReadingSave(item, record, data, push, revalidate);
+          } catch (error) {
+            await report(error);
+          } finally {
+            savingExpression.current = false;
+          }
+        }}
       />
     );
   };
@@ -890,11 +729,11 @@ function ReadingResultView({
           })}
         </List.Section>
       )}
-      {analysis.collocations.length > 0 && (
-        <List.Section title="Collocations">
-          {analysis.collocations.map((item, index) => {
+      {analysis.expressions.length > 0 && (
+        <List.Section title="Expressions">
+          {analysis.expressions.map((item, index) => {
             const active = data?.byHeadword
-              .get(item.headword)
+              .get(item.pattern)
               ?.some((word) => !word.archived);
             const source = readingSourcePair(record.text, analysis, item);
             const original = source.french;
@@ -906,20 +745,14 @@ function ReadingResultView({
                 "**" +
                 md(original.slice(highlighted.index + highlighted[0].length))
               : md(original);
-            const status = !data
-              ? "Local Status Unavailable"
-              : !active
-                ? "No Active Destination"
-                : !source.verifiedSentence
-                  ? "AI Example Available · No Verified Original"
-                  : "Review Destination Sense";
+            const status = active ? "Review Existing Entry" : "Save Expression";
             return (
               <List.Item
                 key={index}
                 title={item.pattern}
                 accessories={[
                   {
-                    icon: active ? Icon.PlusCircle : Icon.Info,
+                    icon: active ? Icon.Checkmark : Icon.PlusCircle,
                     tooltip: status,
                   },
                 ]}
@@ -927,6 +760,10 @@ function ReadingResultView({
                   <List.Item.Detail
                     markdown={[
                       readingDescription(item.pattern, item.meaning),
+                      item.en ? md(item.en) : "",
+                      item.headword
+                        ? "Related Headword · " + md(item.headword)
+                        : "",
                       `(${md(item.usage)})`,
                       "---",
                       excerpt,
@@ -936,7 +773,7 @@ function ReadingResultView({
                 }
                 actions={
                   <ActionPanel>
-                    {saveAction({ kind: "collocation", value: item })}
+                    {saveAction({ kind: "expression", value: item })}
                     {refreshAction}
                     {analysisActions}
                     {backToPractice}

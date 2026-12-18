@@ -36,11 +36,9 @@ test("only the expanded preview is skipped, even across word groups", () => {
 test("the detail separates the example and translation while the list uses a subtitle", () => {
   const row = {
     word: "rencontres",
-    pos: "n.f.pl.",
-    zh: "相遇",
-    en: "meetings / encounters",
+    zh: "结识人",
+    en: "meet people",
     pattern: "faire des rencontres",
-    meaning: "结识人",
     french: "On fait\n des rencontres.",
     translation: "我们会结识一些人。",
   };
@@ -52,9 +50,10 @@ test("the detail separates the example and translation while the list uses a sub
   assert.equal(
     collocationDetailMarkdown(row),
     [
-      "**rencontres** · n.f.pl. · 相遇 · meetings / encounters",
       "## faire des rencontres",
       "结识人",
+      "meet people",
+      "Related Headword · rencontres",
       "---",
       "On fait des rencontres.",
       "我们会结识一些人。",
@@ -62,6 +61,6 @@ test("the detail separates the example and translation while the list uses a sub
   );
   assert.match(
     collocationDetailMarkdown(row, "en-only"),
-    /^\*\*rencontres\*\* · n\.f\.pl\. · meetings \/ encounters\n/,
+    /^## faire des rencontres\n\nmeet people\n\nRelated Headword/,
   );
 });
