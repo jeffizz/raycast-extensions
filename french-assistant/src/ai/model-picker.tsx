@@ -44,6 +44,40 @@ export function ModelPicker({
       url={pricingPages[provider]}
     />
   );
+  const row = (model: ModelOption) => {
+    const assessment = modelAssessment(model);
+    return (
+      <List.Item
+        key={model.id}
+        id={model.id}
+        title={model.id}
+        accessories={[
+          {
+            text: assessment.blocked
+              ? "Incompatible"
+              : assessment.recommended
+                ? "Suggested"
+                : "Unknown",
+          },
+        ]}
+        actions={
+          <ActionPanel>
+            {!assessment.blocked && (
+              <Action
+                title={actionTitle}
+                onAction={async () => {
+                  await onChoose(model.id);
+                  if (autoPop) pop();
+                }}
+              />
+            )}
+            {extraActions}
+            {pricing}
+          </ActionPanel>
+        }
+      />
+    );
+  };
   return (
     <List
       navigationTitle={navigationTitle}
@@ -69,56 +103,25 @@ export function ModelPicker({
         title="No Models Available"
         description="Return to settings and refresh the catalog."
       />
+      {initialModel && (
+        <List.Section title="Configured Model">
+          {row({ id: initialModel, name: initialModel })}
+        </List.Section>
+      )}
       {defaults}
       <List.Section
         title={
           error ?? "Local rules only · Suggestions are not compatibility tests"
         }
       >
-        {[...models]
+        {models
+          .filter((m) => m.id !== initialModel)
           .sort(
             (a, b) =>
-              Number(b.id === initialModel) - Number(a.id === initialModel) ||
               modelAssessment(a).rank - modelAssessment(b).rank ||
               a.id.localeCompare(b.id),
           )
-          .map((model) => {
-            const assessment = modelAssessment(model);
-            return (
-              <List.Item
-                key={model.id}
-                id={model.id}
-                title={model.id}
-                accessories={[
-                  ...(model.id === initialModel
-                    ? [{ text: "Configured Model" }]
-                    : []),
-                  {
-                    text: assessment.blocked
-                      ? "Incompatible"
-                      : assessment.recommended
-                        ? "Suggested"
-                        : "Unknown",
-                  },
-                ]}
-                actions={
-                  <ActionPanel>
-                    {!assessment.blocked && (
-                      <Action
-                        title={actionTitle}
-                        onAction={async () => {
-                          await onChoose(model.id);
-                          if (autoPop) pop();
-                        }}
-                      />
-                    )}
-                    {extraActions}
-                    {pricing}
-                  </ActionPanel>
-                }
-              />
-            );
-          })}
+          .map(row)}
       </List.Section>
     </List>
   );

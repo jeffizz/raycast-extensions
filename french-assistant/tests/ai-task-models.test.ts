@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { buildSync } from "esbuild";
 import { createRequire } from "node:module";
 import {
+  pickerConnections,
   scopeIds,
   scopes,
   taskScopes,
@@ -155,4 +156,53 @@ test("CLI configuration, active CLI model, API retry and task overrides stay ind
   await m.activate(api);
   assert.equal((await m.getTaskConfig("reading-grammar")).model, "custom");
   assert.deepEqual(await m.getTaskConfig("library-grammar"), api);
+});
+
+test("the picker starts on the effective provider and exact model for every entry point without changing preferences", async () => {
+  const m = setup();
+  await m.saveCLIConnection("/test/cli", "configured-cli", true);
+  await m.saveAPIConnection(another, false);
+  await m.saveAPIConnection(api, false);
+  const custom = { connection: "gemini", model: "task-model" } as const;
+  for (const scope of scopeIds) {
+    await m.preferences.save(scope, custom);
+    const before = [...m.values];
+    const { configs, initial } = await m.loadPicker(scope);
+    assert.deepEqual(initial, custom);
+    assert.deepEqual(pickerConnections(configs, initial?.connection), [
+      "gemini",
+      "openai",
+      "codex",
+    ]);
+    assert.deepEqual([...m.values], before);
+    await m.preferences.save(scope);
+    assert.deepEqual((await m.loadPicker(scope)).initial, {
+      connection: "codex",
+      model: "configured-cli",
+    });
+  }
+  await m.activate({ ...api, model: "global-model" });
+  const global = { connection: "gemini", model: "global-model" };
+  assert.deepEqual((await m.loadPicker("global")).initial, global);
+  assert.deepEqual((await m.loadPicker("reading")).initial, global);
+  await m.preferences.save("reading", {
+    connection: "codex",
+    model: "task-cli",
+  });
+  assert.deepEqual((await m.loadPicker("reading")).initial, {
+    connection: "codex",
+    model: "task-cli",
+  });
+  assert.deepEqual((await m.loadPicker("translation")).initial, global);
+});
+test("a missing provider key keeps the pinned choice visible and manual switching puts the new connection first", async () => {
+  const m = setup();
+  await m.saveAPIConnection(api, true);
+  await m.preferences.save("reading", selectionOf(another));
+  const { configs, initial } = await m.loadPicker("reading");
+  assert.deepEqual(initial, selectionOf(another));
+  assert.equal(pickerConnections(configs, initial?.connection)[0], "openai");
+  assert.equal(pickerConnections(configs, "gemini")[0], "gemini");
+  assert.equal(pickerConnections(configs, "codex")[0], "codex");
+  await assert.rejects(m.getTaskConfig("reading"), /unavailable/);
 });

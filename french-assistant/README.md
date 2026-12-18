@@ -103,7 +103,7 @@ With automatic WebDAV backup enabled, chat changes are backed up independently a
 
 ## AI vocabulary assistance
 
-Open **Dashboard → AI Models** to view the effective provider and model for each task. Use **View Included Features** to check what a task covers. Set a Global Default once. **Choose AI Model** pins a task even when the selected model matches the default. **Use Global Default** removes the pin. Provider names on actions show where the next request would go. A cache hit makes no request.
+Open **Dashboard → AI Models** to view the effective provider and model for each task. Use **View Included Features** to check what a task covers. Set a Global Default once. **Choose AI Model** opens on the provider and exact model currently in use for that task, including inherited choices. Selecting a model pins it even when it matches the default. **Use Global Default** removes the pin. Provider names on actions show where the next request would go. A cache hit makes no request.
 
 | Model setting | Included features |
 | --- | --- |

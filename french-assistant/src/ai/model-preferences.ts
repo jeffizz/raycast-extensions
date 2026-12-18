@@ -24,6 +24,21 @@ import {
 } from "../grammar/image-settings";
 
 export const preferences = taskPreferences(LocalStorage);
+// Retain the exact task selection for display even if its API key is missing.
+export async function loadPicker(target: Target) {
+  const [configs, api, cli, global, override] = await Promise.all([
+    savedProviders(),
+    getAPIConfig().catch(() => undefined),
+    getCodexConfig(),
+    getConfig().catch(() => undefined),
+    target === "global"
+      ? undefined
+      : preferences.read(target).catch(() => undefined),
+  ]);
+  if (api && !configs[api.provider]) configs[api.provider] = api;
+  const initial = override ?? (global && selectionOf(global));
+  return { configs, cli, global, initial };
+}
 export function getScopeConfig(scope: Scope) {
   return preferences.resolve(scope, getConfig, rememberedConfig);
 }

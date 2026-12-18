@@ -215,6 +215,7 @@ function SettingsForm({
     push(
       <ModelPicker
         models={options}
+        initialModel={values.model?.trim() || undefined}
         provider={provider}
         onChoose={(id) => setValue("model", id)}
       />,

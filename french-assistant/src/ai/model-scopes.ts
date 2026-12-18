@@ -85,6 +85,22 @@ export function selectionOf(config: AIConfig): Selection {
     model: config.model,
   };
 }
+// Native dropdowns may emit the first item on mount, including a provider switch.
+export function pickerConnections(
+  configs: Partial<Record<Provider, AIConfig>>,
+  current?: Selection["connection"],
+) {
+  const available = (Object.keys(providers) as Provider[]).filter((id) =>
+    configs[id]?.key?.trim(),
+  );
+  return [
+    ...new Set<Selection["connection"]>([
+      current ?? available[0] ?? "codex",
+      ...available,
+      "codex",
+    ]),
+  ];
+}
 export function selectionLabel(s: Selection) {
   return (
     (s.connection === "codex" ? "Codex CLI" : providers[s.connection]) +

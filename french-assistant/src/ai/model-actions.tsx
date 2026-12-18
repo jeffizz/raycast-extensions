@@ -43,6 +43,7 @@ async function inherit(scope: Scope) {
 export function ChooseModel({ scope }: { scope: Target }) {
   return (
     <TaskModelPicker
+      key={scope}
       target={scope}
       reset={scope === "global" ? undefined : () => inherit(scope)}
       onChoose={async (config) => {

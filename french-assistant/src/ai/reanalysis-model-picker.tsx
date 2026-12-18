@@ -9,13 +9,7 @@ import {
 } from "@raycast/api";
 import { useForm, usePromise } from "@raycast/utils";
 import { useRef, useState } from "react";
-import {
-  getAPIConfig,
-  getCodexConfig,
-  getConfig,
-  savedProviders,
-  type AIConfig,
-} from "./client";
+import type { AIConfig } from "./client";
 import { aiTitle, providers, type Provider } from "./core";
 import { ModelPicker } from "./model-picker";
 import { fetchModels, modelCacheKey, type ModelOption } from "./models";
@@ -25,13 +19,14 @@ import { DEEPSEEK_VISION_MODEL } from "../grammar/draft-model";
 import {
   type Selection,
   type Target,
+  pickerConnections,
   scopes,
   scopeName,
   selectionLabel,
   selectionOf,
 } from "./model-scopes";
 
-import { getScopeConfig } from "./model-preferences";
+import { loadPicker } from "./model-preferences";
 import { report } from "../runtime";
 type Connection = Provider | "codex";
 export function TaskModelPicker({
@@ -48,29 +43,7 @@ export function TaskModelPicker({
   const { pop } = useNavigation();
   const [selected, select] = useState<Connection>();
   const [custom, setCustom] = useState(false);
-  const { data, isLoading, error } = usePromise(async () => {
-    const [configs, api, cli, global, current] = await Promise.all([
-      savedProviders(),
-      getAPIConfig().catch(() => undefined),
-      getCodexConfig(),
-      getConfig().catch(() => undefined),
-      target === "global"
-        ? undefined
-        : getScopeConfig(target).catch(() => undefined),
-    ]);
-    if (api && !configs[api.provider]) configs[api.provider] = api;
-    return { configs, cli, global, initial: current ?? global };
-  });
-  const title = once ? "Reanalyze Once" : scopeName(target);
-  const vision = target === "ocr" || target === "images";
-  const initial = data?.initial && selectionOf(data.initial);
-  const provider = selected ?? initial?.connection ?? "codex";
-  const name = provider === "codex" ? "Codex CLI" : providers[provider];
-  const nav = `${title} · ${name}`;
-  const action = aiTitle(
-    once ? "Reanalyze Once" : "Use for " + title,
-    provider,
-  );
+  const { data, isLoading, error } = usePromise(loadPicker, [target]);
   const saving = useRef(false);
   async function choose(config?: AIConfig) {
     if (saving.current) return;
@@ -85,8 +58,6 @@ export function TaskModelPicker({
       saving.current = false;
     }
   }
-  const cliModel =
-    initial?.connection === "codex" ? initial.model : data?.cli.model;
   const { itemProps, handleSubmit } = useForm<{ model: string }>({
     validation: {
       model: (v) =>
@@ -107,18 +78,30 @@ export function TaskModelPicker({
         />
       </List>
     );
-  const options: Connection[] = [
-    "codex",
-    ...(Object.keys(providers) as Provider[]).filter((id) =>
-      data.configs[id]?.key?.trim(),
-    ),
-  ];
+  const { initial } = data;
+  const options = pickerConnections(
+    data.configs,
+    selected ?? initial?.connection,
+  );
+  const provider = options[0];
+  const title = once ? "Reanalyze Once" : scopeName(target);
+  const vision = target === "ocr" || target === "images";
+  const name = provider === "codex" ? "Codex CLI" : providers[provider];
+  const nav = `${title} · ${name}`;
+  const action = aiTitle(
+    once ? "Reanalyze Once" : "Use for " + title,
+    provider,
+  );
   const dropdown = (
     <List.Dropdown
+      key={provider}
+      id={`ai-model-connection-${target}`}
       tooltip="AI Connection"
+      storeValue={false}
       value={provider}
       onChange={(value) => {
-        if (options.includes(value as Connection)) select(value as Connection);
+        if (value !== provider && options.includes(value as Connection))
+          select(value as Connection);
       }}
     >
       {options.map((id) => (
@@ -184,9 +167,9 @@ export function TaskModelPicker({
           />
         </Form>
       );
-    const models = [
-      ...new Set([cliModel ?? "CLI default", data.cli.model, "CLI default"]),
-    ];
+    const cliModel =
+      initial?.connection === "codex" ? initial.model : data.cli.model;
+    const models = [...new Set([cliModel, data.cli.model, "CLI default"])];
     return (
       <List
         navigationTitle={nav}
@@ -194,7 +177,6 @@ export function TaskModelPicker({
         selectedItemId={models[0]}
         filtering={false}
       >
-        {defaults}
         <List.Section title={vision ? "Vision Model Required" : "Codex CLI"}>
           {models.map((model) => (
             <List.Item
@@ -202,7 +184,7 @@ export function TaskModelPicker({
               id={model}
               title={model}
               accessories={
-                model === data.cli.model ? [{ text: "Configured Model" }] : []
+                model === cliModel ? [{ text: "Configured Model" }] : []
               }
               actions={
                 <ActionPanel>
@@ -220,10 +202,28 @@ export function TaskModelPicker({
             />
           ))}
         </List.Section>
+        {defaults}
       </List>
     );
   }
-  const config = data.configs[provider]!;
+  const config = data.configs[provider];
+  if (!config?.key?.trim())
+    return (
+      <List navigationTitle={nav} searchBarAccessory={dropdown}>
+        <List.Item
+          title={initial?.model ?? name}
+          subtitle="API key unavailable"
+          accessories={[
+            {
+              icon: Icon.ExclamationMark,
+              tooltip:
+                "Choose another provider or configure the key in AI Settings & Keys.",
+            },
+          ]}
+        />
+        {defaults}
+      </List>
+    );
   return (
     <Catalog
       key={provider}
@@ -285,11 +285,7 @@ function Catalog({
         : config.model.trim();
   return (
     <ModelPicker
-      models={
-        configured && !models.some((m) => m.id === configured)
-          ? [{ id: configured, name: configured }, ...models]
-          : models
-      }
+      models={models}
       provider={config.provider}
       initialModel={configured || undefined}
       navigationTitle={title}
