@@ -30,6 +30,31 @@ export const patternKey = (v: string) =>
     .replace(/(?:subj|ind)\.?$|\.{3}$|…$/g, "…")
     .trim();
 
+// Expand explicit alternatives only for review. A shared verb alone is insufficient.
+function patternForms(pattern: string) {
+  const key = patternKey(pattern);
+  if (!key.includes("/")) return [key];
+  const [first, ...others] = key.split(/\s*\/\s*/);
+  const plus = pattern.lastIndexOf("+", pattern.indexOf("/"));
+  const anchor =
+    plus > 0
+      ? patternKey(pattern.slice(0, plus))
+      : (first.match(/^(.+) (?:qch|qn|adj\.?|lieu|inf)$/)?.[1] ?? "");
+  return [
+    first,
+    ...others
+      .filter(Boolean)
+      .map((part) =>
+        anchor && !part.startsWith(anchor + " ") ? anchor + " " + part : part,
+      ),
+  ].filter(Boolean);
+}
+
+export function expressionsOverlap(a: string, b: string) {
+  const forms = patternForms(a);
+  return patternForms(b).some((form) => forms.includes(form));
+}
+
 export function expressionEntry(item: ExpressionDraft, source: ContentSource) {
   const pattern = canonical(item.pattern);
   if (!pattern || pattern.length > 160 || !item.meaning.trim())
@@ -73,13 +98,13 @@ export function supplementExpressions(
   saved: string[],
   candidates: ExpressionDraft[],
 ) {
-  const used = new Set(saved.map(patternKey));
+  const used = new Set(saved.flatMap(patternForms));
   const result: ExpressionDraft[] = [];
   for (const c of candidates) {
     if (saved.length + result.length >= 5) break;
-    const key = patternKey(c.pattern);
-    if (!key || used.has(key)) continue;
-    used.add(key);
+    const forms = patternForms(c.pattern);
+    if (!forms.length || forms.some((key) => !key || used.has(key))) continue;
+    forms.forEach((key) => used.add(key));
     result.push(c);
   }
   return result;
@@ -190,6 +215,8 @@ export async function changeEntryType(
   );
 }
 
+export class ExpressionMatchLimit extends Error {}
+
 // Fetch only plausible spelling variants. The header and matches share a read snapshot.
 export async function expressionMatches(
   store: Store,
@@ -200,19 +227,40 @@ export async function expressionMatches(
   if (!patterns.length || patterns.length > 8)
     throw Error("Invalid expression count.");
   await store.init();
-  const variants = patterns.map((p) => {
-    const tokens = patternKey(p).split(/(\bqch\b|\bqn\b|\binf\b|…|\s+)/u);
-    return tokens
-      .map((t) => (/^(qch|qn|inf|…|\s+)$/.test(t) ? "*" : glob(t)))
-      .join("")
-      .replace(/\*+/g, "*");
-  });
+  const variants = new Set<string>();
+  const alternatives = new Set<string>();
+  for (const p of patterns) {
+    for (const form of patternForms(p)) {
+      const tokens = form.split(/(\bqch\b|\bqn\b|\binf\b|…|\s+)/u);
+      const variant = tokens
+        .map((t) => (/^(qch|qn|inf|…|\s+)$/.test(t) ? "*" : glob(t)))
+        .join("")
+        .replace(/\*+/g, "*");
+      if (variant === "*") {
+        variants.add(glob(form));
+        if (form === "inf") variants.add(glob("faire qch"));
+        continue;
+      }
+      variants.add(variant);
+      alternatives.add(variant + "*/*");
+      alternatives.add("*/*" + variant);
+      const anchor = form.match(/^(.+) (?:qch|qn|adj\.?|lieu|inf)$/)?.[1];
+      if (anchor) alternatives.add(glob(anchor) + "*/*");
+    }
+    const plus = p.lastIndexOf("+");
+    if (plus > 0) alternatives.add(glob(p.slice(0, plus)) + "*/*");
+  }
+  if (!variants.size || variants.size + alternatives.size > 128)
+    throw new ExpressionMatchLimit("Review a more specific expression.");
+  const globClause = (values: Set<string>) =>
+    [...values].map((v) => `w.word GLOB ${sql(v)}`).join(" OR ") || "0";
   const raw = await sqlite(
     store.path,
     `SELECT value ->> '$.libraryId' AS libraryId,value ->> '$.revision' AS revision,
  (SELECT json_group_array(json(row)) FROM (
  SELECT json_object('id',w.id,'word',w.word,'archived',w.archived,'expression',w.data ->> '$.entryType' IS 'expression','zh',w.data ->> '$.senses[0].zh','en',w.data ->> '$.senses[0].en') AS row
- FROM words w WHERE ${variants.map((v) => `w.word GLOB ${sql(v)}`).join(" OR ")} LIMIT 81)) AS matches
+ FROM words w WHERE ${globClause(variants)}
+    OR (instr(w.word,'/')>0 AND (${globClause(alternatives)})) LIMIT 81)) AS matches
  FROM meta WHERE key='header'`,
     true,
     "json",
@@ -223,14 +271,14 @@ export async function expressionMatches(
     throw Error("Library changed. Refresh and retry.");
   const matches = JSON.parse(row.matches) as Summary[];
   if (matches.length > 80)
-    throw Error(
+    throw new ExpressionMatchLimit(
       "Too many possible matches. Review a more specific expression.",
     );
   return {
     revision: row.revision as number,
     matches: patterns.map((p) =>
       matches
-        .filter((m) => patternKey(m.word) === patternKey(p))
+        .filter((m) => expressionsOverlap(m.word, p))
         .sort(
           (a, b) =>
             Number(spellingKey(b.word) === spellingKey(p)) -

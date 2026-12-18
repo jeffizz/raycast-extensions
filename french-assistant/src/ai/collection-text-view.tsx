@@ -1,3 +1,6 @@
+import { ModelAction, ModelMenu } from "./model-actions";
+import { getTaskConfig } from "./model-preferences";
+import { aiTitle, useProvider } from "./use-provider";
 import {
   Action,
   ActionPanel,
@@ -38,7 +41,7 @@ import {
 import { ImportText } from "./collection-text-import";
 import { previewImages } from "./reading-quick-look";
 import { inspectReadingInput } from "./reading-analysis";
-import { generate, getConfig } from "./client";
+import { generate } from "./client";
 
 type Props = {
   present: boolean;
@@ -86,6 +89,7 @@ function EditSentence({
   save: (p: CollectionSentence) => void;
 }) {
   const { pop } = useNavigation();
+  const aiProvider = useProvider("translation");
   const [original, setOriginal] = useState(sentence.original),
     [translation, setTranslation] = useState(sentence.translation);
   const job = useRef<AbortController | null>(null);
@@ -111,13 +115,13 @@ function EditSentence({
             }}
           />
           <Action
-            title="Retranslate Sentence"
+            title={aiTitle("Retranslate Sentence", aiProvider)}
             onAction={async () => {
               if (job.current) return;
               const c = new AbortController();
               job.current = c;
               try {
-                const config = await getConfig();
+                const config = await getTaskConfig("collection-text");
                 if (
                   !(await confirmAlert({
                     title: "Retranslate Sentence?",
@@ -150,6 +154,7 @@ function EditSentence({
               }
             }}
           />
+          <ModelAction scope="translation" named />
         </ActionPanel>
       }
     >
@@ -204,9 +209,11 @@ const Copies = memo(function Copies({
   );
 });
 function Excerpt({
+  aiProvider,
   text,
   analyze,
 }: {
+  aiProvider: ReturnType<typeof useProvider>;
   text: string;
   analyze: (text: string) => Promise<void>;
 }) {
@@ -216,7 +223,7 @@ function Excerpt({
       actions={
         <ActionPanel>
           <Action.SubmitForm
-            title="Analyze Excerpt"
+            title={aiTitle("Analyze Excerpt", aiProvider)}
             onSubmit={({ excerpt }: { excerpt: string }) => {
               const input = inspectReadingInput(excerpt);
               if (!input.sentences) return report(Error(input.error));
@@ -233,11 +240,13 @@ function Excerpt({
   );
 }
 function SentenceActions({
+  aiProvider,
   sentence: p,
   done,
   controls,
   analyze,
 }: {
+  aiProvider: ReturnType<typeof useProvider>;
   sentence: CollectionSentence;
   done: boolean;
   controls?: React.ReactNode;
@@ -261,19 +270,27 @@ function SentenceActions({
     <>
       {!controls && speak}
       <Action
-        title={done ? "Open Analysis" : "Analyze French Text"}
+        title={
+          done ? "Open Analysis" : aiTitle("Analyze French Text", aiProvider)
+        }
         shortcut={!controls ? { modifiers: ["cmd"], key: "return" } : undefined}
         onAction={() => analyze(p.original)}
       />
       {controls}
       {controls && speak}
       <Action.Push
-        title="Analyze Selected Excerpt"
-        target={<Excerpt text={p.original} analyze={analyze} />}
+        title={aiTitle("Analyze Selected Excerpt", aiProvider)}
+        target={
+          <Excerpt
+            aiProvider={aiProvider}
+            text={p.original}
+            analyze={analyze}
+          />
+        }
       />
       {done && (
         <Action
-          title="Analyze as New"
+          title={aiTitle("Analyze as New", aiProvider)}
           onAction={() => analyze(p.original, false)}
         />
       )}
@@ -321,6 +338,7 @@ function Reader({
   collectionActions,
 }: Props & { saved?: Saved }) {
   const { id, name } = collection;
+  const aiProvider = useProvider("reading");
   const { push, pop } = useNavigation();
   const [record, setRecord] = useState(saved);
   const [mode, setMode] = useState<
@@ -659,6 +677,7 @@ function Reader({
             {currentSentence ? (
               <>
                 <SentenceActions
+                  aiProvider={aiProvider}
                   sentence={currentSentence}
                   done={!!analyzed?.has(currentSentence.original)}
                   analyze={analyze}
@@ -723,6 +742,7 @@ function Reader({
               }
               layout={layout}
             />
+            <ModelMenu items={["reading", "translation", "ocr"]} />
             {!draft && collectionActions}
             {!draft && !currentSentence && manage}
           </ActionPanel>
@@ -944,12 +964,14 @@ function Reader({
                   </>
                 ) : (
                   <SentenceActions
+                    aiProvider={aiProvider}
                     sentence={p}
                     done={!!done}
                     controls={controls}
                     analyze={analyze}
                   />
                 )}
+                <ModelMenu items={["reading", "translation", "ocr"]} />
                 {pages}
                 <Copies
                   doc={{ version: 1, sentences: [p] }}

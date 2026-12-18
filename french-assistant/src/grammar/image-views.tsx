@@ -1,3 +1,4 @@
+import { aiTitle } from "../ai/core";
 import {
   Action,
   ActionPanel,
@@ -23,13 +24,11 @@ export function ImageParametersForm({
   config,
   saved,
   save,
-  generate,
   navigationTitle = "Grammar Image Parameters",
 }: {
   config: AIConfig;
   saved: ImageSettings;
   save: (settings: ImageSettings) => Promise<void>;
-  generate: (settings: ImageSettings) => void;
   navigationTitle?: string;
 }) {
   const { pop } = useNavigation();
@@ -40,7 +39,7 @@ export function ImageParametersForm({
       actions={
         <ActionPanel>
           <Action.SubmitForm
-            title="Remember Settings and Continue"
+            title={aiTitle("Save Parameters", imageConnection(config))}
             onSubmit={async (v: { max?: string; thinking: string }) => {
               try {
                 const settings = imagePreferences(config, {
@@ -49,7 +48,6 @@ export function ImageParametersForm({
                 });
                 await save(settings);
                 pop();
-                generate(settings);
               } catch (e) {
                 await showToast({
                   style: Toast.Style.Failure,

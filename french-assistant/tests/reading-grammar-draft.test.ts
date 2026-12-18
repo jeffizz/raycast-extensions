@@ -270,6 +270,16 @@ test("topic requests screen both fields and preserve the original excerpt", () =
 test("reading and grammar action panels preserve Return and Command-Return order", async () => {
   const { readFile } = await import("node:fs/promises");
   const grammar = await readFile("src/grammar-library.tsx", "utf8");
+  const start = grammar.indexOf("const request = (includeTopic");
+  const emptyPanel = grammar.slice(
+    start,
+    grammar.indexOf("const possible = new Map", start),
+  );
+  assert.match(
+    emptyPanel,
+    /Generate Related Grammar[\s\S]*?includeTopic && topicAction\(\)[\s\S]*?ModelAction scope="related"/,
+  );
+  assert.equal(grammar.split("{request(true)}").length - 1, 2);
   const list = grammar.slice(
     grammar.indexOf('<List.Section title="Grammar Drafts">'),
     grammar.indexOf('<List.Section title="Saved Grammar Notes">'),

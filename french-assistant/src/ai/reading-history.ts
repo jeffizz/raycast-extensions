@@ -115,7 +115,7 @@ export class ReadingHistory {
     return (this.ready ??= (async () => {
       await mkdir(this.root, { recursive: true, mode: 0o700 });
       await this.migrateLegacy();
-      const schema = await sqlite(
+      await sqlite(
         this.path,
         `PRAGMA secure_delete=ON;
         CREATE TABLE IF NOT EXISTS readings(id TEXT PRIMARY KEY, at TEXT NOT NULL, excerpt TEXT NOT NULL, translation TEXT NOT NULL, search TEXT NOT NULL, data TEXT NOT NULL);
@@ -134,27 +134,8 @@ export class ReadingHistory {
         END;
         CREATE TRIGGER IF NOT EXISTS reading_chat_cleanup AFTER DELETE ON readings BEGIN
           DELETE FROM reading_chat_turns WHERE reading_id=OLD.id;
-        END;
-        PRAGMA user_version;`,
-        false,
-        "list",
+        END;`,
       );
-      if (schema.split("\n").at(-1) === "0") {
-        // A new revision queues permanent analyses without discarding their WebDAV ETags.
-        await sqlite(
-          this.path,
-          `BEGIN IMMEDIATE;
-          UPDATE readings SET data=json_set(
-            json_remove(data,'$.analysis.collocations'),
-            '$.analysis.expressions', json_extract(data,'$.analysis.collocations'),
-            '$.revision', lower(hex(randomblob(16)))
-          )
-          WHERE json_type(data,'$.analysis.collocations')='array'
-            AND json_type(data,'$.analysis.expressions') IS NULL;
-          PRAGMA user_version=1;
-          COMMIT;`,
-        );
-      }
       await chmod(this.path, 0o600);
     })().catch((error) => {
       this.ready = undefined;

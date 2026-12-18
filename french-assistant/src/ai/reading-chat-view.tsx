@@ -1,3 +1,6 @@
+import { ModelAction } from "./model-actions";
+import { getTaskConfig } from "./model-preferences";
+import { aiTitle, useProvider } from "./use-provider";
 import {
   Action,
   ActionPanel,
@@ -13,7 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import { uid } from "../core/model";
 import { md } from "../core/presentation";
 import { report } from "../runtime";
-import { generate, getConfig } from "./client";
+import { generate } from "./client";
 import { providers } from "./core";
 import { inspectReadingInput } from "./reading-analysis";
 import {
@@ -38,6 +41,7 @@ export function ReadingChatView({
   onTurn: (turn: ReadingChatTurn) => Promise<void>;
 }) {
   const [draft, setDraft] = useState("");
+  const aiProvider = useProvider("reading");
   const [turns, setTurns] = useState(initialTurns);
   const [selected, setSelected] = useState<string>();
   const [hidden, setHidden] = useState(false);
@@ -73,7 +77,7 @@ export function ReadingChatView({
     request.current = controller;
     setBusy(true);
     try {
-      const config = await getConfig();
+      const config = await getTaskConfig("reading-chat");
       controller.signal.throwIfAborted();
       if (
         check?.warning &&
@@ -132,7 +136,11 @@ export function ReadingChatView({
           onAction={() => request.current?.abort("cancelled")}
         />
       ) : !hidden && question ? (
-        <Action title="Send Question" icon={Icon.ArrowRight} onAction={send} />
+        <Action
+          title={aiTitle("Send Question", aiProvider)}
+          icon={Icon.ArrowRight}
+          onAction={send}
+        />
       ) : null}
       {hidden && (
         <Action title="Ask a Question" onAction={() => setHidden(false)} />
@@ -161,6 +169,7 @@ export function ReadingChatView({
       {turn && (
         <Action.CopyToClipboard title="Copy Answer" content={turn.answer} />
       )}
+      <ModelAction scope="reading" />
     </ActionPanel>
   );
   const markdown = (turn: ReadingChatTurn) =>

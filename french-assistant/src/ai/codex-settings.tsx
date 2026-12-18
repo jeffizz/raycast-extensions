@@ -1,3 +1,6 @@
+import { useRef } from "react";
+import { saveCLIConnection } from "./model-preferences";
+
 import {
   Action,
   ActionPanel,
@@ -29,6 +32,7 @@ function Settings({
   initial: { path: string; model: string };
   onSaved: () => Promise<void>;
 }) {
+  const makeDefault = useRef(false);
   const { itemProps, handleSubmit, values } = useForm<{
     path: string;
     model: string;
@@ -36,17 +40,19 @@ function Settings({
     initialValues: initial,
     onSubmit: async (submitted) => {
       try {
+        const activateCLI = makeDefault.current;
         const executable = await resolveCodex(submitted.path?.trim());
         await checkCodex(executable, tmpdir(), AbortSignal.timeout(15000));
-        await LocalStorage.setItem("vocabulary-codex-path-v1", executable);
-        await LocalStorage.setItem(
-          "vocabulary-codex-model-v1",
+        await saveCLIConnection(
+          executable,
           submitted.model?.trim() ?? "",
+          activateCLI,
         );
-        await LocalStorage.setItem("vocabulary-ai-connection-v1", "codex");
         await showToast({
           style: Toast.Style.Success,
-          title: "Codex CLI Activated",
+          title: activateCLI
+            ? "Global Default Updated"
+            : "Codex CLI Settings Saved",
         });
         await onSaved();
       } catch (error) {
@@ -60,8 +66,18 @@ function Settings({
       actions={
         <ActionPanel>
           <Action.SubmitForm
-            title="Check and Activate Codex CLI"
-            onSubmit={handleSubmit}
+            title="Save Provider Settings"
+            onSubmit={(v: { model: string; path: string }) => {
+              makeDefault.current = false;
+              return handleSubmit(v);
+            }}
+          />
+          <Action.SubmitForm
+            title="Save and Set as Global Default"
+            onSubmit={(v: { model: string; path: string }) => {
+              makeDefault.current = true;
+              return handleSubmit(v);
+            }}
           />
           <Action
             title="Check Installation and Login"

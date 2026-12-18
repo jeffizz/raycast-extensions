@@ -17,7 +17,7 @@ import {
   expressionMatches,
   selectExpressionExamples,
   spellingKey,
-  patternKey,
+  expressionsOverlap,
 } from "../core/expressions";
 import { autoBackup, report, store } from "../runtime";
 import { md } from "../core/presentation";
@@ -116,8 +116,13 @@ export function ExpressionOptions({
   libraryId,
   refresh,
   initialCollections = [],
+  existing = [],
   onComplete,
-}: SaveContext & { drafts: Word[]; initialCollections?: string[] }) {
+}: SaveContext & {
+  drafts: Word[];
+  initialCollections?: string[];
+  existing?: string[];
+}) {
   const { push, pop } = useNavigation();
   const lock = useRef(false);
   const [saving, setSaving] = useState(false);
@@ -138,7 +143,13 @@ export function ExpressionOptions({
     try {
       const words = selectExpressionExamples(drafts, values);
       const collections = values.collections ?? [];
-      if (new Set(words.map((w) => patternKey(w.word))).size !== words.length)
+      if (
+        words.some((w, i) =>
+          words
+            .slice(0, i)
+            .some((other) => expressionsOverlap(other.word, w.word)),
+        )
+      )
         throw Error(
           "Possible duplicates in selection. Review these expressions individually.",
         );
@@ -178,7 +189,11 @@ export function ExpressionOptions({
       setSaving(false);
     }
   };
-  const title = drafts.length === 1 ? "Save Expression" : "Save Expressions";
+  const title = existing.length
+    ? "Review Existing Entry"
+    : drafts.length === 1
+      ? "Save Expression"
+      : "Save Expressions";
   return (
     <Form
       navigationTitle={title}
@@ -189,6 +204,12 @@ export function ExpressionOptions({
         </ActionPanel>
       }
     >
+      {!!existing.length && (
+        <Form.Description
+          title="Library Matches"
+          text={existing.slice(0, 3).join("\n")}
+        />
+      )}
       {data?.length ? (
         <Form.TagPicker
           id="collections"

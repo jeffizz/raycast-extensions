@@ -1,3 +1,5 @@
+import { ModelAction } from "../ai/model-actions";
+import { aiTitle, useProvider } from "../ai/use-provider";
 import { Action, ActionPanel, Detail, Icon, useNavigation } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
 import { useRef } from "react";
@@ -13,20 +15,25 @@ export function AnalyzePracticeExample({
   text: string;
   onOpen: () => void;
 }) {
+  const aiProvider = useProvider("reading");
   const { push } = useNavigation();
   return (
-    <Action
-      title="Analyze French Text"
-      icon={Icon.Stars}
-      onAction={() => {
-        onOpen();
-        push(<TemporaryExampleAnalysis text={text} />);
-      }}
-    />
+    <>
+      <Action
+        title={aiTitle("Analyze French Text", aiProvider)}
+        icon={Icon.Stars}
+        onAction={() => {
+          onOpen();
+          push(<TemporaryExampleAnalysis text={text} />);
+        }}
+      />
+      <ModelAction scope="reading" named />
+    </>
   );
 }
 
 function TemporaryExampleAnalysis({ text }: { text: string }) {
+  const aiProvider = useProvider("reading");
   const { pop } = useNavigation();
   const abortable = useRef<AbortController>(null);
   const { data, error, isLoading, revalidate } = usePromise(
@@ -58,9 +65,13 @@ function TemporaryExampleAnalysis({ text }: { text: string }) {
       actions={
         <ActionPanel>
           {!isLoading && error && (
-            <Action title="Retry Analysis" onAction={revalidate} />
+            <Action
+              title={aiTitle("Retry Analysis", aiProvider)}
+              onAction={revalidate}
+            />
           )}
           <Action title="Back to Practice" onAction={pop} />
+          <ModelAction scope="reading" />
         </ActionPanel>
       }
     />

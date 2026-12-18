@@ -1,4 +1,9 @@
 import {
+  expressionMatches,
+  spellingKey,
+  ExpressionMatchLimit,
+} from "../core/expressions";
+import {
   canonical,
   emptyLibrary,
   uid,
@@ -43,6 +48,7 @@ export async function lookupReadingWords(
   store: Store,
   requested: string[],
   signal?: AbortSignal,
+  patterns: string[] = [],
 ) {
   await store.init();
   const heads = [...new Set(requested)].slice(0, 14);
@@ -83,7 +89,32 @@ export async function lookupReadingWords(
   const matches = JSON.parse(value.matches) as (Omit<Match, "archived"> & {
     archived: number;
   })[];
+  // A broad candidate must not disable vocabulary review or look like a new expression.
+  const byPattern = new Map<
+    string,
+    Awaited<ReturnType<typeof expressionMatches>>["matches"][number]
+  >();
+  const check = async (batch: string[]): Promise<void> => {
+    if (!batch.length) return;
+    try {
+      const { matches } = await expressionMatches(
+        store,
+        batch,
+        value.libraryId,
+        signal,
+      );
+      batch.forEach((pattern, i) => byPattern.set(pattern, matches[i]));
+    } catch (error) {
+      if (!(error instanceof ExpressionMatchLimit)) throw error;
+      if (batch.length === 1) return;
+      const half = Math.floor(batch.length / 2);
+      await check(batch.slice(0, half));
+      await check(batch.slice(half));
+    }
+  };
+  await check(patterns);
   return {
+    byPattern,
     libraryId: value.libraryId,
     revision: value.revision,
     limited: matches.length > MATCH_LIMIT,
@@ -97,6 +128,20 @@ export async function lookupReadingWords(
       ]),
     ),
   };
+}
+
+export function readingExpressionStatus(
+  pattern: string,
+  data: Awaited<ReturnType<typeof lookupReadingWords>>,
+) {
+  const matches = data.byPattern.get(pattern);
+  if (!matches) return "Match Limit Reached";
+  const exact = matches.find(
+    (m) => !m.archived && spellingKey(m.word) === spellingKey(pattern),
+  );
+  if (exact) return exact.expression ? "Saved Expression" : "Existing Word";
+  if (matches.some((m) => !m.archived)) return "Possible Overlap";
+  return matches.length ? "Archived Match" : "New Expression";
 }
 
 export const sameReadingSense = (

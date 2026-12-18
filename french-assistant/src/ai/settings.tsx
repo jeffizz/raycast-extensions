@@ -1,3 +1,5 @@
+import { activate, saveAPIConnection } from "./model-preferences";
+import { refreshModels } from "./use-provider";
 import {
   Action,
   ActionPanel,
@@ -11,7 +13,7 @@ import {
   confirmAlert,
 } from "@raycast/api";
 import { usePromise, useForm } from "@raycast/utils";
-import { AIConfig, generate } from "./client";
+import { AIConfig, generate, getAPIConfig } from "./client";
 import { providers, Provider } from "./core";
 import { report } from "../runtime";
 import { CodexSettings } from "./codex-settings";
@@ -24,9 +26,7 @@ export function AISettings() {
     connection:
       (await LocalStorage.getItem<string>("vocabulary-ai-connection-v1")) ??
       "api",
-    active: JSON.parse(
-      (await LocalStorage.getItem<string>("vocabulary-ai-config-v1")) ?? "null",
-    ) as AIConfig | null,
+    active: await getAPIConfig().catch(() => null),
     configs: JSON.parse(
       (await LocalStorage.getItem<string>("vocabulary-ai-providers-v1")) ??
         "{}",
@@ -52,6 +52,7 @@ export function AISettings() {
                   push(
                     <CodexSettings
                       onSaved={async () => {
+                        await refreshModels();
                         await revalidate();
                         pop();
                       }}
@@ -69,18 +70,23 @@ export function AISettings() {
           title="API"
           subtitle={
             data?.connection === "api"
-              ? "Active"
+              ? data?.active
+                ? "Active"
+                : "Not Configured"
               : "API configuration is preserved"
           }
           actions={
             <ActionPanel>
               <Action
-                title="Use API Connection"
+                title="Set Last API Model as Global Default"
                 onAction={async () => {
-                  await LocalStorage.setItem(
-                    "vocabulary-ai-connection-v1",
-                    "api",
-                  );
+                  try {
+                    await activate(await getAPIConfig());
+                  } catch (e) {
+                    await report(e);
+                    return;
+                  }
+                  await refreshModels();
                   await revalidate();
                 }}
               />
@@ -112,6 +118,7 @@ export function AISettings() {
                         }
                         provider={id as Provider}
                         onSaved={async () => {
+                          await refreshModels();
                           await revalidate();
                           pop();
                         }}
@@ -139,6 +146,7 @@ function SettingsForm({
   const { push } = useNavigation();
   const [models, setModels] = useState<ModelOption[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
+  const makeDefault = useRef(false);
   const modelRequest = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
     let active = true;
@@ -162,6 +170,7 @@ function SettingsForm({
     },
     onSubmit: async (submitted) => {
       if (modelRequest.current) return;
+      const activateProvider = makeDefault.current;
       try {
         const config = {
           provider,
@@ -169,27 +178,7 @@ function SettingsForm({
           model: (values.model ?? "").trim(),
           key: (submitted.key ?? values.key ?? "").trim(),
         };
-        const configs = JSON.parse(
-          (await LocalStorage.getItem<string>("vocabulary-ai-providers-v1")) ??
-            "{}",
-        );
-        const active = JSON.parse(
-          (await LocalStorage.getItem<string>("vocabulary-ai-config-v1")) ??
-            "null",
-        );
-        if (active) configs[active.provider] = active;
-        configs[provider] = config;
-        await LocalStorage.setItem(
-          "vocabulary-ai-providers-v1",
-          JSON.stringify(configs),
-        );
-        if (config.model)
-          await LocalStorage.setItem("vocabulary-ai-connection-v1", "api");
-        if (config.model)
-          await LocalStorage.setItem(
-            "vocabulary-ai-config-v1",
-            JSON.stringify(config),
-          );
+        await saveAPIConnection(config, activateProvider);
         if (!config.model) {
           setModelsLoading(true);
           const controller = new AbortController();
@@ -212,7 +201,9 @@ function SettingsForm({
         }
         await showToast({
           style: Toast.Style.Success,
-          title: "AI Provider Activated",
+          title: activateProvider
+            ? "Global Default Updated"
+            : "Provider Settings Saved",
         });
         await onSaved();
       } catch (e) {
@@ -237,11 +228,23 @@ function SettingsForm({
           <Action.SubmitForm
             title={
               values.model.trim()
-                ? "Save and Activate Provider"
+                ? "Save Provider Settings"
                 : "Save Key and Fetch Models"
             }
-            onSubmit={handleSubmit}
+            onSubmit={(v: { model: string; key: string }) => {
+              makeDefault.current = false;
+              return handleSubmit(v);
+            }}
           />
+          {values.model.trim() && (
+            <Action.SubmitForm
+              title="Save and Set as Global Default"
+              onSubmit={(v: { model: string; key: string }) => {
+                makeDefault.current = true;
+                return handleSubmit(v);
+              }}
+            />
+          )}
           <Action
             title="Refresh Models"
             onAction={async () => {
@@ -336,7 +339,7 @@ function SettingsForm({
         </ActionPanel>
       }
     >
-      <Form.Description text="One key and model per provider. Saving activates this provider without deleting other provider keys. Keys remain in Raycast encrypted LocalStorage, outside library backups. Saving a key without a model fetches the model catalog; selecting a model never activates it until saved. OpenRouter may send content to downstream providers." />
+      <Form.Description text="One key and model per provider. Save a connection independently or explicitly set it as the global default. Keys remain in Raycast encrypted LocalStorage, outside library backups. Saving a key without a model fetches the model catalog; selecting a model here never changes task overrides. OpenRouter may send content to downstream providers." />
       <Form.Description text="Save the key to fetch the catalog, then choose a model. Refresh Models only retrieves the catalog; suggestions and compatibility labels use local rules, without AI analysis or generation tokens. Choose Model opens the cached catalog. Suggestions are not compatibility tests. Model choice never changes automatically." />
       <Form.PasswordField title="API Key" {...itemProps.key} />
       <Form.Description

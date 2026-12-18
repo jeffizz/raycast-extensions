@@ -1,4 +1,17 @@
 import {
+  ModelMenu,
+  ModelAction,
+  ParametersAction,
+  ChooseModel,
+} from "./ai/model-actions";
+import {
+  getTaskConfig,
+  loadParameters,
+  preferences,
+} from "./ai/model-preferences";
+import { selectionLabel } from "./ai/model-scopes";
+import { aiTitle, useProvider, useModels } from "./ai/use-provider";
+import {
   grammarNavigationTitle,
   grammarPage,
   grammarSelection,
@@ -33,26 +46,15 @@ import { displayExampleTranslations } from "./grammar/presentation";
 import { legacyDocument, outline, renderDocument } from "./grammar/document";
 import { ContentEditor, JSONEditor } from "./grammar/content-editor";
 import { GrammarTaxonomy } from "./grammar/taxonomy";
-import { ImageExchangeView, ImageParametersForm } from "./grammar/image-views";
+import { ImageExchangeView } from "./grammar/image-views";
 import {
   imageConnection,
-  imagePreferences,
   type ImageExchange,
   type ImageSettings,
 } from "./grammar/image-settings";
 import { ImageDraftResponseError } from "./grammar/image-response";
 import { pathToFileURL } from "node:url";
-import {
-  generate,
-  getCodexConfig,
-  rememberedConfig,
-  getConfig,
-  type AIConfig,
-} from "./ai/client";
-import {
-  ReanalysisModelPicker,
-  type ModelSelection,
-} from "./ai/reanalysis-model-picker";
+import { generate, type AIConfig } from "./ai/client";
 import { useEffect, useRef, useState } from "react";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -80,7 +82,7 @@ import {
   grammarImages as images,
   scheduleGrammarBackup,
 } from "./grammar/backup";
-const imageModelKey = "grammar-image-model-v1";
+
 const report = async (error: unknown) => {
   await showToast({
     style: Toast.Style.Failure,
@@ -269,6 +271,8 @@ function GrammarLibrary({
   onPick?: (id: string) => void;
   initialSearch?: string;
 } = {}) {
+  const aiProvider = useProvider("grammar");
+  const imageProvider = useProvider("images");
   const imageBatch = useRef<BatchRow[] | undefined>(undefined);
   const [query, setQuery] = useState(initialSearch);
   const [showPreview, setShowPreview] = useState(false);
@@ -354,27 +358,28 @@ function GrammarLibrary({
               target={<CategoryForm parent={current?.id} changed={refresh} />}
             />
             <Action.Push
-              title="Plan Grammar Library Organization"
+              title={aiTitle("Plan Grammar Library Organization", aiProvider)}
               icon={Icon.Network}
               target={<GrammarTaxonomy />}
             />
           </ActionPanel.Section>
           <ActionPanel.Section title="Create Notes">
             <Action.Push
-              title="Generate from Topic"
+              title={aiTitle("Generate from Topic", aiProvider)}
               icon={Icon.Stars}
               target={<GrammarDraftForm changed={refresh} />}
             />
             <Action.Push
-              title="Generate from Image"
+              title={aiTitle("Generate from Image", imageProvider)}
               icon={Icon.Image}
               target={<ImageForm changed={refresh} />}
             />
             <Action.Push
-              title="Generate from Image (Batch)"
+              title={aiTitle("Generate from Image (Batch)", imageProvider)}
               icon={Icon.AppWindowGrid2x2}
               target={<ImageBatch changed={refresh} session={imageBatch} />}
             />
+            <ModelMenu items={["grammar", "images"]} />
           </ActionPanel.Section>
         </>
       )}
@@ -526,7 +531,7 @@ function GrammarLibrary({
                       target={<ManageCategories id={h.id} changed={refresh} />}
                     />
                     <Action.Push
-                      title="Suggest Categories with AI"
+                      title={aiTitle("Suggest Categories with AI", aiProvider)}
                       icon={Icon.Stars}
                       target={<GrammarTaxonomy id={h.id} />}
                     />
@@ -1066,6 +1071,7 @@ function GrammarDraftForm({
   section?: GrammarNote;
   changed: Refresh;
 }) {
+  const aiProvider = useProvider("grammar");
   const { push } = useNavigation();
   const job = useRef<AbortController | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -1077,9 +1083,10 @@ function GrammarDraftForm({
       actions={
         <ActionPanel>
           <Action.SubmitForm
-            title={
-              section ? "Generate Revision Draft" : "Generate Grammar Draft"
-            }
+            title={aiTitle(
+              section ? "Generate Revision Draft" : "Generate Grammar Draft",
+              aiProvider,
+            )}
             onSubmit={async ({ guidance }: { guidance: string }) => {
               if (job.current) return;
               if (section && (!guidance.trim() || guidance.length > 1500)) {
@@ -1099,7 +1106,9 @@ function GrammarDraftForm({
                       guidance,
                     })
                   : libraryGrammarPayload(guidance);
-                const config = await getConfig();
+                const config = await getTaskConfig(
+                  section ? "grammar-revision" : "library-grammar",
+                );
                 controller.signal.throwIfAborted();
                 const model = `${config.connection === "codex" ? "Codex CLI" : config.provider} (${config.model})`;
                 if (
@@ -1111,7 +1120,10 @@ function GrammarDraftForm({
                       ? `Send this note and your instructions to ${model}. No image will be sent and nothing will be saved automatically.`
                       : `Send only your topic to ${model}. You can review the draft before saving.`,
                     primaryAction: {
-                      title: section ? "Generate Revision" : "Generate Draft",
+                      title: aiTitle(
+                        section ? "Generate Revision" : "Generate Draft",
+                        imageConnection(config),
+                      ),
                     },
                   }))
                 )
@@ -1145,6 +1157,7 @@ function GrammarDraftForm({
               }
             }}
           />
+          <ModelAction scope="grammar" />
         </ActionPanel>
       }
     >
@@ -1269,6 +1282,8 @@ function EntryView({
   changed: Refresh;
   returnToSplitView?: boolean;
 }) {
+  const aiProvider = useProvider("grammar");
+  const imageProvider = useProvider("images");
   const {
     data,
     sourceActions,
@@ -1323,7 +1338,7 @@ function EntryView({
             </ActionPanel.Section>
             <ActionPanel.Section title="AI">
               <Action.Push
-                title="Revise Grammar Note with AI"
+                title={aiTitle("Revise Grammar Note with AI", aiProvider)}
                 icon={Icon.Stars}
                 target={
                   <GrammarDraftForm section={data} changed={refreshEntry} />
@@ -1331,7 +1346,7 @@ function EntryView({
               />
               {sourcePath && (
                 <Action.Push
-                  title="Regenerate from Source Image"
+                  title={aiTitle("Regenerate from Source Image", imageProvider)}
                   icon={Icon.Image}
                   target={
                     <ImageForm
@@ -1343,10 +1358,15 @@ function EntryView({
                 />
               )}
               <Action.Push
-                title="Suggest Categories with AI"
+                title={aiTitle("Suggest Categories with AI", aiProvider)}
                 icon={Icon.Stars}
                 target={<GrammarTaxonomy id={id} />}
               />
+              {sourcePath ? (
+                <ModelMenu items={["grammar", "images"]} />
+              ) : (
+                <ModelAction scope="grammar" />
+              )}
             </ActionPanel.Section>
           </ActionPanel>
         )
@@ -1408,6 +1428,7 @@ function ImageBatch({
   changed: Refresh;
   session: { current: BatchRow[] | undefined };
 }) {
+  const imageProvider = useProvider("images");
   const [rows, setRows] = useState(session.current);
   const [busy, setBusy] = useState(false);
   const running = useRef<AbortController | undefined>(undefined);
@@ -1556,7 +1577,7 @@ function ImageBatch({
               ))}
               {pending(row) && !row.error && (
                 <Action.Push
-                  title="Generate from This Image"
+                  title={aiTitle("Generate from This Image", imageProvider)}
                   target={
                     <ImageForm
                       changed={changed}
@@ -1631,22 +1652,16 @@ function ImageForm({
   const [busy, setBusy] = useState(false);
   const controller = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => controller.current?.abort(), []);
-  const {
-    value: customize,
-    setValue: setCustomize,
-    isLoading: loadingSettings,
-  } = useLocalStorage("grammar-image-customize-v1", false);
+  const imageModel = useModels()?.images;
+  const ready = imageModel?.selection && imageModel.status !== "Unavailable";
   async function generateImage(
     path: string,
     config: AIConfig,
     guidance: string,
     settings: ImageSettings,
-    inspected?: SourceImage,
+    inspected: SourceImage | undefined,
+    job: AbortController,
   ) {
-    if (controller.current) return;
-    const job = new AbortController();
-    controller.current = job;
-    setBusy(true);
     let exchange: ImageExchange | undefined;
     try {
       const source = inspected ?? (await inspectSource(path, job.signal));
@@ -1676,9 +1691,6 @@ function ImageForm({
     } catch (e) {
       if (!job.signal.aborted)
         push(<ImageExchangeView exchange={exchange} error={e} />);
-    } finally {
-      controller.current = undefined;
-      if (!job.signal.aborted) setBusy(false);
     }
   }
   return (
@@ -1692,9 +1704,20 @@ function ImageForm({
       actions={
         <ActionPanel>
           <Action.SubmitForm
-            title="Choose Vision Model"
+            title={
+              ready
+                ? aiTitle(
+                    "Generate Grammar Draft",
+                    imageModel?.selection?.connection,
+                  )
+                : "Choose AI Model"
+            }
             onSubmit={async (v: { file: string[]; guidance?: string }) => {
-              if (busy || controller.current || loadingSettings) return;
+              if (busy || controller.current) return;
+              if (!ready) {
+                push(<ChooseModel scope="images" />);
+                return;
+              }
               if (!sourcePath && !batchPath && v.file?.length !== 1) {
                 await report(Error("Choose one image."));
                 return;
@@ -1719,76 +1742,16 @@ function ImageForm({
                     return;
                   }
                 }
-                const [active, raw] = await Promise.all([
-                  getConfig().catch(getCodexConfig),
-                  LocalStorage.getItem<string>(imageModelKey),
-                ]);
+                const config = await getTaskConfig("image-grammar");
+                const settings = await loadParameters("images", config);
                 job.signal.throwIfAborted();
-                let remembered: ModelSelection | undefined;
-                try {
-                  remembered = raw
-                    ? (JSON.parse(raw) as ModelSelection)
-                    : undefined;
-                } catch {
-                  /* Ignore invalid saved preferences. */
-                }
-                push(
-                  <ReanalysisModelPicker
-                    vision
-                    active={active}
-                    remembered={remembered}
-                    onChoose={async (config) => {
-                      const selection: ModelSelection = {
-                        connection:
-                          config.connection === "codex"
-                            ? "codex"
-                            : config.provider,
-                        model: config.model,
-                      };
-                      void LocalStorage.setItem(
-                        imageModelKey,
-                        JSON.stringify(selection),
-                      ).catch(report);
-                      try {
-                        const key =
-                          "grammar-image-parameters-v1:" +
-                          JSON.stringify([
-                            imageConnection(config),
-                            config.model,
-                          ]);
-                        const raw = await LocalStorage.getItem<string>(key);
-                        const saved = imagePreferences(
-                          config,
-                          raw ? JSON.parse(raw) : undefined,
-                        );
-                        const generate = (settings: ImageSettings) =>
-                          void generateImage(
-                            sourcePath ?? batchPath ?? v.file[0],
-                            config,
-                            v.guidance ?? "",
-                            settings,
-                            inspected,
-                          );
-                        if (customize)
-                          push(
-                            <ImageParametersForm
-                              config={config}
-                              saved={saved}
-                              save={(settings) =>
-                                LocalStorage.setItem(
-                                  key,
-                                  JSON.stringify(settings),
-                                )
-                              }
-                              generate={generate}
-                            />,
-                          );
-                        else generate(saved);
-                      } catch (error) {
-                        await report(error);
-                      }
-                    }}
-                  />,
+                await generateImage(
+                  sourcePath ?? batchPath ?? v.file[0],
+                  config,
+                  v.guidance ?? "",
+                  settings,
+                  inspected,
+                  job,
                 );
               } catch (e) {
                 if (!job.signal.aborted) await report(e);
@@ -1798,15 +1761,18 @@ function ImageForm({
               }
             }}
           />
+          {ready && <ModelAction scope="images" />}
+          {ready && <ParametersAction scope="images" />}
         </ActionPanel>
       }
     >
-      <Form.Checkbox
-        id="customize"
-        title="Request Parameters"
-        label="Customize after choosing a model"
-        value={customize ?? false}
-        onChange={(value) => void setCustomize(value).catch(report)}
+      <Form.Description
+        title="Grammar Images"
+        text={
+          imageModel?.selection
+            ? selectionLabel(imageModel.selection) + " · " + imageModel.status
+            : "Choose a vision model."
+        }
       />
       {sourcePath && (
         <Form.TextArea
@@ -1827,35 +1793,22 @@ function ImageForm({
       <Form.Description
         text={
           sourcePath
-            ? "Choose a model to create a fresh draft. Saved notes will not change unless you save an edit."
-            : "Choose a PNG or JPEG up to 3 MiB, then select a model that accepts images. Your last choice is remembered for images only."
+            ? "Generate a fresh draft from the retained image. Saved notes will not change unless you save an edit."
+            : "Choose a PNG or JPEG up to 3 MiB, and use a model that accepts images."
         }
       />
     </Form>
   );
 }
 
-const readingModelKey = "reading-grammar-model-v1";
-export async function readingModel() {
-  const raw = await LocalStorage.getItem<string>(readingModelKey);
-  return raw ? (JSON.parse(raw) as ModelSelection) : undefined;
-}
-function readingParameters(config: AIConfig) {
-  return (
-    "reading-grammar-parameters-v1:" +
-    JSON.stringify([imageConnection(config), config.model])
-  );
-}
 export function GenerateReadingGrammar({
   text,
   recordId,
   temporary,
-  onModelChange,
 }: {
   text: string;
   recordId?: string;
   temporary?: boolean;
-  onModelChange: () => void;
 }) {
   const scope = readingDraftScope(temporary ? "" : (recordId ?? ""), text);
   const cacheKey = "reading-grammar-drafts-v1:" + scope;
@@ -1866,6 +1819,7 @@ export function GenerateReadingGrammar({
         JSON.stringify([scope, title.normalize("NFKC").trim().toLowerCase()]),
       )
       .digest("hex");
+  const grammarProvider = useProvider("related");
   const [input, setInput] = useState("");
   const topic = input.trim();
   const [drafts, setDrafts] = useState<GrammarDraft[]>();
@@ -1968,55 +1922,6 @@ export function GenerateReadingGrammar({
       if (!job.signal.aborted) setBusy(false);
     }
   }
-  async function choose(subject?: string) {
-    if (controller.current) return;
-    try {
-      const active = await getConfig().catch(getCodexConfig);
-      push(
-        <ReanalysisModelPicker
-          remembered={await readingModel()}
-          grammar
-          active={active}
-          onChoose={async (config) => {
-            try {
-              const key = readingParameters(config);
-              const raw = await LocalStorage.getItem<string>(key);
-              const saved = imagePreferences(
-                config,
-                raw ? JSON.parse(raw) : undefined,
-              );
-              push(
-                <ImageParametersForm
-                  navigationTitle="Reading Grammar Parameters"
-                  config={config}
-                  saved={saved}
-                  save={async (settings) => {
-                    await LocalStorage.setItem(key, JSON.stringify(settings));
-                    await LocalStorage.setItem(
-                      readingModelKey,
-                      JSON.stringify({
-                        connection: imageConnection(config),
-                        model: config.model,
-                      }),
-                    );
-                    onModelChange();
-                  }}
-                  generate={(settings) =>
-                    void generateDrafts(config, settings, subject)
-                  }
-                />,
-              );
-            } catch (error) {
-              await report(error);
-            }
-          }}
-        />,
-      );
-    } catch (error) {
-      await report(error);
-    }
-  }
-
   async function regenerate(signal?: AbortSignal, subject?: string) {
     try {
       if (
@@ -2027,17 +1932,19 @@ export function GenerateReadingGrammar({
         throw Error(
           `Limit of ${maxTopicDrafts} manual drafts. Delete a manual draft before adding another.`,
         );
-      const model = await readingModel();
+      const configured =
+        (await preferences.read("related")) ||
+        (await LocalStorage.getItem<boolean>("reading-grammar-inherit-v1"));
       if (signal?.aborted) return;
-      if (!model) return choose(subject);
-      const config = await rememberedConfig(model);
-      const raw = await LocalStorage.getItem<string>(readingParameters(config));
-      if (!signal?.aborted)
-        await generateDrafts(
-          config,
-          imagePreferences(config, raw ? JSON.parse(raw) : undefined),
-          subject,
-        );
+      if (!configured) {
+        push(<ChooseModel scope="related" />);
+        return;
+      }
+      const config = await getTaskConfig(
+        subject ? "topic-grammar" : "reading-grammar",
+      );
+      const settings = await loadParameters("related", config);
+      if (!signal?.aborted) await generateDrafts(config, settings, subject);
     } catch (error) {
       await report(error);
     }
@@ -2067,7 +1974,7 @@ export function GenerateReadingGrammar({
   const topicAction = (returnToList?: () => void) =>
     !busy && !loadingCache ? (
       <Action
-        title="Generate Grammar Draft for Topic"
+        title={aiTitle("Generate Grammar Draft for Topic", grammarProvider)}
         icon={Icon.Stars}
         shortcut={{ modifiers: ["cmd"], key: "return" }}
         onAction={() => {
@@ -2077,23 +1984,21 @@ export function GenerateReadingGrammar({
         }}
       />
     ) : null;
-  const request =
+  // In an empty list Raycast assigns Return and Command-Return to the first two actions.
+  const request = (includeTopic = false) =>
     busy || loadingCache ? null : (
       <>
         <Action
-          title={drafts ? "Regenerate with AI" : "Generate Related Grammar"}
+          title={aiTitle(
+            drafts ? "Regenerate with AI" : "Generate Related Grammar",
+            grammarProvider,
+          )}
           icon={Icon.Stars}
           onAction={() => regenerate()}
         />
-        <Action
-          title={
-            drafts
-              ? "Regenerate with AI (Choose Model)"
-              : "Choose Model and Parameters"
-          }
-          icon={Icon.Gear}
-          onAction={() => choose()}
-        />
+        {includeTopic && topicAction()}
+        <ModelAction scope="related" />
+        <ParametersAction scope="related" />
       </>
     );
   const possible = new Map<string, string>();
@@ -2133,7 +2038,7 @@ export function GenerateReadingGrammar({
         target={<RelatedNotes id={id} changed={refreshNotes} />}
       />
       {note.sourceActions(id)}
-      <ActionPanel.Section title="AI">{request}</ActionPanel.Section>
+      <ActionPanel.Section title="AI">{request()}</ActionPanel.Section>
     </ActionPanel>
   );
   return (
@@ -2147,12 +2052,7 @@ export function GenerateReadingGrammar({
       selectedItemId={selected}
       onSelectionChange={(id) => setSelected(id ?? undefined)}
       isLoading={busy || loadingCache}
-      actions={
-        <ActionPanel>
-          {topicAction()}
-          {request}
-        </ActionPanel>
-      }
+      actions={<ActionPanel>{request(true)}</ActionPanel>}
     >
       <List.Section title="Grammar Drafts">
         {drafts?.map((draft, index) => {
@@ -2212,7 +2112,7 @@ export function GenerateReadingGrammar({
                   {topicAction()}
                   {review}
                   {visibility.actions}
-                  {request}
+                  {request()}
                   {draft.supplemental && !busy && !loadingCache && (
                     <Action
                       title="Delete Manual Draft"
@@ -2256,12 +2156,7 @@ export function GenerateReadingGrammar({
           drafts ? "No Grammar Drafts Returned" : "Explore Related Grammar"
         }
         description="Analyze the original excerpt separately. The existing reading analysis will not change."
-        actions={
-          <ActionPanel>
-            {topicAction()}
-            {request}
-          </ActionPanel>
-        }
+        actions={<ActionPanel>{request(true)}</ActionPanel>}
       />
     </List>
   );
@@ -2337,6 +2232,8 @@ function DraftReview({
   sourcePath?: string;
   imageExchange?: ImageExchange;
 }) {
+  const aiProvider = useProvider("grammar");
+  const imageProvider = useProvider("images");
   const visibility = useExampleVisibility();
   const [saved, setSaved] = useState<string>();
   const { push, pop } = useNavigation();
@@ -2435,10 +2332,15 @@ function DraftReview({
               />
             )}
             <Action.Push
-              title="Suggest Categories with AI"
+              title={aiTitle("Suggest Categories with AI", aiProvider)}
               icon={Icon.Stars}
               target={<GrammarTaxonomy draft={draft} />}
             />
+            {sourcePath ? (
+              <ModelMenu items={["grammar", "images"]} />
+            ) : (
+              <ModelAction scope="grammar" />
+            )}
             {imageExchange && (
               <Action.Push
                 title="View Image Request Details"
@@ -2447,7 +2349,7 @@ function DraftReview({
             )}
             {sourcePath && (
               <Action.Push
-                title="Regenerate from Source Image"
+                title={aiTitle("Regenerate from Source Image", imageProvider)}
                 target={
                   <ImageForm
                     sourcePath={sourcePath}

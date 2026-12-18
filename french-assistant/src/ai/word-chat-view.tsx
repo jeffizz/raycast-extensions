@@ -1,3 +1,6 @@
+import { ModelAction } from "./model-actions";
+import { getTaskConfig } from "./model-preferences";
+import { aiTitle, useProvider } from "./use-provider";
 import {
   Action,
   ActionPanel,
@@ -14,7 +17,7 @@ import { useEffect, useRef, useState } from "react";
 import { report } from "../runtime";
 import type { Word } from "../core/model";
 import { md } from "../core/presentation";
-import { generate, getConfig } from "./client";
+import { generate } from "./client";
 import {
   CHAT_HISTORY_WINDOWS,
   DEFAULT_CHAT_HISTORY_WINDOW,
@@ -40,6 +43,7 @@ export function WordChatView({
   word: Word;
   senseId?: string;
 }) {
+  const aiProvider = useProvider("vocabulary");
   const [historyHidden, setHistoryHidden] = useState(false);
   const [showQuestion, setShowQuestion] = useState(false);
   const {
@@ -171,7 +175,7 @@ export function WordChatView({
         if (!retry) setBefore(undefined);
       }
       if (mounted.current) void revalidate().catch(() => {});
-      const config = await getConfig();
+      const config = await getTaskConfig("chat");
       controller.signal.throwIfAborted();
       const result = await generate(
         config,
@@ -241,7 +245,7 @@ export function WordChatView({
         <>
           {draft.trim() && (
             <Action
-              title="Send Question"
+              title={aiTitle("Send Question", aiProvider)}
               icon={Icon.ArrowRight}
               onAction={send}
             />
@@ -320,6 +324,7 @@ export function WordChatView({
         <Action title="Clear Chat History" icon={Icon.Trash} onAction={clear} />
       )}
       {!busy && switchAction}
+      <ModelAction scope="vocabulary" />
     </ActionPanel>
   );
   const turnMarkdown = (turn: ChatTurn) => {

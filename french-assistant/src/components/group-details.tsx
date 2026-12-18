@@ -1,3 +1,5 @@
+import { ModelAction } from "../ai/model-actions";
+import { aiTitle, useProvider } from "../ai/use-provider";
 import {
   Action,
   ActionPanel,
@@ -25,6 +27,7 @@ import { statusIcon, statusTooltip } from "./status";
 import { AIWorkflow } from "../ai/workflow";
 
 export function GroupDetails({ groupId }: { groupId: string }) {
+  const aiProvider = useProvider("vocabulary");
   const { lib, loading, refresh } = useLibrary(false);
   const { push } = useNavigation();
   const group = lib.groups.find((g) => g.id === groupId);
@@ -72,7 +75,7 @@ export function GroupDetails({ groupId }: { groupId: string }) {
     <>
       {group && (
         <Action
-          title="Generate Comparison with AI"
+          title={aiTitle("Generate Comparison with AI", aiProvider)}
           onAction={() =>
             push(
               <AIWorkflow group={group} task="comparison" onSaved={refresh} />,
@@ -80,6 +83,7 @@ export function GroupDetails({ groupId }: { groupId: string }) {
           }
         />
       )}
+      {group && <ModelAction scope="vocabulary" />}
       <Action
         title="Sort A–Z"
         onAction={() =>

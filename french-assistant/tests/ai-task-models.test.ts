@@ -1,0 +1,158 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildSync } from "esbuild";
+import { createRequire } from "node:module";
+import {
+  scopeIds,
+  scopes,
+  taskScopes,
+  selectionOf,
+} from "../src/ai/model-scopes";
+import type { AIConfig } from "../src/ai/client";
+
+// Exercise the real storage boundary with an isolated Raycast LocalStorage per test.
+const bundled = buildSync({
+  stdin: {
+    contents:
+      'export * from "./src/ai/model-preferences"; export {getConfig,getAPIConfig,getCodexConfig} from "./src/ai/client";',
+    resolveDir: process.cwd(),
+  },
+  bundle: true,
+  platform: "node",
+  write: false,
+  format: "cjs",
+  external: ["@raycast/api"],
+}).outputFiles[0].text;
+function setup() {
+  const values = new Map<string, string>();
+  const LocalStorage = {
+    getItem: async (key: string) => values.get(key),
+    setItem: async (key: string, value: string) => {
+      values.set(key, value);
+    },
+    removeItem: async (key: string) => {
+      values.delete(key);
+    },
+  };
+  const load = createRequire(import.meta.url);
+  const mod = { exports: {} };
+  new Function("module", "require", bundled)(mod, (id: string) =>
+    id === "@raycast/api"
+      ? { LocalStorage, environment: { supportPath: "/unused" } }
+      : load(id),
+  );
+  return {
+    values,
+    ...(mod.exports as typeof import("../src/ai/model-preferences") &
+      typeof import("../src/ai/client")),
+  };
+}
+const api: AIConfig = {
+  connection: "api",
+  provider: "gemini",
+  key: "example-secret",
+  model: "first",
+};
+const another: AIConfig = {
+  ...api,
+  provider: "openai",
+  model: "second",
+  key: "other-secret",
+};
+
+test("each of the eight task groups selects only its own model and can go back to following the global choice", async () => {
+  const m = setup();
+  await m.saveAPIConnection(api, true);
+  assert.equal(scopeIds.length, 8);
+  for (const scope of scopeIds) {
+    await m.preferences.save(scope, { connection: "gemini", model: scope });
+    const models = await m.displayModels();
+    assert.equal(models[scope].status, "Custom");
+    assert.ok(!JSON.stringify(models).includes("secret"));
+    for (const [task, id] of Object.entries(taskScopes)) {
+      const result = await m.getTaskConfig(task as keyof typeof taskScopes);
+      assert.equal(result.model, id === scope ? scope : "first");
+    }
+    await m.preferences.save(scope);
+    assert.equal((await m.displayModels())[scope].status, "Default");
+    assert.equal((await m.getScopeConfig(scope)).model, "first");
+  }
+});
+test("a pinned model identical to the default stays pinned after switching globals and changing credentials", async () => {
+  const m = setup();
+  await m.saveAPIConnection(api, true);
+  await m.preferences.save("reading", selectionOf(api));
+  await m.saveAPIConnection(another, false);
+  assert.deepEqual(await m.getConfig(), api);
+  await m.activate(another);
+  await m.saveAPIConnection(
+    { ...api, model: "provider preference", key: "rotated" },
+    false,
+  );
+  assert.deepEqual(await m.getTaskConfig("reading-chat"), {
+    ...api,
+    key: "rotated",
+  });
+  assert.deepEqual(await m.getTaskConfig("chat"), another);
+  assert.equal((await m.displayModels()).reading.status, "Custom");
+  assert.deepEqual(
+    JSON.parse(m.values.get(scopes.reading[2])!),
+    selectionOf(api),
+  );
+  await m.saveAPIConnection({ ...another, key: "new", model: "unused" }, false);
+  assert.deepEqual(await m.getConfig(), { ...another, key: "new" });
+});
+test("existing text and grammar selections resolve without a configured global model, with isolated parameter keys", async () => {
+  const m = setup();
+  await m.saveAPIConnection(api, false);
+  const before = await m.displayModels();
+  assert.equal(before.global.status, "Not Configured");
+  for (const [id, key] of [
+    ["translation", "collection-text-model"],
+    ["ocr", "collection-image-model"],
+    ["related", "reading-grammar-model-v1"],
+    ["images", "grammar-image-model-v1"],
+  ] as const) {
+    m.values.set(key, JSON.stringify({ connection: "gemini", model: id }));
+    assert.equal((await m.getScopeConfig(id)).model, id);
+  }
+  const params = { maxTokens: 2048, thinking: "default" };
+  m.values.set(m.parameterKey("images", api), JSON.stringify(params));
+  assert.deepEqual(await m.loadParameters("images", api), params);
+  assert.notDeepEqual(await m.loadParameters("related", api), params);
+  assert.notEqual(
+    m.parameterKey("images", another),
+    m.parameterKey("images", api),
+  );
+});
+test("missing keys, invalid overrides and incompatible vision settings never fall through to another provider", async () => {
+  const m = setup();
+  await m.saveAPIConnection(api, true);
+  await m.preferences.save("choices", selectionOf(another));
+  await assert.rejects(m.getTaskConfig("multiple-choice"), /unavailable/);
+  assert.equal((await m.displayModels()).choices.status, "Unavailable");
+  m.values.set(scopes.reading[2], "{}");
+  await assert.rejects(m.getTaskConfig("reading"), /Invalid/);
+  await m.saveAPIConnection({ ...another, provider: "deepseek" }, true);
+  await assert.rejects(m.getScopeConfig("images"), /vision/);
+  await assert.rejects(m.getTaskConfig("collection-image"), /vision/);
+  assert.equal((await m.getTaskConfig("collection-text")).provider, "deepseek");
+});
+test("CLI configuration, active CLI model, API retry and task overrides stay independent", async () => {
+  const m = setup();
+  m.values.set("vocabulary-ai-config-v1", JSON.stringify(api));
+  await m.saveCLIConnection("/example", "configured", false);
+  assert.deepEqual(await m.getConfig(), api);
+  await m.saveCLIConnection("/example", "configured", true);
+  await m.preferences.save("related", { connection: "codex", model: "custom" });
+  await m.saveCLIConnection("/new", "changed", false);
+  assert.equal((await m.getConfig()).model, "configured");
+  assert.equal((await m.getCodexConfig()).model, "changed");
+  const pinned = await m.getTaskConfig("topic-grammar");
+  assert.equal(pinned.model, "custom");
+  assert.equal(pinned.cliPath, "/new");
+  assert.deepEqual(await m.getAPIConfig(), api);
+  await m.activate(api);
+  assert.equal((await m.getTaskConfig("reading-grammar")).model, "custom");
+  assert.deepEqual(await m.getTaskConfig("library-grammar"), api);
+});

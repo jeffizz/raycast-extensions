@@ -19,16 +19,22 @@ export function ModelPicker({
   isLoading,
   searchBarAccessory,
   extraActions,
+  defaults,
+  autoPop = true,
+  error,
 }: {
   models: ModelOption[];
   provider: Provider;
-  onChoose: (id: string) => void;
+  onChoose: (id: string) => void | Promise<void>;
   initialModel?: string;
   navigationTitle?: string;
   actionTitle?: string;
   isLoading?: boolean;
   searchBarAccessory?: List.Props["searchBarAccessory"];
   extraActions?: ReactNode;
+  defaults?: ReactNode;
+  autoPop?: boolean;
+  error?: string;
 }) {
   const { pop } = useNavigation();
   const [selected, setSelected] = useState(initialModel);
@@ -51,7 +57,7 @@ export function ModelPicker({
           : undefined
       }
       searchBarAccessory={searchBarAccessory}
-      searchBarPlaceholder="Search catalog models…"
+      searchBarPlaceholder={error ?? "Search catalog models…"}
       actions={
         <ActionPanel>
           {extraActions}
@@ -63,7 +69,12 @@ export function ModelPicker({
         title="No Models Available"
         description="Return to settings and refresh the catalog."
       />
-      <List.Section title="Local rules only · Suggestions are not compatibility tests">
+      {defaults}
+      <List.Section
+        title={
+          error ?? "Local rules only · Suggestions are not compatibility tests"
+        }
+      >
         {[...models]
           .sort(
             (a, b) =>
@@ -95,9 +106,9 @@ export function ModelPicker({
                     {!assessment.blocked && (
                       <Action
                         title={actionTitle}
-                        onAction={() => {
-                          onChoose(model.id);
-                          pop();
+                        onAction={async () => {
+                          await onChoose(model.id);
+                          if (autoPop) pop();
                         }}
                       />
                     )}

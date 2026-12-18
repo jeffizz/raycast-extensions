@@ -1,3 +1,5 @@
+import { AIModels } from "./ai/model-actions";
+import { aiTitle, useProvider, refreshModels } from "./ai/use-provider";
 import { clearPronunciationCache } from "./tts/clear-cache";
 import {
   Action,
@@ -72,6 +74,7 @@ import {
 } from "./ai/word-chat-runtime";
 import { restoreWordChats } from "./core/word-chat-backup";
 export default function Dashboard() {
+  const provider = useProvider("vocabulary");
   const { lib, loading, refresh } = useLibrary(),
     { push } = useNavigation();
   const [backup, setBackup] = useState<BackupState>(),
@@ -449,7 +452,16 @@ export default function Dashboard() {
           }
         />
       </List.Section>
-      <List.Section title="AI Vocabulary">
+      <List.Section title="AI">
+        <List.Item
+          title="AI Models"
+          icon={Icon.Stars}
+          actions={
+            <ActionPanel>
+              <Action.Push title="Open AI Models" target={<AIModels />} />
+            </ActionPanel>
+          }
+        />
         <List.Item
           title="AI Token Usage"
           icon={Icon.BarChart}
@@ -467,20 +479,23 @@ export default function Dashboard() {
           icon={Icon.Key}
           actions={
             <ActionPanel>
-              <Action
+              <Action.Push
                 title="Open AI Settings"
-                onAction={() => push(<AISettings />)}
+                target={<AISettings />}
+                onPop={() => void refreshModels()}
               />
             </ActionPanel>
           }
         />
+      </List.Section>
+      <List.Section title="AI Vocabulary">
         <List.Item
           title="Add Vocabulary with AI"
           icon={Icon.Plus}
           actions={
             <ActionPanel>
               <Action
-                title="Add Vocabulary with AI"
+                title={aiTitle("Add Vocabulary with AI", provider)}
                 onAction={() => push(<AIWorkflow />)}
               />
             </ActionPanel>

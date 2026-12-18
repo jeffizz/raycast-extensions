@@ -37,8 +37,13 @@ export type GenerationBackend = (
 export async function getConfig(): Promise<AIConfig> {
   return (await LocalStorage.getItem<string>("vocabulary-ai-connection-v1")) ===
     "codex"
-    ? getCodexConfig()
+    ? getGlobalCodex()
     : getAPIConfig();
+}
+async function getGlobalCodex() {
+  const cli = await getCodexConfig();
+  const model = await LocalStorage.getItem<string>("ai-global-cli-model-v1");
+  return model ? { ...cli, model } : cli;
 }
 
 export async function getCodexConfig(): Promise<AIConfig> {
@@ -59,7 +64,22 @@ export async function getCodexConfig(): Promise<AIConfig> {
 export async function getAPIConfig(): Promise<AIConfig> {
   const raw = await LocalStorage.getItem<string>("vocabulary-ai-config-v1");
   if (!raw) throw Error("Configure AI Settings & Keys in Dashboard first.");
-  return JSON.parse(raw);
+  const active = JSON.parse(raw) as AIConfig;
+  const saved = await savedProviders();
+  const config = saved[active.provider] ?? active;
+  if (
+    config.provider !== active.provider ||
+    config.connection === "codex" ||
+    !config.key?.trim() ||
+    !active.model?.trim()
+  )
+    throw Error("Configure the API connection in AI Settings & Keys.");
+  return { ...config, model: active.model };
+}
+export async function savedProviders() {
+  return JSON.parse(
+    (await LocalStorage.getItem<string>("vocabulary-ai-providers-v1")) ?? "{}",
+  ) as Partial<Record<Provider, AIConfig>>;
 }
 export type AIResult = {
   items: Candidate[];
@@ -150,7 +170,7 @@ export async function generate(
     .update(
       JSON.stringify([
         task === "collocations"
-          ? 15
+          ? 16
           : task === "mnemonic"
             ? 13
             : task === "senses" || task === "family" || task === "comparison"
@@ -390,11 +410,13 @@ export async function rememberedConfig({
   model: string;
 }) {
   if (connection === "codex") return { ...(await getCodexConfig()), model };
-  const active = await getAPIConfig().catch(() => undefined);
-  const configs = JSON.parse(
-    (await LocalStorage.getItem<string>("vocabulary-ai-providers-v1")) ?? "{}",
-  ) as Record<string, AIConfig>;
-  const config = active?.provider === connection ? active : configs[connection];
+  const configs = await savedProviders();
+  const active = configs[connection]
+    ? undefined
+    : await getAPIConfig().catch(() => undefined);
+  const config =
+    configs[connection] ??
+    (active?.provider === connection ? active : undefined);
   if (
     !config?.key?.trim() ||
     config.provider !== connection ||

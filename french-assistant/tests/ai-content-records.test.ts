@@ -1,9 +1,14 @@
 import {
+  lookupReadingWords,
+  readingExpressionStatus,
+} from "../src/ai/reading-lexicon";
+import {
   setRelatedHeadword,
   changeEntryType,
   expressionEntry,
   selectExpressionExamples,
   expressionMatches,
+  expressionsOverlap,
   studyLinks,
   patternKey,
   supplementExpressions,
@@ -395,6 +400,117 @@ test("saved patterns come first and AI suggestions fill only vacant distinct pla
     ),
   );
 });
+test("reading and save review the same slash alternatives without matching unrelated complements", () =>
+  fixture(async (db) => {
+    const pattern = "se retrouver + adj. / lieu";
+    const first = "se retrouver + adj.";
+    const last = "se retrouver + lieu";
+    const other = "se retrouver avec qn";
+    const saved = expressionEntry({ ...collocation, pattern }, source);
+    const archived = expressionEntry(
+      { ...collocation, pattern: "se retrouver seul" },
+      source,
+    );
+    archived.archived = true;
+    await db.mutate((lib) => {
+      saveAI(lib, {
+        spelling: "se retrouver",
+        task: "senses",
+        items: [{ ...sense, pos: "v.pr." }],
+        targets: [],
+      });
+      lib.words.push(saved, archived);
+    });
+    const patterns = [
+      first,
+      last,
+      other,
+      pattern,
+      archived.word,
+      "retrouver + adj.",
+    ];
+    const lookup = await lookupReadingWords(
+      db,
+      ["se retrouver"],
+      undefined,
+      patterns,
+    );
+    assert.equal(lookup.byHeadword.get("se retrouver")?.length, 1);
+    assert.deepEqual(
+      patterns.map((p) => readingExpressionStatus(p, lookup)),
+      [
+        "Possible Overlap",
+        "Possible Overlap",
+        "New Expression",
+        "Saved Expression",
+        "Archived Match",
+        "New Expression",
+      ],
+    );
+    const check = await expressionMatches(db, patterns, lookup.libraryId);
+    assert.deepEqual(
+      check.matches,
+      patterns.map((p) => lookup.byPattern.get(p)),
+    );
+    assert.equal(check.matches[0][0].id, saved.id);
+    assert.equal(
+      expressionsOverlap("parler à qn", "parler de qn / qch"),
+      false,
+    );
+    assert.equal(
+      expressionsOverlap("parler de qch", "parler de qn / qch"),
+      true,
+    );
+    assert.equal(expressionsOverlap("lieu", pattern), false);
+    assert.deepEqual(
+      supplementExpressions(
+        [pattern],
+        [
+          { ...collocation, pattern: first },
+          { ...collocation, pattern: other },
+        ],
+      ).map((i) => i.pattern),
+      [other],
+    );
+    const narrower = expressionEntry(
+      { ...collocation, pattern: first },
+      source,
+    );
+    await db.mutate((l) => l.words.push(narrower));
+    assert.deepEqual(
+      (await expressionMatches(db, [pattern], lookup.libraryId)).matches[0].map(
+        (w) => w.word,
+      ),
+      [pattern, first],
+    );
+    assert.equal((await db.loadWordContent(saved.id)).words[0].word, pattern);
+  }));
+
+test("a broad expression does not hide unrelated reading candidates or bypass duplicate checks", () =>
+  fixture(async (db) => {
+    await db.mutate((lib) => {
+      lib.words = Array.from({ length: 81 }, (_, i) =>
+        expressionEntry({ ...collocation, pattern: "tenir " + i }, source),
+      );
+      lib.words.push(expressionEntry(collocation, source));
+    });
+    const lookup = await lookupReadingWords(db, [], undefined, [
+      "tenir qch",
+      collocation.pattern,
+    ]);
+    assert.equal(
+      readingExpressionStatus("tenir qch", lookup),
+      "Match Limit Reached",
+    );
+    assert.equal(
+      readingExpressionStatus(collocation.pattern, lookup),
+      "Saved Expression",
+    );
+    await assert.rejects(
+      expressionMatches(db, ["tenir qch"], lookup.libraryId),
+      /Too many/,
+    );
+  }));
 test("batch insert guards revision, matches archived words and spelling variants", () =>
   fixture(async (db) => {
     const l = await db.load(false);
@@ -418,47 +534,6 @@ test("batch insert guards revision, matches archived words and spelling variants
     );
     assert.equal(matches[0][0].archived, 1);
     assert.equal(matches[1][0].word, patterns[1]);
-  }));
-test("cleanup refuses a mismatched count, snapshots first and preserves all other content", () =>
-  fixture(async (db) => {
-    await db.mutate((l) => {
-      saveAI(l, {
-        spelling: "ami",
-        task: "senses",
-        items: [sense],
-        targets: [],
-      });
-      Object.assign(l.words[0], {
-        collocationEntries: [collocation],
-        collocations: "",
-      });
-      recordAnswer(l, questions(l, "meaning")[0], 3, "", true);
-    });
-    const before = await db.load();
-    await assert.rejects(
-      db.removeLegacyCollocations(before.libraryId, before.revision, 7),
-    );
-    assert.deepEqual(await db.load(), before);
-    const path = await db.removeLegacyCollocations(
-      before.libraryId,
-      before.revision,
-      1,
-    );
-    assert.ok(
-      (await sqlite(path, "select data from words", true)).includes(
-        "collocationEntries",
-      ),
-    );
-    const after = await db.load();
-    const expected = {
-      ...before.words[0],
-      updatedAt: after.words[0].updatedAt,
-    };
-    Reflect.deleteProperty(expected, "collocations");
-    Reflect.deleteProperty(expected, "collocationEntries");
-    assert.deepEqual(after.words, [expected]);
-    assert.deepEqual(after.cards, before.cards);
-    assert.deepEqual(after.reviews, before.reviews);
   }));
 test("mnemonic prompt requests brief cues and collocations require structured fields", () => {
   const prompt = instruction("mnemonic");

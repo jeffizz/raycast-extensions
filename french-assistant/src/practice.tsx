@@ -1,3 +1,4 @@
+import { ModelAction } from "./ai/model-actions";
 import {
   Action,
   ActionPanel,
@@ -1890,6 +1891,7 @@ function ActivePracticeSession({
               }
             }}
           />
+          <ModelAction scope="choices" />
           {(["again", "hard"] as const).map((key) => (
             <ActionPanel.Submenu
               key={key}

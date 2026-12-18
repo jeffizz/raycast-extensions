@@ -1,3 +1,5 @@
+import { ModelMenu } from "./ai/model-actions";
+import { aiTitle, useProvider } from "./ai/use-provider";
 import { FolderForm, NodeActions } from "./ai/collection-folders";
 import { compareNodes } from "./ai/collection-library";
 import { TextLoader } from "./ai/collection-text-view";
@@ -41,6 +43,9 @@ import {
 } from "./ai/reading-runtime";
 import {
   canReviewReadingItem,
+  expressionMatchDetail,
+  readingExpressionAction,
+  readingExpressionIcon,
   openReadingSave,
   readingVocabularyDetail,
   ReadingResults,
@@ -48,7 +53,11 @@ import {
   RelatedGrammarAction,
   type Item,
 } from "./ai/reading-review";
-import { lookupReadingWords, readingWordStatus } from "./ai/reading-lexicon";
+import {
+  lookupReadingWords,
+  readingWordStatus,
+  readingExpressionStatus,
+} from "./ai/reading-lexicon";
 import { report, store } from "./runtime";
 import { md } from "./core/presentation";
 import { collectionReviewMarkdown } from "./ai/collection-review-markdown";
@@ -265,21 +274,24 @@ function CollectionOverviewPage({
   ];
   const matchAbort = useRef<AbortController>(null);
   const matches = usePromise(
-    async (keys: string[]) => {
+    async (keys: string[], view: CollectionContent) => {
       const groups: Awaited<ReturnType<typeof lookupReadingWords>>[] = [];
-      for (let i = 0; i < keys.length; i += 14) {
+      const size = view === "expressions" ? 8 : 14;
+      for (let i = 0; i < keys.length; i += size) {
         matchAbort.current?.signal.throwIfAborted();
+        const batch = keys.slice(i, i + size);
         groups.push(
           await lookupReadingWords(
             store,
-            keys.slice(i, i + 14),
+            view === "vocabulary" ? batch : [],
             matchAbort.current?.signal,
+            view === "expressions" ? batch : [],
           ),
         );
       }
       return { keys, groups };
     },
-    [heads],
+    [heads, kind],
     {
       abortable: matchAbort,
       execute: !markdownLayout && !loadingLayout && heads.length > 0,
@@ -463,7 +475,10 @@ function CollectionOverviewPage({
             : item?.value.headword;
         const local =
           head && matches.data?.keys.join("\\n") === heads.join("\\n")
-            ? matches.data.groups.find((group) => group.byHeadword.has(head))
+            ? matches.data.groups.find(
+                (group) =>
+                  group.byHeadword.has(head) || group.byPattern.has(head),
+              )
             : undefined;
         const words = head ? (local?.byHeadword.get(head) ?? []) : [];
         const status = !item
@@ -474,20 +489,23 @@ function CollectionOverviewPage({
               : "Local Status Unavailable"
             : item.kind === "vocabulary"
               ? readingWordStatus(item.value, words, local.limited)
-              : words.some((word) => !word.archived)
-                ? "Review Existing Entry"
-                : "New Expression";
+              : readingExpressionStatus(item.value.pattern, local);
         const reviewAction = item &&
           local &&
+          status &&
           status !== "Saved Sense" &&
           canReviewReadingItem(item, local) && (
             <Action
               title={
                 item.kind === "vocabulary"
                   ? "Review Vocabulary"
-                  : "Save Expression"
+                  : readingExpressionAction(status)
               }
-              icon={Icon.PlusCircle}
+              icon={
+                item.kind === "expression"
+                  ? readingExpressionIcon(status)
+                  : Icon.PlusCircle
+              }
               onAction={async () => {
                 if (openingReview.current) return;
                 openingReview.current = true;
@@ -505,11 +523,12 @@ function CollectionOverviewPage({
                       "This analysis changed. Select the item again.",
                     );
                   }
-                  const fresh = await lookupReadingWords(store, [
-                    item.kind === "expression"
-                      ? item.value.pattern
-                      : item.value.headword,
-                  ]);
+                  const fresh = await lookupReadingWords(
+                    store,
+                    item.kind === "vocabulary" ? [item.value.headword] : [],
+                    undefined,
+                    item.kind === "expression" ? [item.value.pattern] : [],
+                  );
                   await openReadingSave(
                     item,
                     record,
@@ -548,6 +567,9 @@ function CollectionOverviewPage({
                           .filter(Boolean)
                           .map(md)
                           .join("\n\n"),
+                    item.kind === "expression"
+                      ? expressionMatchDetail(item.value.pattern, local)
+                      : "",
                     "---",
                     ...(source.data?.key === id
                       ? [md(source.data.french), md(source.data.translation)]
@@ -572,13 +594,15 @@ function CollectionOverviewPage({
                 ? [
                     {
                       icon:
-                        status === "Existing Word · Review Sense"
-                          ? Icon.ExclamationMark
-                          : reviewAction
-                            ? Icon.PlusCircle
-                            : status === "Saved Sense"
-                              ? Icon.Checkmark
-                              : Icon.Info,
+                        item?.kind === "expression"
+                          ? readingExpressionIcon(status)
+                          : status === "Existing Word · Review Sense"
+                            ? Icon.ExclamationMark
+                            : reviewAction
+                              ? Icon.PlusCircle
+                              : status === "Saved Sense"
+                                ? Icon.Checkmark
+                                : Icon.Info,
                       tooltip: status,
                     },
                   ]
@@ -1002,6 +1026,7 @@ export default function AnalyzeFrenchText() {
 }
 
 function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
+  const aiProvider = useProvider("reading");
   const { push } = useNavigation();
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | undefined>(undefined);
@@ -1143,13 +1168,17 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
   const searchSettled = ready && !!current && !isLoading && !error;
   const hasInput = !!query.trim() && searchSettled;
   const analyzeInput = hasInput && !current.rows.length && page === 0 && (
-    <Action title="Analyze Text" icon={Icon.Stars} onAction={() => analyze()} />
+    <Action
+      title={aiTitle("Analyze Text", aiProvider)}
+      icon={Icon.Stars}
+      onAction={() => analyze()}
+    />
   );
   const queryActions = hasInput && (
     <>
       {!temporary && (
         <Action
-          title="Analyze Temporarily"
+          title={aiTitle("Analyze Temporarily", aiProvider)}
           icon={Icon.Clock}
           shortcut={
             activeId === ALL_ANALYSES
@@ -1161,7 +1190,7 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
       )}
       {current.rows.length > 0 && (
         <Action
-          title="Analyze as New"
+          title={aiTitle("Analyze as New", aiProvider)}
           icon={Icon.Stars}
           onAction={() => analyze(activeId, false)}
         />
@@ -1174,6 +1203,7 @@ function AnalysisHistory({ temporary = false }: { temporary?: boolean }) {
   };
   const historyActions = (
     <ActionPanel.Section title="History">
+      <ModelMenu items={["reading", "translation", "ocr", "related"]} />
       {!temporary && (
         <Action.Push
           title="Temporary Analyses"

@@ -12,7 +12,6 @@ import {
 } from "./reading-images";
 import { storedReadingDrafts } from "../grammar/draft-model";
 import { createHash } from "node:crypto";
-import { uid } from "../core/model";
 import {
   limitedBody,
   parseRemoteFiles,
@@ -41,10 +40,6 @@ const strongTag = (value: string | null) =>
     : undefined;
 
 export function decodeReadingBackup(raw: string, name: string) {
-  return parseReadingFile(raw, name).snapshot;
-}
-
-function parseReadingFile(raw: string, name: string) {
   if (Buffer.byteLength(raw) > maxFile)
     throw Error("Reading backup file exceeds its size limit.");
   const data = JSON.parse(raw);
@@ -95,7 +90,7 @@ function parseReadingFile(raw: string, name: string) {
     new Set(turns.map((turn) => turn.id)).size !== turns.length
   )
     throw Error("Invalid reading history backup.");
-  const snapshot = {
+  return {
     version: 1,
     record: {
       id: record.id,
@@ -122,7 +117,6 @@ function parseReadingFile(raw: string, name: string) {
     },
     turns: turns.map(({ id, question, answer }) => ({ id, question, answer })),
   };
-  return { snapshot, legacy: !record.analysis.expressions };
 }
 
 async function ensureFolder(config: BackupConfig) {
@@ -530,22 +524,18 @@ export async function restoreReadings(
   for (const { name } of files.filter((file) => validName(file.name))) {
     try {
       const { raw, etag } = await remote(config, name);
-      const { snapshot, legacy } = parseReadingFile(raw, name);
+      const snapshot = decodeReadingBackup(raw, name);
       if (
         snapshot.record.collection &&
         blocked.has(snapshot.record.collection.id)
       )
         continue;
-      // Keep the remote token until the renamed field is uploaded with its original ETag.
-      const local = legacy
-        ? { ...snapshot.record, revision: uid() }
-        : snapshot.record;
-      if (await db.restore(local, snapshot.turns)) {
+      if (await db.restore(snapshot.record, snapshot.turns)) {
         if (etag)
           await db.markBackup(snapshot.record.id, {
             destination,
             etag,
-            digest: hash(legacy ? raw : JSON.stringify(snapshot)),
+            digest: hash(JSON.stringify(snapshot)),
             chatToken: backupToken(snapshot.record, snapshot.turns),
           });
         result.restored++;

@@ -29,6 +29,15 @@ export const providers = {
   openrouter: "OpenRouter",
 };
 export type Provider = keyof typeof providers;
+export type AIConnection = Provider | "codex" | "codex-cli";
+export function aiTitle(title: string, connection?: AIConnection) {
+  if (!connection) return title;
+  const name =
+    connection === "codex" || connection === "codex-cli"
+      ? "Codex CLI"
+      : providers[connection];
+  return name ? title + " (" + name + ")" : title;
+}
 export type Task =
   | "senses"
   | "examples"

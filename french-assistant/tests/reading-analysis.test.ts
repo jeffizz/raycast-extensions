@@ -70,6 +70,15 @@ test("reading prompt prioritizes useful grammar and requests patterns when neede
     /Prioritize constructions that are central to understanding/,
   );
   assert.match(prompt, /Do not limit the analysis to pronouns/);
+  assert.match(prompt, /Generalize the pattern and BOTH glosses together/);
+  assert.match(prompt, /la vie reprend/);
+  assert.match(prompt, /Do not extract the cleft/);
+  for (const task of ["reading", "collocations"] as const) {
+    assert.match(
+      instruction(task),
+      /Both glosses must preserve its open slots/,
+    );
+  }
   assert.match(prompt, /Use qch, qn, and inf as placeholders/);
   assert.match(prompt, /only when the text supplies a clear antecedent/);
   assert.doesNotMatch(prompt, /say that context is needed/);
@@ -87,15 +96,22 @@ test("reading limits count characters rather than UTF-8 bytes", () => {
   );
 });
 
-test("legacy reading candidates remain readable, but fresh results need English", () => {
+test("reading requires expressions and keeps existing Chinese-only meanings readable", () => {
   const old = JSON.stringify({
     ...analysis,
     expressions: undefined,
-    collocations: [{ ...fixed, en: undefined }],
+    collocations: [fixed],
   });
-  assert.equal(parseReadingAnalysis(old).expressions[0].meaning, fixed.meaning);
-  assert.throws(() => parseCandidates(old, "reading"), /English/);
-  assert.equal("collocations" in parseReadingAnalysis(old), false);
+  assert.throws(() => parseReadingAnalysis(old), /list/);
+  const current = JSON.stringify({
+    ...analysis,
+    expressions: [{ ...fixed, en: undefined }],
+  });
+  assert.equal(
+    parseReadingAnalysis(current).expressions[0].meaning,
+    fixed.meaning,
+  );
+  assert.throws(() => parseCandidates(current, "reading"), /English/);
   assert.match(instruction("reading"), /"expressions":\[/);
   assert.doesNotMatch(instruction("reading"), /"collocations":/);
   assert.equal(
@@ -489,64 +505,6 @@ test("analysis history migrates the old SQLite file without overwriting the new 
   }
 });
 
-test("legacy analysis arrays migrate once, retaining chat and ETags and queuing only permanent changes", async () => {
-  const root = await mkdtemp(join(tmpdir(), "fv-expression-history-"));
-  try {
-    const db = new ReadingHistory(root);
-    const collection = await db.createCollection("Article");
-    const input = {
-      text: original,
-      analysis,
-      provider: "Test",
-      model: "Fixture",
-    };
-    const saved = await db.save({ ...input, collection });
-    const temp = await db.save({
-      ...input,
-      temporary: true,
-      analysis: { ...analysis, expressions: [] },
-    });
-    const current = await db.save(input);
-    const turn = { id: "t", question: "Why?", answer: "Because." };
-    await db.addChatTurn(saved.id, turn);
-    const tracking = {
-      destination: "test",
-      etag: '"old"',
-      digest: "legacy",
-      chatToken: [collection.id, collection.name, turn.id].join(":"),
-    };
-    await db.markBackup(saved.id, tracking);
-    await db.markBackup(current.id, { ...tracking, chatToken: "" });
-    assert.deepEqual(await Array.fromAsync(db.pendingBackupIds("test")), []);
-    await sqlite(
-      join(root, ANALYSIS_HISTORY_FILENAME),
-      `
-      UPDATE readings SET data=json_set(json_remove(data,'$.analysis.expressions'),'$.analysis.collocations',json_extract(data,'$.analysis.expressions'))
-      WHERE id<>'${current.id}';
-      PRAGMA user_version=0;`,
-    );
-    const next = new ReadingHistory(root);
-    const updated = await next.read(saved.id);
-    assert.ok(updated.revision);
-    assert.deepEqual(updated, { ...saved, revision: updated.revision });
-    assert.deepEqual(await next.read(current.id), current);
-    assert.deepEqual((await next.read(temp.id)).analysis.expressions, []);
-    assert.deepEqual(await next.chatTurns(saved.id), [turn]);
-    assert.deepEqual(await next.backupTracking(saved.id, "test"), tracking);
-    assert.deepEqual(await Array.fromAsync(next.pendingBackupIds("test")), [
-      saved.id,
-    ]);
-    assert.equal(
-      (await next.collectionContent(collection.id, "expressions", 0)).rows[0]
-        .title,
-      fixed.pattern,
-    );
-    assert.deepEqual(await new ReadingHistory(root).read(saved.id), updated);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test("WebDAV analysis deletion targets one backup and requires a matching ETag", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "fv-reading-webdav-delete-"));
   try {
@@ -714,18 +672,10 @@ test("WebDAV reading backup preserves chats and guards both copies against overw
     delete legacy.expressions;
     delete legacy.collocations[0].en;
     files.set(path, { body: JSON.stringify(remoteRecord), etag: '"legacy"' });
-    const oldMac = new ReadingHistory(join(root, "old-backup"));
-    assert.equal((await restoreReadings(oldMac, config)).restored, 1);
-    assert.equal(
-      (await oldMac.read(record.id)).analysis.expressions[0].meaning,
-      fixed.meaning,
-    );
-    assert.equal((await backupReadings(oldMac, config)).uploaded, 1);
-    const rewritten = JSON.parse(String(files.get(path)!.body));
-    assert.equal("collocations" in rewritten.record.analysis, false);
-    assert.equal(rewritten.record.analysis.expressions[0].en, undefined);
-    assert.deepEqual(rewritten.turns, [turn]);
-    assert.equal((await backupReadings(oldMac, config)).uploaded, 0);
+    const oldMac = new ReadingHistory(join(root, "unsupported-backup"));
+    assert.equal((await restoreReadings(oldMac, config)).failed, 1);
+    await assert.rejects(oldMac.read(record.id));
+    assert.equal(files.get(path)?.etag, '"legacy"');
     files.set(path, uploaded);
     let collection = await local.createCollection("Article A");
     const newer = await local.createCollection("Article B");

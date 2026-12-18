@@ -1,3 +1,4 @@
+import { aiTitle, useProvider } from "./ai/use-provider";
 import { HeadwordAction, ConvertAction } from "./components/expressions";
 import { entryPos } from "./core/model";
 import {
@@ -80,6 +81,7 @@ export default function Browse() {
   return <VocabularyList />;
 }
 export function VocabularyList({ archived = false }: { archived?: boolean }) {
+  const aiProvider = useProvider("vocabulary");
   const { lib, loading, refresh } = useLibrary(),
     { push } = useNavigation();
   const {
@@ -599,11 +601,12 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
     newHeadwordKey &&
     !lib.words.some((word) => familyMatchKey(word.word) === newHeadwordKey) ? (
       <Action.Push
-        title={
+        title={aiTitle(
           words.length
             ? `Add “${newHeadword}” with AI`
-            : "Add Vocabulary with AI"
-        }
+            : "Add Vocabulary with AI",
+          aiProvider,
+        )}
         icon={Icon.Stars}
         target={
           <AIWorkflow initialSpelling={newHeadword} onSaved={safeRefresh} />
@@ -616,7 +619,7 @@ export function VocabularyList({ archived = false }: { archived?: boolean }) {
       (w) => w.word.toLowerCase() === expression.toLowerCase(),
     ) ? (
       <Action.Push
-        title="Generate Expression with AI"
+        title={aiTitle("Generate Expression with AI", aiProvider)}
         icon={Icon.Stars}
         target={
           <AIWorkflow

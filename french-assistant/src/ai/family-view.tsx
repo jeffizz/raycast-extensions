@@ -1,3 +1,6 @@
+import { ModelAction } from "./model-actions";
+import { getTaskConfig } from "./model-preferences";
+import { useRetryProvider, aiTitle, useProvider } from "./use-provider";
 import {
   Action,
   ActionPanel,
@@ -15,13 +18,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { autoBackup, report, store } from "../runtime";
 import { Library, Word } from "../core/model";
 import { md } from "../core/presentation";
-import {
-  AIConfig,
-  AIResult,
-  generate,
-  getAPIConfig,
-  getConfig,
-} from "./client";
+import { AIConfig, AIResult, generate, getAPIConfig } from "./client";
 import {
   familyMatchBatch,
   familyMatchKey,
@@ -109,6 +106,7 @@ function FamilyPage({
   onSaved?: () => Promise<void>;
 }) {
   const { push } = useNavigation();
+  const aiProvider = useProvider("vocabulary");
   const [lib, setLib] = useState(initial);
   const [result, setResult] = useState<AIResult>();
   const [config, setConfig] = useState<AIConfig>();
@@ -146,8 +144,8 @@ function FamilyPage({
     const request = new AbortController();
     controller.current = request;
     try {
-      const connection = override ?? (await getConfig());
-      setConfig(connection);
+      const connection = override ?? (await getTaskConfig("family"));
+
       const next = await generate(
         connection,
         "family",
@@ -158,6 +156,7 @@ function FamilyPage({
       const latest = await store.load(false);
       if (request.signal.aborted) return;
       setLib(latest);
+      setConfig(connection);
       setResult(next);
       setSelected({});
     } catch (error) {
@@ -221,6 +220,7 @@ function FamilyPage({
       setBusy(false);
     }
   };
+  const retryProvider = useRetryProvider(!!failure && aiProvider === "codex");
   const common = (
     <>
       <Action
@@ -229,8 +229,12 @@ function FamilyPage({
         onAction={save}
       />
       {!busy && switchAction}
+      <ModelAction scope="vocabulary" />
       <Action
-        title={result ? "Regenerate with AI" : "Find More with AI"}
+        title={aiTitle(
+          result ? "Regenerate with AI" : "Find More with AI",
+          aiProvider,
+        )}
         icon={Icon.Stars}
         onAction={() => run(!!result)}
       />
@@ -241,9 +245,9 @@ function FamilyPage({
           setSelected({});
         }}
       />
-      {failure && config?.connection === "codex" && (
+      {failure && aiProvider === "codex" && (
         <Action
-          title="Retry with API"
+          title={aiTitle("Retry with API", retryProvider.data)}
           onAction={async () => {
             try {
               const api = await getAPIConfig();

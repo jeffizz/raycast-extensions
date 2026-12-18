@@ -1,23 +1,22 @@
+import { aiTitle, useModels } from "./use-provider";
 import {
   Action,
   ActionPanel,
   Form,
   environment,
   confirmAlert,
-  useNavigation,
   List,
 } from "@raycast/api";
-import { useLocalStorage, usePromise } from "@raycast/utils";
+
 import { useEffect, useRef, useState } from "react";
 import { basename, join } from "node:path";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { report } from "../runtime";
-import { generate, getConfig, rememberedConfig } from "./client";
-import {
-  ReanalysisModelPicker,
-  type ModelSelection,
-} from "./reanalysis-model-picker";
+import { generate } from "./client";
+import { getScopeConfig } from "./model-preferences";
+import { ModelAction } from "./model-actions";
+import { scopeName, selectionLabel } from "./model-scopes";
 import {
   validateText,
   alignPastedParagraphs,
@@ -101,44 +100,10 @@ export function ImportText({
   const [busy, setBusy] = useState(false);
   const job = useRef<AbortController | null>(null);
   useEffect(() => () => job.current?.abort(), []);
-  const { data: active, error } = usePromise(getConfig);
   const images = paths.length > 0;
-  const imageModel = useLocalStorage<ModelSelection>("collection-image-model");
-  const textModel = useLocalStorage<ModelSelection>("collection-text-model");
-  const {
-    value: remembered,
-    setValue: remember,
-    isLoading: loadingChoice,
-  } = images ? imageModel : textModel;
-  const {
-    data: chosen,
-    error: missing,
-    isLoading: loadingModel,
-  } = usePromise(
-    async (selection: ModelSelection | undefined) =>
-      selection ? rememberedConfig(selection) : undefined,
-    [remembered],
-  );
-  const config =
-    loadingChoice || loadingModel ? undefined : remembered ? chosen : active;
-  const { push } = useNavigation();
-  function select() {
-    if (!active) return;
-    push(
-      <ReanalysisModelPicker
-        active={active}
-        collectionText
-        vision={images}
-        remembered={remembered}
-        onChoose={(c) => {
-          void remember({
-            connection: c.connection === "codex" ? "codex" : c.provider,
-            model: c.model,
-          });
-        }}
-      />,
-    );
-  }
+  const target = images ? "ocr" : "translation";
+  const info = useModels()?.[target];
+
   async function run(task: (signal: AbortSignal) => Promise<void>) {
     if (job.current) return;
     const c = new AbortController();
@@ -206,12 +171,7 @@ export function ImportText({
       await paste(signal);
       return;
     }
-    if (missing) {
-      select();
-      return;
-    }
-    if (!config) throw Error("Configure AI Settings & Keys first.");
-
+    const config = await getScopeConfig(target);
     if (images && text.trim()) throw Error("Choose either text or images.");
     if (paths.length > 5 || scope.length > 1000 || text.length > 10000)
       throw Error(
@@ -269,9 +229,9 @@ export function ImportText({
           <Action.SubmitForm
             title={
               images
-                ? "Extract and Translate"
+                ? aiTitle("Extract and Translate", info?.selection?.connection)
                 : text.trim()
-                  ? "Format and Translate"
+                  ? aiTitle("Format and Translate", info?.selection?.connection)
                   : "Paste Image"
             }
             onSubmit={() => run(submit)}
@@ -288,7 +248,7 @@ export function ImportText({
               target={<OrderImages paths={paths} change={setPaths} />}
             />
           )}
-          <Action title="Choose AI Model" onAction={select} />
+          <ModelAction scope={target} named />
           {busy && (
             <Action
               title="Cancel Request"
@@ -329,19 +289,13 @@ export function ImportText({
         />
       )}
       <Form.Description
-        title="AI Model"
+        title={scopeName(target)}
         text={
-          missing
-            ? "Choose AI Model to reconnect."
-            : error
-              ? "Configure AI Settings & Keys."
-              : config
-                ? (config.connection === "codex"
-                    ? "Codex CLI"
-                    : config.provider) +
-                  " · " +
-                  config.model
-                : "Loading…"
+          info
+            ? [info.selection && selectionLabel(info.selection), info.status]
+                .filter(Boolean)
+                .join(" · ")
+            : "Loading…"
         }
       />
       <Form.Description text="Add Text checks the clipboard once. Use Actions to paste another image, preview images, reorder or choose a model. Remove all images to paste French text. Up to five PNG, JPEG or WebP images (6 MiB each). Review page breaks and OCR before saving. Only the text and Chinese translation are saved." />

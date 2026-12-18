@@ -1,3 +1,4 @@
+import { getTaskConfig } from "./model-preferences";
 import { environment } from "@raycast/api";
 import { createHash } from "node:crypto";
 import {
@@ -20,7 +21,7 @@ import {
 } from "../core/reinforcement";
 import { modeIncludes } from "../core/practice-settings";
 import type { Store } from "../core/sqlite";
-import { generate, getConfig } from "./client";
+import { generate } from "./client";
 import { choiceCandidateLimit } from "./core";
 
 const directory = () => join(environment.supportPath, "ai-choice-picks");
@@ -258,7 +259,7 @@ export async function prepareChoice(
       input = encode();
     }
     if (pool.length < 3 || Buffer.byteLength(input, "utf8") > 2400) return;
-    const config = await getConfig();
+    const config = await getTaskConfig("multiple-choice");
     signal.throwIfAborted();
     if (!canRequest()) return;
     const {

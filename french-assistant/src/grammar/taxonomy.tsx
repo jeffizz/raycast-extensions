@@ -1,3 +1,6 @@
+import { ModelAction } from "../ai/model-actions";
+import { getTaskConfig } from "../ai/model-preferences";
+import { aiTitle, useProvider } from "../ai/use-provider";
 import {
   Action,
   ActionPanel,
@@ -6,7 +9,7 @@ import {
   LocalStorage,
 } from "@raycast/api";
 import { useEffect, useRef, useState } from "react";
-import { generate, getConfig } from "../ai/client";
+import { generate } from "../ai/client";
 import { providers } from "../ai/core";
 import { grammarStore } from "./backup";
 import type { GrammarDraft } from "./draft-model";
@@ -20,6 +23,7 @@ export function GrammarTaxonomy({
   id?: string;
   draft?: GrammarDraft;
 }) {
+  const aiProvider = useProvider("grammar");
   const focused = !!(id || draft);
   const job = useRef<AbortController | undefined>(undefined);
   const [markdown, setMarkdown] = useState<string>();
@@ -88,7 +92,7 @@ export function GrammarTaxonomy({
         "The catalogue and selected note exceed the request budget; nothing was sent.",
       );
 
-    const config = await getConfig();
+    const config = await getTaskConfig("grammar-taxonomy");
     signal.throwIfAborted();
     const destination =
       config.connection === "codex" ? "Codex CLI" : providers[config.provider];
@@ -165,13 +169,17 @@ export function GrammarTaxonomy({
         <ActionPanel>
           {!busy && (
             <Action
-              title={markdown ? "Regenerate Proposal" : "Request Proposal"}
+              title={aiTitle(
+                markdown ? "Regenerate Proposal" : "Request Proposal",
+                aiProvider,
+              )}
               onAction={() => start()}
             />
           )}
           {markdown && (
             <Action.CopyToClipboard title="Copy Proposal" content={markdown} />
           )}
+          <ModelAction scope="grammar" />
         </ActionPanel>
       }
     />

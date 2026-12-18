@@ -1,3 +1,5 @@
+import { ModelAction } from "./model-actions";
+import { getTaskConfig } from "./model-preferences";
 import { HeadwordAction } from "../components/expressions";
 import {
   studyLinks,
@@ -16,7 +18,7 @@ import { studyMnemonicMarkdown } from "../core/mnemonic-markdown";
 import { md } from "../core/presentation";
 import { autoBackup, report, store } from "../runtime";
 import { speakTexts } from "../speech";
-import { generate, getConfig } from "./client";
+import { generate, type AIConfig } from "./client";
 import {
   candidateMatch,
   generationInput,
@@ -78,6 +80,7 @@ export async function loadStudyExamples(
   selectedSenseId?: string,
   generateIfEmpty = true,
   scope: "word" | "sense" = "word",
+  resolve = () => getTaskConfig("examples"),
 ) {
   const snapshot = await store.loadWordContent(wordId);
   if (snapshot.libraryId !== libraryId) throw Error("The library changed.");
@@ -94,7 +97,7 @@ export async function loadStudyExamples(
     )
   )
     return word;
-  const config = await getConfig();
+  const config = await resolve();
   signal.throwIfAborted();
   const result = await generate(
     config,
@@ -162,9 +165,9 @@ async function readNote(
   task: NoteTask,
   signal: AbortSignal,
   cacheOnly: boolean,
+  config: AIConfig,
   selectedSenseId?: string,
 ) {
-  const config = await getConfig();
   signal.throwIfAborted();
   const result = await generate(
     config,
@@ -239,6 +242,8 @@ export function StudyWord({
     async (word: Word | undefined) => {
       if (!word) return {};
       const signal = notesAbort.current!.signal;
+      let selected: Promise<AIConfig> | undefined;
+      const resolve = () => (selected ??= getTaskConfig("examples"));
       const result = await localNotes(word, libraryId, selectedSenseId);
       const linked = await studyLinks(store, word, libraryId, signal);
       const line = (pattern: string, zh: string, en: string) =>
@@ -269,6 +274,9 @@ export function StudyWord({
             libraryId,
             signal,
             sense.id,
+            true,
+            "word",
+            resolve,
           );
           if (!signal.aborted)
             setFirstExamples(
@@ -287,7 +295,7 @@ export function StudyWord({
       ) {
         try {
           const response = await generate(
-            await getConfig(),
+            await resolve(),
             "examples",
             generationInput(word.word, word, "examples", sense.id),
             signal,
@@ -318,7 +326,7 @@ export function StudyWord({
         if (task === "collocations" && linked.length < 5) {
           try {
             const response = await generate(
-              await getConfig(),
+              await resolve(),
               task,
               noteInput(word, task, selectedSenseId),
               signal,
@@ -355,6 +363,7 @@ export function StudyWord({
             task,
             signal,
             cacheOnly,
+            await resolve(),
             selectedSenseId,
           );
           if (!signal.aborted && text)
@@ -366,7 +375,7 @@ export function StudyWord({
       if (!signal.aborted) {
         try {
           const response = await generate(
-            await getConfig(),
+            await resolve(),
             "senses",
             generationInput(word.word, word, "senses", sense?.id ?? ""),
             signal,
@@ -535,6 +544,7 @@ export function StudyWord({
           {error && (
             <Action title="Retry" onAction={() => revalidate().catch(report)} />
           )}
+          <ModelAction scope="vocabulary" />
         </ActionPanel>
       }
     />

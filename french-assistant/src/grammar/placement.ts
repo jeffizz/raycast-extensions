@@ -1,5 +1,6 @@
+import { getTaskConfig } from "../ai/model-preferences";
 import { confirmAlert } from "@raycast/api";
-import { generate, getConfig } from "../ai/client";
+import { generate } from "../ai/client";
 import { providers } from "../ai/core";
 import type { GrammarDraft } from "./draft-model";
 import type { Entry, GrammarStore } from "./store";
@@ -11,7 +12,7 @@ export async function suggestPlacement(
   draft: GrammarDraft,
   signal: AbortSignal,
 ) {
-  const config = await getConfig();
+  const config = await getTaskConfig("grammar-placement");
   const categories = await store.placementCategories();
   const categoryIDs = new Map(categories.map((c, i) => [c.id, "c" + i]));
   const sentCategories = categories

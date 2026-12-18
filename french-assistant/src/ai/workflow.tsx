@@ -1,3 +1,12 @@
+import { ModelAction } from "./model-actions";
+import { getScopeConfig } from "./model-preferences";
+import { selectionLabel } from "./model-scopes";
+import {
+  useRetryProvider,
+  aiTitle,
+  useModels,
+  useProvider,
+} from "./use-provider";
 import { ExpressionOptions } from "../components/expressions";
 import {
   expressionEntry,
@@ -30,13 +39,7 @@ import {
   Task,
   parseCandidates,
 } from "./core";
-import {
-  generate,
-  getConfig,
-  getAPIConfig,
-  AIConfig,
-  AIResult,
-} from "./client";
+import { generate, getAPIConfig, AIConfig, AIResult } from "./client";
 import {
   generationInput,
   existingForSense,
@@ -111,6 +114,7 @@ function wordToolMenu({
           onAction={() => onChoose("chat")}
         />
       )}
+      {!current && <ModelAction scope="vocabulary" />}
     </ActionPanel.Submenu>
   );
 }
@@ -214,7 +218,7 @@ export function AIWorkflow({
         : task === "collocations"
           ? await expressionLibrary()
           : await store.load(false),
-    config: await getConfig(),
+
     clipboard:
       initialSpelling ??
       (word || group || !prefillFromClipboard
@@ -276,7 +280,7 @@ function GenerateForm({
   onSaved?: () => Promise<void>;
   data: {
     lib: Awaited<ReturnType<typeof store.load>>;
-    config: Awaited<ReturnType<typeof getConfig>>;
+
     clipboard: string;
   };
 }) {
@@ -290,6 +294,8 @@ function GenerateForm({
   const controller = useRef<AbortController | undefined>(undefined);
   const requestLock = useRef(false);
   useEffect(() => () => controller.current?.abort(), []);
+  const display = useModels()?.vocabulary;
+  const apiProvider = display?.selection?.connection;
   const direct =
     !!word &&
     !group &&
@@ -301,7 +307,6 @@ function GenerateForm({
     values: { spelling: string; sense: string; members: string[] },
     override?: AIConfig,
   ) => {
-    const config = override ?? data.config;
     if (busy || requestLock.current) return;
     requestLock.current = true;
     setFailure(undefined);
@@ -360,6 +365,7 @@ function GenerateForm({
           return;
         }
       }
+      const config = override ?? (await getScopeConfig("vocabulary"));
       const input = group
         ? comparisonInput(data.lib.words, values.members ?? [])
         : generationInput(spelling, word, task, values.sense);
@@ -405,8 +411,8 @@ function GenerateForm({
             config.connection === "codex" ? "codex-cli" : config.provider
           }
           model={config.model}
-          regenerate={async (signal) =>
-            generate(config, task, input, signal, true)
+          regenerate={async (signal, connection) =>
+            generate(connection, task, input, signal, true)
           }
         />
       );
@@ -449,10 +455,11 @@ function GenerateForm({
       active = false;
     };
   }, []);
+  const retryProvider = useRetryProvider(!!failure && apiProvider === "codex");
   const retryAPI =
-    failure && data.config.connection === "codex" ? (
+    failure && apiProvider === "codex" ? (
       <Action
-        title="Retry with API"
+        title={aiTitle("Retry with API", retryProvider.data)}
         onAction={async () => {
           if (busy || requestLock.current) return;
           try {
@@ -465,7 +472,7 @@ function GenerateForm({
                   providers[api.provider] +
                   " / " +
                   api.model.replace(/\s+/g, " ").slice(0, 48) +
-                  ". API charges may apply. The default connection remains Codex CLI.",
+                  ". API charges may apply. This does not change your model settings.",
               }))
             )
               return;
@@ -484,13 +491,17 @@ function GenerateForm({
         navigationTitle="AI Vocabulary"
         actions={
           <ActionPanel>
-            <Action title="Retry Generation" onAction={() => run(defaults)} />
+            <Action
+              title={aiTitle("Retry Generation", apiProvider)}
+              onAction={() => run(defaults)}
+            />
             {retryAPI}
             <Action
               title="Cancel Request"
               onAction={() => controller.current?.abort()}
             />
             {switchActions?.(initialSenseId || undefined)}
+            <ModelAction scope="vocabulary" />
           </ActionPanel>
         }
       >
@@ -511,7 +522,7 @@ function GenerateForm({
       actions={
         <ActionPanel>
           <Action.SubmitForm
-            title="Generate Candidates"
+            title={aiTitle("Generate Candidates", apiProvider)}
             onSubmit={handleSubmit}
           />
           {retryAPI}
@@ -520,17 +531,15 @@ function GenerateForm({
             onAction={() => controller.current?.abort()}
           />
           {switchActions?.(formValues.sense || undefined)}
+          <ModelAction scope="vocabulary" />
         </ActionPanel>
       }
     >
       <Form.Description
         text={
-          "Provider: " +
-          (data.config.connection === "codex"
-            ? "Codex CLI (ChatGPT login)"
-            : providers[data.config.provider]) +
-          " · Model: " +
-          data.config.model +
+          (display?.selection
+            ? selectionLabel(display.selection)
+            : "Choose AI Model") +
           ". Generate Candidates sends the displayed word and selected meanings and may incur charges. Only task-relevant existing content is included for comparison; no learning history or general notes are sent. Clipboard screening cannot identify every secret."
         }
       />
@@ -581,8 +590,8 @@ function CandidateReview({
   onSaved,
   regenerate,
   senseId,
-  provider,
-  model,
+  provider: initialProvider,
+  model: initialModel,
   direct = false,
   switchAction,
   onChangeOptions,
@@ -597,13 +606,18 @@ function CandidateReview({
   libraryId: string;
   collections: { id: string; name: string }[];
   onSaved?: () => Promise<void>;
-  regenerate: (signal: AbortSignal) => Promise<AIResult>;
+  regenerate: (signal: AbortSignal, config: AIConfig) => Promise<AIResult>;
   senseId?: string;
-  provider: string;
+  provider: keyof typeof providers | "codex-cli";
   model: string;
   direct?: boolean;
 }) {
   const { pop, push } = useNavigation();
+  const [{ provider, model }, setSource] = useState({
+    provider: initialProvider,
+    model: initialModel,
+  });
+  const nextProvider = useProvider("vocabulary");
   const regeneration = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => regeneration.current?.abort(), []);
   const {
@@ -862,30 +876,37 @@ function CandidateReview({
           onAction={() => setAppend((v) => !v)}
         />
       )}
+      <ModelAction scope="vocabulary" />
       <Action
-        title={
-          provider === "codex-cli"
-            ? "Regenerate (Uses Codex Quota)"
-            : "Regenerate (Uses API Credits)"
-        }
+        title={aiTitle("Regenerate", nextProvider)}
         onAction={async () => {
-          if (
-            busy ||
-            !(await confirmAlert({
-              title: "Request new candidates?",
-              message:
-                provider === "codex-cli"
-                  ? "This starts another Codex task and uses subscription quota."
-                  : "This makes another paid API request.",
-            }))
-          )
-            return;
+          if (busy) return;
           setBusy(true);
           try {
+            const config = await getScopeConfig("vocabulary");
+            if (
+              !(await confirmAlert({
+                title: "Request new candidates?",
+                message:
+                  config.connection === "codex"
+                    ? "This starts another Codex task and uses subscription quota."
+                    : "This makes another paid API request to " +
+                      providers[config.provider] +
+                      " / " +
+                      config.model +
+                      ".",
+              }))
+            )
+              return;
             regeneration.current = new AbortController();
-            const next = await regenerate(regeneration.current.signal);
+            const next = await regenerate(regeneration.current.signal, config);
             if (task === "collocations" && !word && next.items.length !== 1)
               throw Error("Expected a single expression.");
+            setSource({
+              provider:
+                config.connection === "codex" ? "codex-cli" : config.provider,
+              model: config.model,
+            });
             setCurrentResult(next);
             setItems(reviewItems(next.items));
             setSelected([]);

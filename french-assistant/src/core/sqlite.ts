@@ -1101,48 +1101,6 @@ export class Store {
       COMMIT;`,
     );
   }
-  async removeLegacyCollocations(
-    libraryId: string,
-    revision: number,
-    expected: number,
-  ) {
-    await this.init();
-    const snapshot = join(
-      this.root,
-      "backups",
-      `before-expressions-${uid()}.sqlite`,
-    );
-    await mkdir(join(this.root, "backups"), { recursive: true, mode: 0o700 });
-    await sqlite(this.path, `VACUUM INTO ${sql(snapshot)};`);
-    await chmod(snapshot, 0o600);
-    if (
-      JSON.parse(await sqlite(snapshot, "PRAGMA quick_check;", true))[0]
-        ?.quick_check !== "ok"
-    )
-      throw Error("Safety snapshot failed verification.");
-    // A snapshot is usable only for the exact library revision reviewed by the caller.
-    const guard = `(SELECT count(*) FROM meta WHERE key='header' AND value ->> '$.libraryId'=${sql(libraryId)} AND value ->> '$.revision'=${Number(revision)})=1
-      AND (SELECT coalesce(sum(json_array_length(data,'$.collocationEntries')),0) FROM words)=${Number(expected)}
-      AND NOT EXISTS(SELECT 1 FROM words WHERE length(trim(coalesce(data ->> '$.collocations','')))>0 OR json_type(data,'$.collocationEntries') NOT IN ('array','null'))`;
-    if (
-      JSON.parse(await sqlite(snapshot, `SELECT (${guard}) AS ok`, true))[0]
-        ?.ok !== 1
-    )
-      throw Error("Unexpected legacy records or revision.");
-    const at = sql(now());
-    await sqlite(
-      this.path,
-      `BEGIN IMMEDIATE;
-      CREATE TEMP TABLE cleanup_guard(ok INTEGER NOT NULL CHECK(ok=1));
-      INSERT INTO cleanup_guard VALUES(${guard});
-      UPDATE words SET data=json_set(json_remove(data,'$.collocationEntries','$.collocations'),'$.updatedAt',${at}),updated_at=${at}
-        WHERE json_type(data,'$.collocationEntries') IS NOT NULL OR json_type(data,'$.collocations') IS NOT NULL;
-      UPDATE meta SET value=json_set(value,'$.revision',json_extract(value,'$.revision')+1) WHERE key='header';
-      DROP TABLE IF EXISTS collocation_word_views;
-      COMMIT;`,
-    );
-    return snapshot;
-  }
   async backupLocal(label = "manual") {
     const lib = await this.load();
     const dir = join(this.root, "backups");

@@ -1,3 +1,4 @@
+import { getTaskConfig } from "./model-preferences";
 import {
   confirmAlert,
   environment,
@@ -5,7 +6,7 @@ import {
   showToast,
   Toast,
 } from "@raycast/api";
-import { generate, getConfig, type AIConfig } from "./client";
+import { generate, type AIConfig } from "./client";
 import { providers } from "./core";
 import { inspectReadingInput } from "./reading-analysis";
 import { preferences, webdavConfig } from "../runtime";
@@ -28,7 +29,7 @@ export async function requestReadingAnalysis(
 ) {
   const input = inspectReadingInput(text);
   if (!input.sentences) throw Error(input.error);
-  const config = override ?? (await getConfig());
+  const config = override ?? (await getTaskConfig("reading"));
   const provider =
     config.connection === "codex" ? "Codex CLI" : providers[config.provider];
   if (

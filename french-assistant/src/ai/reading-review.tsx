@@ -1,7 +1,9 @@
+import { ModelMenu } from "./model-actions";
+import { useProvider } from "./use-provider";
 import { ExpressionOptions } from "../components/expressions";
 import { expressionEntry } from "../core/expressions";
-import { providers } from "./core";
-import { GenerateReadingGrammar, readingModel } from "../grammar-library";
+import { aiTitle } from "./core";
+import { GenerateReadingGrammar } from "../grammar-library";
 import {
   Action,
   ActionPanel,
@@ -16,8 +18,8 @@ import {
 } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
 import { useEffect, useRef, useState } from "react";
-import { getConfig, type AIConfig } from "./client";
-import { ReanalysisModelPicker } from "./reanalysis-model-picker";
+import { type AIConfig } from "./client";
+import { TaskModelPicker } from "./reanalysis-model-picker";
 import { VocabularyList } from "../browse";
 import { md } from "../core/presentation";
 import { autoBackup, report, store } from "../runtime";
@@ -50,6 +52,7 @@ import {
   lookupReadingWords,
   READING_WORD_BYTES,
   readingWordStatus,
+  readingExpressionStatus,
   sameReadingSense,
   saveReadingVocabulary,
   type ReadingWord,
@@ -57,11 +60,41 @@ import {
   type ReadingExample,
 } from "./reading-lexicon";
 
+export function readingExpressionIcon(status: string) {
+  if (status === "New Expression") return Icon.PlusCircle;
+  if (status === "Saved Expression") return Icon.Checkmark;
+  if (status === "Possible Overlap" || status === "Existing Word")
+    return Icon.ExclamationMark;
+  return Icon.Info;
+}
+export function readingExpressionAction(status: string) {
+  if (status === "New Expression") return "Save Expression";
+  return status === "Possible Overlap"
+    ? "Review Possible Overlap"
+    : "Review Existing Entry";
+}
+export function expressionMatchDetail(
+  pattern: string,
+  data?: Awaited<ReturnType<typeof lookupReadingWords>>,
+) {
+  const matches = data?.byPattern.get(pattern);
+  if (!matches?.length || !data) return "";
+  return (
+    "**" +
+    readingExpressionStatus(pattern, data) +
+    "** · " +
+    matches
+      .slice(0, 3)
+      .map((m) => md(m.word) + (m.archived ? " (Archived)" : ""))
+      .join(" · ")
+  );
+}
+
 export function canReviewReadingItem(
   item: Item,
   data: Awaited<ReturnType<typeof lookupReadingWords>>,
 ) {
-  if (item.kind === "expression") return true;
+  if (item.kind === "expression") return data.byPattern.has(item.value.pattern);
   const matches = data.byHeadword.get(item.value.headword) ?? [];
   return (
     matches.some((match) => !match.archived && !match.expression) ||
@@ -97,6 +130,7 @@ export function openReadingSave(
       return push(
         <ExpressionOptions
           drafts={[draft]}
+          existing={data.byPattern.get(item.value.pattern)?.map((m) => m.word)}
           libraryId={data.libraryId}
           refresh={onSaved}
         />,
@@ -397,14 +431,14 @@ export function ReadingResults({
   onChanged?: () => void;
   onBackToPractice?: () => void;
 }) {
-  const { pop, push } = useNavigation();
-  const choosingModel = useRef(false);
+  const { pop } = useNavigation();
+
   const deleting = useRef(false);
   const [record, setRecord] = useState(initialRecord);
   const [reanalysing, setReanalysing] = useState(false);
   const request = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => request.current?.abort(), []);
-  const reanalyse = async (config: AIConfig) => {
+  const reanalyse = async (config?: AIConfig) => {
     if (request.current || deleting.current) return;
     const controller = new AbortController();
     request.current = controller;
@@ -429,23 +463,6 @@ export function ReadingResults({
     } finally {
       request.current = undefined;
       setReanalysing(false);
-    }
-  };
-  const chooseReanalysisModel = async () => {
-    if (choosingModel.current || request.current || deleting.current) return;
-    choosingModel.current = true;
-    try {
-      const config = await getConfig();
-      push(
-        <ReanalysisModelPicker
-          active={config}
-          onChoose={(choice) => void reanalyse(choice)}
-        />,
-      );
-    } catch (error) {
-      await report(error);
-    } finally {
-      choosingModel.current = false;
     }
   };
   const deleteAnalysis = async () => {
@@ -479,7 +496,7 @@ export function ReadingResults({
       key={record.revision ?? (record.id || record.at)}
       record={record}
       reanalysing={reanalysing}
-      onReanalyse={chooseReanalysisModel}
+      onReanalyse={reanalyse}
       onDelete={deleteAnalysis}
       onCancel={() => request.current?.abort()}
       onBackToPractice={onBackToPractice}
@@ -497,7 +514,7 @@ function ReadingResultView({
 }: {
   record: ReadingRecord;
   reanalysing: boolean;
-  onReanalyse: () => Promise<void>;
+  onReanalyse: (config?: AIConfig) => Promise<void>;
   onCancel: () => void;
   onDelete: () => Promise<void>;
   onBackToPractice?: () => void;
@@ -543,27 +560,27 @@ function ReadingResultView({
       openingChat.current = false;
     }
   };
-  const heads = [
-    ...analysis.vocabulary.map((item) => item.headword),
-    ...analysis.expressions.map((item) => item.pattern),
-  ];
+  const heads = analysis.vocabulary.map((item) => item.headword);
+  const patterns = analysis.expressions.map((item) => item.pattern);
   const abortable = useRef<AbortController>(null);
   const { data, isLoading, revalidate } = usePromise(
-    (keys: string[]) =>
-      lookupReadingWords(store, keys, abortable.current?.signal),
-    [heads],
+    (keys: string[], expressions: string[]) =>
+      lookupReadingWords(store, keys, abortable.current?.signal, expressions),
+    [heads, patterns],
     { abortable },
   );
 
   const savingExpression = useRef(false);
   const saveAction = (item: Item) => {
     if (!data || !canReviewReadingItem(item, data)) return undefined;
+    const status =
+      item.kind === "expression"
+        ? readingExpressionStatus(item.value.pattern, data)
+        : undefined;
     return (
       <Action
-        title={
-          item.kind === "vocabulary" ? "Review Vocabulary" : "Save Expression"
-        }
-        icon={Icon.PlusCircle}
+        title={status ? readingExpressionAction(status) : "Review Vocabulary"}
+        icon={status ? readingExpressionIcon(status) : Icon.PlusCircle}
         onAction={async () => {
           if (savingExpression.current) return;
           savingExpression.current = true;
@@ -578,13 +595,33 @@ function ReadingResultView({
       />
     );
   };
+  const provider = useProvider("reading");
   const analysisActions = (
     <>
       <Action
-        title={reanalysing ? "Cancel Reanalysis" : "Reanalyze Original Text"}
+        title={
+          reanalysing
+            ? "Cancel Reanalysis"
+            : aiTitle("Reanalyze Original Text", provider)
+        }
         icon={Icon.ArrowClockwise}
-        onAction={reanalysing ? onCancel : onReanalyse}
+        onAction={reanalysing ? onCancel : () => onReanalyse()}
       />
+      {!reanalysing && (
+        <Action.Push
+          title="Reanalyze with Another Model…"
+          target={
+            <TaskModelPicker
+              target="reading"
+              once
+              onChoose={async (config) => {
+                void onReanalyse(config);
+              }}
+            />
+          }
+        />
+      )}
+      <ModelMenu items={["reading", "related"]} />
       <Action.Push
         title="Browse Vocabulary"
         icon={Icon.Book}
@@ -732,9 +769,6 @@ function ReadingResultView({
       {analysis.expressions.length > 0 && (
         <List.Section title="Expressions">
           {analysis.expressions.map((item, index) => {
-            const active = data?.byHeadword
-              .get(item.pattern)
-              ?.some((word) => !word.archived);
             const source = readingSourcePair(record.text, analysis, item);
             const original = source.french;
             const highlighted = readingQuoteMatch(original, item.quote);
@@ -745,14 +779,18 @@ function ReadingResultView({
                 "**" +
                 md(original.slice(highlighted.index + highlighted[0].length))
               : md(original);
-            const status = active ? "Review Existing Entry" : "Save Expression";
+            const status = data
+              ? readingExpressionStatus(item.pattern, data)
+              : isLoading
+                ? "Checking Local Matches"
+                : "Local Status Unavailable";
             return (
               <List.Item
                 key={index}
                 title={item.pattern}
                 accessories={[
                   {
-                    icon: active ? Icon.Checkmark : Icon.PlusCircle,
+                    icon: readingExpressionIcon(status),
                     tooltip: status,
                   },
                 ]}
@@ -761,6 +799,7 @@ function ReadingResultView({
                     markdown={[
                       readingDescription(item.pattern, item.meaning),
                       item.en ? md(item.en) : "",
+                      expressionMatchDetail(item.pattern, data),
                       item.headword
                         ? "Related Headword · " + md(item.headword)
                         : "",
@@ -812,22 +851,13 @@ export function readingResultMarkdown(record: ReadingRecord) {
     .join("\n\n");
 }
 export function RelatedGrammarAction({ record }: { record: ReadingRecord }) {
-  const { data: model, revalidate } = usePromise(readingModel);
-  const provider =
-    model?.connection === "codex"
-      ? "Codex CLI"
-      : model && providers[model.connection];
+  const provider = useProvider("related");
   return (
     <Action.Push
-      title={
-        provider
-          ? `Explore Related Grammar (${provider})`
-          : "Explore Related Grammar"
-      }
+      title={aiTitle("Explore Related Grammar", provider)}
       icon={Icon.Stars}
       target={
         <GenerateReadingGrammar
-          onModelChange={() => void revalidate()}
           text={record.text}
           recordId={record.id}
           temporary={record.temporary}

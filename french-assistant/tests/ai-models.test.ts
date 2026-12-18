@@ -1,3 +1,4 @@
+import { aiTitle } from "../src/ai/core";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -46,4 +47,14 @@ test("AI settings use a model picker instead of manual model IDs", () => {
   assert.ok(settings.includes('title="Choose Model"'));
   assert.ok(!settings.includes('<Form.TextField title="Model ID"'));
   assert.ok(settings.includes("<ModelPicker"));
+});
+
+test("action labels distinguish saved providers, Codex CLI and unselected models", () => {
+  assert.equal(aiTitle("Generate", "gemini"), "Generate (Gemini)");
+  assert.equal(aiTitle("Regenerate", "openai"), "Regenerate (OpenAI)");
+  assert.equal(aiTitle("Regenerate", "codex-cli"), "Regenerate (Codex CLI)");
+  assert.equal(aiTitle("Generate", "codex"), "Generate (Codex CLI)");
+  assert.equal(aiTitle("Generate", "openrouter"), "Generate (OpenRouter)");
+  assert.equal(aiTitle("Generate", "deepseek"), "Generate (DeepSeek)");
+  assert.equal(aiTitle("Choose Model"), "Choose Model");
 });
