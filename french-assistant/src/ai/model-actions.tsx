@@ -25,7 +25,7 @@ import { getConfig, getAPIConfig, savedProviders } from "./client";
 import { usePromise } from "@raycast/utils";
 import { useRef } from "react";
 import { cachedModels, refreshIfStale, newSuggestions } from "./models";
-import { guidance, guidePick } from "./model-catalog";
+import { guidance } from "./model-catalog";
 import { providers, type Provider } from "./core";
 import { md } from "../core/presentation";
 import {
@@ -183,67 +183,7 @@ function ModelRow({ scope, updates }: { scope: Target; updates?: string[] }) {
     />
   );
 }
-export function SelectionGuide() {
-  const models = useModels();
-  const { data, error, isLoading } = usePromise(async () => {
-    const configs = await savedProviders();
-    const api = await getAPIConfig().catch(() => undefined);
-    if (api && !configs[api.provider]) configs[api.provider] = api;
-    const ids = (Object.keys(providers) as Provider[]).filter(
-      (id) => configs[id]?.key,
-    );
-    const picks = new Map<Provider, string[]>();
-    for (const id of ids) {
-      const catalog = await cachedModels(id);
-      picks.set(
-        id,
-        scopeIds.map((scope) => guidePick(catalog, scope, id)),
-      );
-    }
-    return picks;
-  });
-  const table = [
-    "| Learning task | Profile | Suggested API model |",
-    "| --- | --- | --- |",
-    ...scopeIds.map((id, i) => {
-      const active = models?.[id]?.selection?.connection;
-      const options = [...(data ?? [])].sort(
-        ([a], [b]) => Number(b === active) - Number(a === active),
-      );
-      const match = options.find(([, picks]) => picks[i]);
-      return (
-        "| " +
-        (i + 1) +
-        ". " +
-        scopeName(id) +
-        " | " +
-        guidance[id][0] +
-        " | " +
-        (match ? providers[match[0]] + " · " + md(match[1][i]) : "—") +
-        " |"
-      );
-    }),
-  ].join("\n");
-  return (
-    <Detail
-      navigationTitle="Model Selection Guide"
-      isLoading={isLoading || !models}
-      markdown={[
-        "# Model Selection Guide",
-        table,
-        error
-          ? "Could not read model catalogs."
-          : "Local estimates from saved API catalogs, preferring each task’s current provider. A dash means no matching candidate. Open AI Models to refresh stale catalogs. No settings are changed.",
-        "## Profiles",
-        "**Fast** · Prioritize low latency for short, frequent tasks like picking answer IDs or translating text.",
-        "**Balanced** · Aim for reliable multilingual answers at interactive speed for daily study.",
-        "**Quality** · Favor detailed reasoning and coherent long answers for grammar and difficult passages. Responses may take longer.",
-        "**Vision** · Requires image input. Pair with Quality for complex tables and grammar screenshots.",
-        "Profiles use model family and capability signals. Speed, price and accuracy have not been benchmarked.",
-      ].join("\n\n")}
-    />
-  );
-}
+export { SelectionGuide } from "./selection-guide";
 export function AIModels() {
   const models = useModels();
   const abortable = useRef<AbortController>(null);

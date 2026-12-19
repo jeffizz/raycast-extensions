@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   extractResponseContent,
+  geminiResearchOptions,
   vocabularyRequestOptions,
 } from "../src/ai/response-content";
 test("provider text extraction accepts strings and text blocks but never reasoning", () => {
@@ -124,4 +125,22 @@ test("thinking override is DeepSeek-only and Word Family is inside the AI submen
   assert.doesNotMatch(tool, /push\(/);
   assert.match(tool, /setTool\(\{ tool: next, senseId: nextSense \}\)/);
   assert.equal((tool.match(/key=\{tool\}/g) ?? []).length, 3);
+});
+
+test("Gemini research reserves output room and uses model-specific thinking controls", () => {
+  for (const id of [
+    "gemini-3.5-flash-lite",
+    "models/gemini-4-neon",
+    "gemini-helium",
+  ]) {
+    assert.deepEqual(geminiResearchOptions(id), {
+      maxOutputTokens: 16384,
+      thinkingConfig: { thinkingLevel: "LOW" },
+    });
+  }
+  assert.deepEqual(geminiResearchOptions("gemini-2.5-pro"), {
+    maxOutputTokens: 16384,
+    thinkingConfig: { thinkingBudget: 2048 },
+  });
+  assert.deepEqual(geminiResearchOptions("gemini-2.0-flash"), {});
 });

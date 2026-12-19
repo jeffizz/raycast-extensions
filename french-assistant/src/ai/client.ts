@@ -6,6 +6,7 @@ import { mkdir, writeFile, readdir, stat, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   extractResponseContent,
+  geminiResearchOptions,
   vocabularyRequestOptions,
 } from "./response-content";
 import { generateCodex } from "./codex-cli";
@@ -104,11 +105,13 @@ export async function generate(
     throw Error("API key and model are required.");
   if (
     input.length >
-    (task === "grammar-placement" || task === "grammar-taxonomy"
-      ? 100000
-      : task === "reading" || task === "grammar-revision"
-        ? 26000
-        : 12000)
+    (task === "catalog"
+      ? 48000
+      : task === "grammar-placement" || task === "grammar-taxonomy"
+        ? 100000
+        : task === "reading" || task === "grammar-revision"
+          ? 26000
+          : 12000)
   )
     throw Error(
       "Choose fewer words or senses (input limit: 12,000 characters).",
@@ -126,6 +129,7 @@ export async function generate(
     task === "library-grammar" ||
     task === "topic-grammar";
   const cacheable =
+    task !== "catalog" &&
     !collectionTask &&
     task !== "chat" &&
     task !== "reading-chat" &&
@@ -140,7 +144,8 @@ export async function generate(
     ? 12000
     : quiz
       ? 192
-      : task === "reading" ||
+      : task === "catalog" ||
+          task === "reading" ||
           grammarDraft ||
           task === "grammar-taxonomy" ||
           task === "grammar-revision"
@@ -230,7 +235,10 @@ export async function generate(
   const response = await fetch(urls[config.provider], {
     method: "POST",
     redirect: "error",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
+    signal: AbortSignal.any([
+      signal,
+      AbortSignal.timeout(task === "catalog" ? 120000 : 60000),
+    ]),
     headers: {
       "Content-Type": "application/json",
       ...(gemini
@@ -255,6 +263,9 @@ export async function generate(
             generationConfig: {
               responseMimeType: "application/json",
               maxOutputTokens: tokens,
+              ...(task === "catalog"
+                ? geminiResearchOptions(config.model)
+                : {}),
               ...params,
             },
           }

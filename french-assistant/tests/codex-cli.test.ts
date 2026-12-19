@@ -1,4 +1,5 @@
 import test from "node:test";
+import { taskScopes } from "../src/ai/model-scopes";
 import assert from "node:assert/strict";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -104,5 +105,103 @@ else {let input="";process.stdin.on("data",c=>input+=c);process.stdin.on("end",(
     await assert.rejects(pending, /cancelled/);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("only model research gets live search and it requires completed web search evidence", () => {
+  const args = codexArguments(
+    "/tmp/isolated",
+    undefined,
+    undefined,
+    undefined,
+    "catalog",
+  );
+  assert.ok(args.includes('web_search="live"'));
+  assert.ok(
+    args.some(
+      (a) =>
+        a.startsWith("tools.web_search=") &&
+        a.includes("allowed_domains") &&
+        a.includes("openrouter.ai"),
+    ),
+  );
+  for (const flag of [
+    "permissions.vocabulary.network.enabled=false",
+    "features.shell_tool=false",
+    "features.browser_use=false",
+    "features.multi_agent_v2=false",
+    "features.apps=false",
+    "features.plugins=false",
+    "--ignore-user-config",
+  ])
+    assert.ok(args.includes(flag));
+  const search = JSON.stringify({
+    type: "item.completed",
+    item: { type: "web_search" },
+  });
+  for (const task of Object.keys(taskScopes) as (keyof typeof taskScopes)[]) {
+    const ordinary = codexArguments(
+      "/tmp/isolated",
+      undefined,
+      undefined,
+      undefined,
+      task,
+    );
+    assert.ok(ordinary.includes('web_search="disabled"'));
+    assert.ok(
+      !ordinary.some(
+        (a) => a.includes('"live"') || a.includes("tools.web_search"),
+      ),
+    );
+    assert.throws(() => parseCodexEvents(search, task), /tool operation/);
+  }
+  const events = [
+    {
+      type: "item.completed",
+      item: {
+        type: "agent_message",
+        text: JSON.stringify({ items: [{ task: "vocabulary" }] }),
+      },
+    },
+    { type: "turn.completed" },
+  ]
+    .map((e) => JSON.stringify(e))
+    .join("\n");
+  assert.throws(
+    () => parseCodexEvents(events, "catalog"),
+    /did not complete a web search/,
+  );
+  for (const item of [
+    { type: "web_search", status: "failed" },
+    { type: "web_search", status: "cancelled" },
+  ]) {
+    assert.throws(
+      () =>
+        parseCodexEvents(
+          JSON.stringify({ type: "item.completed", item }) + "\n" + events,
+          "catalog",
+        ),
+      /did not complete a web search/,
+    );
+  }
+  for (const type of [
+    "command_execution",
+    "file_change",
+    "mcp_tool_call",
+    "collab_tool_call",
+    "unknown_tool",
+  ]) {
+    assert.throws(
+      () =>
+        parseCodexEvents(
+          [
+            search,
+            JSON.stringify({ type: "item.started", item: { type } }),
+            events,
+          ].join("\n"),
+          "catalog",
+        ),
+      /tool operation/,
+    );
   }
 });

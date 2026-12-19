@@ -14,7 +14,12 @@ export type UsageTotals = {
 };
 export type UsageLedger = Record<string, Record<string, UsageTotals>>;
 export type UsageCategory =
-  "basic" | "word-chat" | "multiple-choice" | "analysis" | "grammar";
+  | "catalog"
+  | "basic"
+  | "word-chat"
+  | "multiple-choice"
+  | "analysis"
+  | "grammar";
 export type UsageRow = UsageTotals & {
   category: UsageCategory;
   provider: string;
@@ -91,7 +96,7 @@ export async function recordUsage(
   const category: UsageCategory =
     task === "chat"
       ? "word-chat"
-      : task === "multiple-choice"
+      : task === "multiple-choice" || task === "catalog"
         ? task
         : task === "reading" ||
             task === "reading-chat" ||

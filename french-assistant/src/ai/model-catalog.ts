@@ -269,33 +269,3 @@ export function parseModels(provider: Provider, value: unknown): ModelOption[] {
     ).values(),
   ].sort((a, b) => a.id.localeCompare(b.id));
 }
-
-export function guidePick(
-  models: ModelOption[],
-  scope: Target,
-  provider: Provider,
-) {
-  let best: ModelOption | undefined;
-  let rank = Infinity;
-  for (const model of models) {
-    if (
-      provider === "deepseek" &&
-      (scope === "ocr" || scope === "images") &&
-      model.id !== "deepseek-flash"
-    )
-      continue;
-    const info = modelAssessment(model, scope);
-    if (!info.recommended) continue;
-    if (
-      !best ||
-      info.rank < rank ||
-      (info.rank === rank &&
-        ((model.created ?? 0) - (best.created ?? 0) ||
-          model.id.localeCompare(best.id, "en", { numeric: true })) > 0)
-    ) {
-      best = model;
-      rank = info.rank;
-    }
-  }
-  return best?.id ?? "";
-}

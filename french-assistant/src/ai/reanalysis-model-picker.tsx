@@ -38,11 +38,13 @@ export function TaskModelPicker({
   onChoose,
   reset,
   once = false,
+  research,
 }: {
   target: Target;
   onChoose: (config: AIConfig) => Promise<void>;
   reset?: () => Promise<void>;
   once?: boolean;
+  research?: { selection?: Selection };
 }) {
   const { pop } = useNavigation();
   const [selected, select] = useState<Connection>();
@@ -82,13 +84,17 @@ export function TaskModelPicker({
         />
       </List>
     );
-  const { initial } = data;
+  const initial = research?.selection ?? data.initial;
   const options = pickerConnections(
     data.configs,
     selected ?? initial?.connection,
   );
   const provider = options[0];
-  const title = once ? "Reanalyze Once" : scopeName(target);
+  const title = research
+    ? "Model Research"
+    : once
+      ? "Reanalyze Once"
+      : scopeName(target);
   const vision = target === "ocr" || target === "images";
   const name = provider === "codex" ? "Codex CLI" : providers[provider];
   const nav = `${title} · ${name}`;

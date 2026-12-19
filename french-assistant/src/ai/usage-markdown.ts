@@ -66,6 +66,7 @@ const categories = [
   ["multiple-choice", "Multiple Choice"],
   ["analysis", "Analysis"],
   ["grammar", "Grammar"],
+  ["catalog", "Model Research"],
 ] as const;
 
 const empty = (): UsageTotals => ({

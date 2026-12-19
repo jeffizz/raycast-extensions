@@ -88,3 +88,13 @@ export function vocabularyRequestOptions(provider: Provider) {
     ? { thinking: { type: "disabled" as const } }
     : {};
 }
+
+// Only the guide compares a large catalog and needs eight structured results.
+export function geminiResearchOptions(model: string) {
+  const id = model.replace(/^models\//, "");
+  if (/^gemini-2\.5(?:-|$)/.test(id))
+    return { maxOutputTokens: 16384, thinkingConfig: { thinkingBudget: 2048 } };
+  if (/^gemini-(?:[34](?:[.-]|$)|helium(?:-|$))/.test(id))
+    return { maxOutputTokens: 16384, thinkingConfig: { thinkingLevel: "LOW" } };
+  return {};
+}

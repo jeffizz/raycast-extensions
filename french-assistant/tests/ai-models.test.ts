@@ -134,17 +134,3 @@ test("shortlists use capability metadata, task, recency and deduplication", () =
     [vision],
   );
 });
-
-test("guide picks the best available profile and requires vision evidence", async () => {
-  const { guidePick } = await import("../src/ai/model-catalog");
-  const list = [
-    "gpt-4.1-mini",
-    "gpt-4.1",
-    "gpt-5-pro",
-    "gpt-5-pro-preview",
-  ].map((id) => ({ id, name: id }));
-  assert.equal(guidePick(list, "choices", "openai"), "gpt-4.1-mini");
-  assert.equal(guidePick(list, "grammar", "openai"), "gpt-5-pro");
-  assert.equal(guidePick(list, "reading", "openai"), "gpt-4.1");
-  assert.equal(guidePick(list.slice(2), "images", "openai"), "");
-});
