@@ -57,6 +57,7 @@ export type Word = {
   mnemonic?: string;
   entryType?: "word" | "expression";
   relatedHeadword?: string;
+  sourceHeadword?: string;
   examples: Example[];
   tags: string[];
   familiarity: Familiarity;
@@ -406,10 +407,13 @@ export function validateLibrary(value: unknown): asserts value is Library {
     if (
       (w.entryType !== undefined &&
         !["word", "expression"].includes(w.entryType)) ||
-      (w.relatedHeadword !== undefined &&
-        (w.entryType !== "expression" ||
-          typeof w.relatedHeadword !== "string" ||
-          !validHeadword(w.relatedHeadword)))
+      [w.relatedHeadword, w.sourceHeadword].some(
+        (head) =>
+          head !== undefined &&
+          (w.entryType !== "expression" ||
+            typeof head !== "string" ||
+            !validHeadword(head)),
+      )
     )
       throw Error("Invalid expression metadata.");
     if (w.familyLinks !== undefined) {

@@ -1,7 +1,7 @@
 import { containsReadingCredential } from "./reading-analysis";
 import { imageParameters, type ImageSettings } from "../grammar/image-settings";
 import { LocalStorage, environment } from "@raycast/api";
-import { createHash } from "node:crypto";
+
 import { mkdir, writeFile, readdir, stat, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -9,8 +9,8 @@ import {
   vocabularyRequestOptions,
 } from "./response-content";
 import { generateCodex } from "./codex-cli";
-import { recordUsage } from "./usage";
-import { readRecentCache } from "./cache-access";
+import { recordUsage, rememberSuccess } from "./usage";
+import { readRecentCache, cachePolicy, generationKey } from "./cache-access";
 import { AIRequestError, providerErrorDetail } from "./provider-error";
 import {
   Candidate,
@@ -119,7 +119,7 @@ export async function generate(
     task === "collection-image" || task === "collection-text";
   if (collectionTask && containsReadingCredential(input))
     throw Error("Remove possible credentials before sending.");
-  const independent = task === "examples" || task === "collocations";
+
   const quiz = task === "multiple-choice";
   const grammarDraft =
     task === "reading-grammar" ||
@@ -140,11 +140,12 @@ export async function generate(
     ? 12000
     : quiz
       ? 192
-      : task === "reading"
-        ? 6000
-        : grammarDraft || task === "grammar-taxonomy"
-          ? 8000
-          : 3000;
+      : task === "reading" ||
+          grammarDraft ||
+          task === "grammar-taxonomy" ||
+          task === "grammar-revision"
+        ? 8000
+        : 3000;
   const params =
     grammarDraft && grammarSettings
       ? imageParameters(config, grammarSettings)
@@ -154,41 +155,10 @@ export async function generate(
     model: string,
     raw?: Record<string, unknown>,
   ) => recordUsage(provider, model, raw, task);
-  const studyCache =
-    independent ||
-    task === "family" ||
-    task === "mnemonic" ||
-    task === "senses";
-  const dir = join(
-    environment.supportPath,
-    studyCache ? `ai-${task}-cache` : "ai-cache",
-  );
-  const legacyDir = independent ? "ai-usage-cache" : "ai-cache";
-  const retentionDays = studyCache ? 90 : 7;
-  const maxEntries = studyCache ? 400 : 30;
-  const hash = createHash("sha256")
-    .update(
-      JSON.stringify([
-        task === "collocations"
-          ? 16
-          : task === "mnemonic"
-            ? 13
-            : task === "senses" || task === "family" || task === "comparison"
-              ? 11
-              : independent
-                ? 12
-                : 6,
-        config.connection ?? "api",
-        config.cliPath ?? "",
-        config.provider,
-        config.model,
-        task,
-        input,
-        // Preserve the cache keys for requests that did not use source search.
-        false,
-      ]),
-    )
-    .digest("hex");
+  const policy = cachePolicy(task);
+  const dir = join(environment.supportPath, policy.dir);
+  const { days: retentionDays, limit: maxEntries } = policy;
+  const hash = generationKey(task, instruction(task), config, input);
   const path = join(dir, hash + ".json");
   if (cacheable) await mkdir(dir, { recursive: true, mode: 0o700 });
   if (cacheable && !force) {
@@ -196,23 +166,17 @@ export async function generate(
     const maxIdleMs = retentionDays * 86400000;
     const cached = await readRecentCache<CacheEntry>(path, maxIdleMs);
     if (cached?.result) return { ...cached.result, cached: true };
-    if (studyCache) {
-      const legacy = await readRecentCache<CacheEntry>(
-        join(environment.supportPath, legacyDir, hash + ".json"),
+    if (task === "examples") {
+      const old = await readRecentCache<CacheEntry>(
+        join(environment.supportPath, "ai-usage-cache", hash + ".json"),
         maxIdleMs,
         false,
       );
-      if (legacy?.result) {
-        try {
-          await writeFile(path, JSON.stringify(legacy), {
-            mode: 0o600,
-            flag: "wx",
-          });
-          await pruneCache(dir, retentionDays, maxEntries);
-        } catch {
-          // Migration is best effort; the legacy hit is still usable.
-        }
-        return { ...legacy.result, cached: true };
+      if (old?.result) {
+        await writeFile(path, JSON.stringify(old), { mode: 0o600, flag: "wx" })
+          .then(() => pruneCache(dir, retentionDays, maxEntries))
+          .catch(() => {});
+        return { ...old.result, cached: true };
       }
     }
   }
@@ -242,6 +206,7 @@ export async function generate(
       generatedAt: new Date().toISOString(),
     };
     signal.throwIfAborted();
+    await rememberSuccess(task, "codex-cli", config.model).catch(() => {});
     if (!cacheable) return result;
     await writeFile(path, JSON.stringify({ at: Date.now(), result }), {
       mode: 0o600,
@@ -372,6 +337,7 @@ export async function generate(
     ),
   };
   signal.throwIfAborted();
+  await rememberSuccess(task, config.provider, config.model).catch(() => {});
   if (!cacheable) return result;
   await writeFile(path, JSON.stringify({ at: Date.now(), result }), {
     mode: 0o600,

@@ -303,7 +303,7 @@ export function Senses({ wordId }: { wordId: string }) {
             .join(" · ")}
           detail={
             <List.Item.Detail
-              markdown={`**IPA:** ${escapeMD(s.ipa)}\n\n${translations(s, preferences().languageMode)}\n\n**Gender:** ${genderLabel(s.gender)}\n\n**Source:** ${s.source ? (s.source.kind === "ai" ? "AI" : "Import") : "Unknown"}\n\n**Gender Source:** ${escapeMD(s.genderSource)}\n\n**Onset:** ${s.onset}`}
+              markdown={`${s.ipa ? "**IPA:** " + escapeMD(s.ipa) + "\n\n" : ""}${translations(s, preferences().languageMode)}\n\n**Gender:** ${genderLabel(s.gender)}\n\n**Source:** ${s.source ? (s.source.kind === "ai" ? "AI" : "Import") : "Unknown"}\n\n**Gender Source:** ${escapeMD(s.genderSource)}\n\n**Onset:** ${s.onset}`}
             />
           }
           actions={

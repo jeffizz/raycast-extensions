@@ -1,3 +1,4 @@
+import { cachePolicy } from "../src/ai/cache-access";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -118,10 +119,25 @@ test("family cache capacity and shared rendering remain wired correctly", () => 
     client = read("ai/client.ts");
   assert.ok(family.includes("if (active) void run()"));
   assert.ok(!family.includes("setResult(undefined)"));
-  assert.ok(client.includes("studyCache ? 90 : 7"));
-  assert.ok(client.includes("`ai-${task}-cache`"));
+  assert.ok(client.includes("cachePolicy(task)"));
   assert.ok(client.includes('"ai-usage-cache"'));
-  assert.ok(client.includes("studyCache ? 400 : 30"));
+  for (const task of [
+    "family",
+    "senses",
+    "collocations",
+    "mnemonic",
+    "examples",
+  ])
+    assert.deepEqual(cachePolicy(task), {
+      dir: "ai-" + task + "-cache",
+      days: 90,
+      limit: 400,
+    });
+  assert.deepEqual(cachePolicy("comparison"), {
+    dir: "ai-cache",
+    days: 7,
+    limit: 30,
+  });
   for (const path of ["browse.tsx", "practice.tsx"]) {
     const source = read(path);
     assert.ok(source.includes("...contentAccessories("));

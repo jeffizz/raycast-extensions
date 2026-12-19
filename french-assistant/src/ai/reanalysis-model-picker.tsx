@@ -4,15 +4,19 @@ import {
   Form,
   Icon,
   List,
-  LocalStorage,
   useNavigation,
 } from "@raycast/api";
 import { useForm, usePromise } from "@raycast/utils";
-import { useRef, useState } from "react";
+import { useRef, useState, useEffect } from "react";
 import type { AIConfig } from "./client";
 import { aiTitle, providers, type Provider } from "./core";
 import { ModelPicker } from "./model-picker";
-import { fetchModels, modelCacheKey, type ModelOption } from "./models";
+import {
+  fetchModels,
+  cachedModels,
+  refreshIfStale,
+  type ModelOption,
+} from "./models";
 
 import { DEEPSEEK_VISION_MODEL } from "../grammar/draft-model";
 
@@ -227,6 +231,7 @@ export function TaskModelPicker({
   return (
     <Catalog
       key={provider}
+      target={target}
       config={config}
       vision={vision}
       initial={initial}
@@ -239,6 +244,7 @@ export function TaskModelPicker({
   );
 }
 function Catalog({
+  target,
   config,
   vision,
   initial,
@@ -249,6 +255,7 @@ function Catalog({
   choose,
 }: {
   config: AIConfig;
+  target: Target;
   vision: boolean;
   initial?: Selection;
   title: string;
@@ -257,26 +264,36 @@ function Catalog({
   defaults: React.ReactNode;
   choose: (config: AIConfig) => Promise<void>;
 }) {
-  const abortable = useRef<AbortController>(null);
   const [refresh, setRefresh] = useState(0);
-  const { data, isLoading, error } = usePromise(
-    async (refresh: number) => {
-      if (vision && config.provider === "deepseek")
-        return [{ id: DEEPSEEK_VISION_MODEL, name: "DeepSeek Flash" }];
-      const signal = abortable.current?.signal ?? AbortSignal.timeout(30_000);
-      if (refresh === 0) {
-        const raw = await LocalStorage.getItem<string>(
-          modelCacheKey(config.provider),
-        );
-        const cached = JSON.parse(raw ?? "[]") as ModelOption[];
-        if (cached.length) return cached;
+  const [models, setModels] = useState<ModelOption[]>([]);
+  const [isLoading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    const job = new AbortController();
+    async function load() {
+      setLoading(true);
+      setError(false);
+      if (vision && config.provider === "deepseek") {
+        setModels([{ id: DEEPSEEK_VISION_MODEL, name: "DeepSeek Flash" }]);
+        return;
       }
-      return fetchModels(config.provider, config.key, signal);
-    },
-    [refresh],
-    { abortable },
-  );
-  const models = data ?? [];
+      const cached = await cachedModels(config.provider);
+      if (job.signal.aborted) return;
+      setModels(cached);
+      const list = await (
+        refresh || !cached.length ? fetchModels : refreshIfStale
+      )(config.provider, config.key, job.signal);
+      if (list && !job.signal.aborted) setModels(list);
+    }
+    void load()
+      .catch(() => {
+        if (!job.signal.aborted) setError(true);
+      })
+      .finally(() => {
+        if (!job.signal.aborted) setLoading(false);
+      });
+    return () => job.abort();
+  }, [refresh, config.provider, config.key, vision]);
   const configured =
     vision && config.provider === "deepseek"
       ? DEEPSEEK_VISION_MODEL
@@ -285,6 +302,7 @@ function Catalog({
         : config.model.trim();
   return (
     <ModelPicker
+      target={target}
       models={models}
       provider={config.provider}
       initialModel={configured || undefined}

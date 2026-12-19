@@ -57,9 +57,13 @@ test("independent expressions survive SQLite and delta round trips", async () =>
     assert.equal(w.senses[0].source?.kind, "ai");
     assert.equal(w.senses[0].source?.model, "test-model");
     const before = structuredClone(lib);
-    const expression = expressionEntry(collocation, w.senses[0].source!);
+    const expression = expressionEntry(
+      { ...collocation, sourceHeadword: "proche" },
+      w.senses[0].source!,
+    );
     lib.words.push(expression);
     assert.equal(expression.relatedHeadword, "ami");
+    assert.equal(expression.sourceHeadword, "proche");
     assert.equal(expression.senses[0].pos, "expr.");
     assert.equal(expression.examples[0].senseId, expression.senses[0].id);
     assert.notEqual(expression.senses[0].id, w.senses[0].id);
@@ -639,3 +643,83 @@ test("study caps saved expressions at five, excludes archived entries and respec
       [],
     );
   }));
+
+test("two distinct editable expression links resolve independently and protect both endpoints", () =>
+  fixture(async (db) => {
+    const draft = expressionEntry(
+      { ...collocation, sourceHeadword: "rencontrer" },
+      source,
+    );
+    assert.equal(
+      expressionEntry({ ...collocation, sourceHeadword: "AMI" }, source)
+        .sourceHeadword,
+      undefined,
+    );
+    await db.mutate((lib) => {
+      lib.words.push(draft);
+      for (const spelling of ["ami", "rencontrer"])
+        saveAI(lib, { spelling, task: "senses", items: [sense], targets: [] });
+    });
+    const { words, libraryId } = await db.load(false);
+    assert.deepEqual(
+      (await studyLinks(db, draft, libraryId)).map((w) => w.word),
+      ["ami", "rencontrer"],
+    );
+    for (const w of words.slice(1)) {
+      assert.deepEqual(
+        (await studyLinks(db, w, libraryId)).map((row) => row.id),
+        [draft.id],
+      );
+      await assert.rejects(changeEntryType(db, w, libraryId), /linked/);
+    }
+    assert.equal(
+      (await db.loadExpressionPage("rencontrer", 0)).rows[0].id,
+      draft.id,
+    );
+    await assert.rejects(
+      setRelatedHeadword(db, draft, libraryId, "ami", "Ami"),
+      /distinct/,
+    );
+    await setRelatedHeadword(db, draft, libraryId, "", "rencontrer");
+    const changed = (await db.loadWordContent(draft.id)).words[0];
+    assert.equal(changed.relatedHeadword, undefined);
+    await assert.rejects(changeEntryType(db, changed, libraryId), /linked/);
+    await setRelatedHeadword(db, changed, libraryId, "", "inconnu");
+    await assert.rejects(
+      setRelatedHeadword(db, changed, libraryId, "", ""),
+      /changed/,
+    );
+    assert.deepEqual(await studyLinks(db, words[2], libraryId), []);
+    await changeEntryType(db, words[2], libraryId);
+  }));
+test("unknown AI pronunciation is optional and preserves known pronunciation on replacement", () => {
+  const lib = emptyLibrary();
+  saveAI(lib, { spelling: "ami", task: "senses", items: [sense], targets: [] });
+  const w = lib.words[0];
+  const items = parseCandidates(
+    JSON.stringify({ items: [{ ...sense, ipa: "" }] }),
+    "senses",
+  );
+  saveAI(lib, {
+    spelling: "ami",
+    word: w,
+    task: "senses",
+    items,
+    targets: [w.senses[0].id],
+  });
+  assert.equal(lib.words[0].senses[0].ipa, sense.ipa);
+  saveAI(lib, { spelling: "copain", task: "senses", items, targets: [] });
+  assert.equal(lib.words[1].senses[0].ipa, "");
+  assert.equal(
+    parseCandidates(
+      JSON.stringify({
+        items: [
+          { ...sense, ipa: undefined, headword: "amitié", text: "related" },
+        ],
+      }),
+      "family",
+    )[0].ipa,
+    "",
+  );
+  validateLibrary(lib);
+});

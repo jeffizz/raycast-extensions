@@ -197,7 +197,7 @@ test("topic and excerpt drafts retain the same example notes as image drafts", (
     assert.deepEqual(parsed.document, image.document);
     assert.deepEqual(parsed.document?.blocks[0].examples?.[0], example);
   }
-  assert.throws(() => parseCandidates('{"items":[]}', "topic-grammar"));
+  assert.deepEqual(parseCandidates('{"items":[]}', "topic-grammar"), []);
   assert.throws(() =>
     parseCandidates(JSON.stringify({ items: [item, item] }), "topic-grammar"),
   );
@@ -250,7 +250,7 @@ test("library grammar sends only the screened topic and requires one draft", () 
     "a\0b",
   ])
     assert.throws(() => libraryGrammarPayload(input));
-  assert.throws(() => parseCandidates('{"items":[]}', "library-grammar"));
+  assert.deepEqual(parseCandidates('{"items":[]}', "library-grammar"), []);
   assert.match(instruction("library-grammar"), /topic alone/);
 });
 

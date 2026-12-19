@@ -1,6 +1,11 @@
 import { LocalStorage } from "@raycast/api";
 import { Provider } from "./core";
-import { ModelOption, parseModels } from "./model-catalog";
+import {
+  ModelOption,
+  parseModels,
+  markNew,
+  modelAssessment,
+} from "./model-catalog";
 export {
   recommendations,
   parseModels,
@@ -67,6 +72,39 @@ export async function fetchModels(
       throw Error("Too many model pages. Enter a model ID manually.");
   }
   const models = [...new Map(result.map((m) => [m.id, m])).values()];
-  await LocalStorage.setItem(modelCacheKey(provider), JSON.stringify(models));
-  return models;
+  if (!models.length) throw Error("No usable model list returned.");
+  const previous = await cachedModels(provider);
+  signal.throwIfAborted();
+  const marked = markNew(models, previous);
+  await LocalStorage.setItem(modelCacheKey(provider), JSON.stringify(marked));
+  await LocalStorage.setItem(modelCacheKey(provider) + "-date", Date.now());
+  return marked;
+}
+
+export async function cachedModels(provider: Provider): Promise<ModelOption[]> {
+  const raw = await LocalStorage.getItem<string>(modelCacheKey(provider));
+  try {
+    const list = JSON.parse(raw ?? "[]");
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+export async function refreshIfStale(
+  provider: Provider,
+  key: string,
+  signal: AbortSignal,
+) {
+  const at = await LocalStorage.getItem<number>(
+    modelCacheKey(provider) + "-date",
+  );
+  if (at && Date.now() - at < 7 * 86400000) return;
+  signal.throwIfAborted();
+  return fetchModels(provider, key, signal);
+}
+export function newSuggestions(list: ModelOption[]) {
+  return list.filter((m) => {
+    const r = modelAssessment(m);
+    return r.fresh && r.recommended;
+  });
 }

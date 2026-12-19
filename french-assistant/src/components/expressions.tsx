@@ -31,14 +31,20 @@ function HeadwordForm({ word, libraryId, refresh }: EditProps) {
   const { pop } = useNavigation();
   return (
     <Form
-      navigationTitle="Edit Related Headword"
+      navigationTitle="Edit Related Headwords"
       actions={
         <ActionPanel>
           <Action.SubmitForm
-            title="Save Related Headword"
-            onSubmit={async ({ head }: { head: string }) => {
+            title="Save Related Headwords"
+            onSubmit={async ({
+              head,
+              origin,
+            }: {
+              head: string;
+              origin: string;
+            }) => {
               try {
-                await setRelatedHeadword(store, word, libraryId, head);
+                await setRelatedHeadword(store, word, libraryId, head, origin);
                 void autoBackup();
                 await refresh();
                 pop();
@@ -57,14 +63,20 @@ function HeadwordForm({ word, libraryId, refresh }: EditProps) {
         defaultValue={word.relatedHeadword ?? ""}
         placeholder="e.g. décision"
       />
-      <Form.Description text="Enter one dictionary headword, even if it is not yet in your library. Leave blank to remove the link." />
+      <Form.TextField
+        id="origin"
+        title="Source Headword"
+        defaultValue={word.sourceHeadword ?? ""}
+        placeholder="e.g. prendre"
+      />
+      <Form.Description text="Use distinct dictionary headwords, even if they are not yet in your library. Leave either field blank to remove that link." />
     </Form>
   );
 }
 export function HeadwordAction(props: EditProps) {
   return props.word.entryType === "expression" ? (
     <Action.Push
-      title="Edit Related Headword"
+      title="Edit Related Headwords"
       target={<HeadwordForm {...props} />}
     />
   ) : null;
@@ -236,6 +248,7 @@ export function ExpressionOptions({
             ),
             draft.relatedHeadword &&
               "Related Headword · " + draft.relatedHeadword,
+            draft.sourceHeadword && "Source Headword · " + draft.sourceHeadword,
           ]
             .filter(Boolean)
             .join("\n")}

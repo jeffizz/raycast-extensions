@@ -19,7 +19,12 @@ import { report } from "../runtime";
 import { CodexSettings } from "./codex-settings";
 import { ModelPicker } from "./model-picker";
 import { useEffect, useRef, useState } from "react";
-import { fetchModels, ModelOption, modelCacheKey } from "./models";
+import {
+  fetchModels,
+  ModelOption,
+  cachedModels,
+  refreshIfStale,
+} from "./models";
 export function AISettings() {
   const { push, pop } = useNavigation();
   const { data, isLoading, revalidate } = usePromise(async () => ({
@@ -149,17 +154,25 @@ function SettingsForm({
   const makeDefault = useRef(false);
   const modelRequest = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
-    let active = true;
-    void LocalStorage.getItem<string>(modelCacheKey(provider))
-      .then((raw) => {
-        if (active && raw) setModels(JSON.parse(raw));
+    const job = new AbortController();
+    void cachedModels(provider)
+      .then(async (cached) => {
+        if (job.signal.aborted) return;
+        setModels(cached);
+        if (!initial?.key) return;
+        const fresh = await refreshIfStale(
+          provider,
+          initial.key,
+          job.signal,
+        ).catch(() => undefined);
+        if (fresh && !job.signal.aborted) setModels(fresh);
       })
       .catch(report);
     return () => {
-      active = false;
+      job.abort();
       modelRequest.current?.abort();
     };
-  }, [provider]);
+  }, [provider, initial?.key]);
   const { itemProps, handleSubmit, values, setValue } = useForm<{
     model: string;
     key: string;
@@ -341,7 +354,7 @@ function SettingsForm({
       }
     >
       <Form.Description text="One key and model per provider. Save a connection independently or explicitly set it as the global default. Keys remain in Raycast encrypted LocalStorage, outside library backups. Saving a key without a model fetches the model catalog; selecting a model here never changes task overrides. OpenRouter may send content to downstream providers." />
-      <Form.Description text="Save the key to fetch the catalog, then choose a model. Refresh Models only retrieves the catalog; suggestions and compatibility labels use local rules, without AI analysis or generation tokens. Choose Model opens the cached catalog. Suggestions are not compatibility tests. Model choice never changes automatically." />
+      <Form.Description text="Save the key to fetch the catalog, then choose a model. Refresh Models only retrieves the catalog; suggestions and compatibility labels use local rules, without AI analysis or generation tokens. Choose Model shows a shortlist. Search the full catalog by ID. Lists older than seven days refresh in the background. Suggestions are not compatibility tests. Model choice never changes automatically." />
       <Form.PasswordField title="API Key" {...itemProps.key} />
       <Form.Description
         title="Learning Model"

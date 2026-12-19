@@ -1,4 +1,5 @@
-import { AIModels } from "./ai/model-actions";
+import { CacheStatistics } from "./ai/cache-statistics";
+import { AIModels, SelectionGuide } from "./ai/model-actions";
 import { aiTitle, useProvider, refreshModels } from "./ai/use-provider";
 import { clearPronunciationCache } from "./tts/clear-cache";
 import {
@@ -459,6 +460,30 @@ export default function Dashboard() {
           actions={
             <ActionPanel>
               <Action.Push title="Open AI Models" target={<AIModels />} />
+            </ActionPanel>
+          }
+        />
+        <List.Item
+          title="Model Selection Guide"
+          icon={Icon.Book}
+          actions={
+            <ActionPanel>
+              <Action.Push
+                title="View Model Selection Guide"
+                target={<SelectionGuide />}
+              />
+            </ActionPanel>
+          }
+        />
+        <List.Item
+          title="AI Generation Cache"
+          icon={Icon.HardDrive}
+          actions={
+            <ActionPanel>
+              <Action.Push
+                title="View Generation Cache"
+                target={<CacheStatistics />}
+              />
             </ActionPanel>
           }
         />

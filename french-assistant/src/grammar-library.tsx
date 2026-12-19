@@ -1138,6 +1138,14 @@ function GrammarDraftForm({
                   )
                 ).items[0]?.grammarDraft;
                 controller.signal.throwIfAborted();
+                if (!draft && !section) {
+                  await showToast({
+                    style: Toast.Style.Success,
+                    title: "No reliable grammar point found",
+                    message: "Try a more specific topic.",
+                  });
+                  return;
+                }
                 if (!draft?.document)
                   throw Error(
                     "The model did not return a structured grammar draft.",
@@ -1910,6 +1918,14 @@ export function GenerateReadingGrammar({
         subject,
       );
       job.signal.throwIfAborted();
+      if (subject && !items.length) {
+        await showToast({
+          style: Toast.Style.Success,
+          title: "No reliable grammar point found",
+          message: "Try a more specific topic.",
+        });
+        return;
+      }
       const next = mergeReadingDrafts(drafts ?? [], items, !!subject);
       await persist(next);
       if (subject)

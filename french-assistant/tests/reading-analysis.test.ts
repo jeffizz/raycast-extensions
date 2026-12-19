@@ -1262,3 +1262,27 @@ test("save and restore retain older analyses and scan every pending backup page"
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("reading covers tense and pronoun slots, accepts missing IPA and bounded detailed fragments", () => {
+  const prompt = instruction("reading");
+  for (const text of [
+    "lui → à qn",
+    "en → de qch",
+    "tense and mood",
+    "source order",
+    "Skip obvious",
+    "different plausible filler",
+  ])
+    assert.ok(prompt.includes(text));
+  const run = (count: number) =>
+    parseCandidates(
+      JSON.stringify({
+        ...analysis,
+        vocabulary: [{ ...candidate, ipa: "" }],
+        grammar: Array(count).fill(analysis.grammar[0]),
+      }),
+      "reading",
+    );
+  assert.equal(run(24)[0].reading?.vocabulary[0].ipa, "");
+  assert.throws(() => run(25));
+});

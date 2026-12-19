@@ -1,3 +1,4 @@
+import { taskScopes, type Target } from "./model-scopes";
 import { environment } from "@raycast/api";
 import { chmod, mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -30,6 +31,9 @@ function init() {
     await sqlite(
       path,
       `BEGIN IMMEDIATE;
+      CREATE TABLE IF NOT EXISTS successful_models(
+        day INTEGER, scope TEXT, provider TEXT, model TEXT, calls INTEGER, last_used INTEGER,
+        PRIMARY KEY(day,scope,provider,model));
       CREATE TABLE IF NOT EXISTS usage_period(id INTEGER PRIMARY KEY CHECK(id=1), started_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS usage_totals(
         category TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
@@ -72,6 +76,7 @@ export async function resetUsage() {
     path,
     `BEGIN IMMEDIATE;
     DELETE FROM usage_totals;
+    DELETE FROM successful_models;
     UPDATE usage_period SET started_at=${sql(new Date().toISOString())} WHERE id=1;
     COMMIT;`,
   );
@@ -112,5 +117,40 @@ export async function recordUsage(
   ) ON CONFLICT(category,provider,model) DO UPDATE SET
     input=input+excluded.input, output=output+excluded.output,
     unknown=unknown+excluded.unknown, calls=calls+1;`,
+  );
+}
+
+export async function rememberSuccess(
+  task: Task,
+  provider: string,
+  model: string,
+) {
+  if (task === "catalog") return;
+  await init();
+  const now = Date.now(),
+    day = Math.floor(now / 86400000);
+  await sqlite(
+    path,
+    `BEGIN IMMEDIATE;
+ DELETE FROM successful_models WHERE day<=${day - 30};
+ INSERT INTO successful_models VALUES(${day},${sql(taskScopes[task])},${sql(provider)},${sql(model)},1,${now})
+ ON CONFLICT(day,scope,provider,model) DO UPDATE SET calls=calls+1,last_used=excluded.last_used;
+ COMMIT;`,
+  );
+}
+export async function recentModels(
+  target: Target,
+  provider: string,
+): Promise<string[]> {
+  await init();
+  const raw = await sqlite(
+    path,
+    `SELECT model FROM successful_models WHERE provider=${sql(provider)} AND day>${Math.floor(Date.now() / 86400000) - 30}
+ ${target === "global" ? "" : "AND scope=" + sql(target)} GROUP BY model ORDER BY sum(calls) DESC,max(last_used) DESC LIMIT 12`,
+    true,
+    "json",
+  );
+  return (JSON.parse(raw || "[]") as { model: string }[]).map(
+    (row) => row.model,
   );
 }

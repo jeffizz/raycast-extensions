@@ -2,6 +2,8 @@ import { ModelAction } from "./model-actions";
 import { getTaskConfig } from "./model-preferences";
 import { HeadwordAction } from "../components/expressions";
 import {
+  expressionHeads,
+  spellingKey,
   studyLinks,
   supplementExpressions,
   type ExpressionDraft,
@@ -256,12 +258,21 @@ export function StudyWord({
             .filter(Boolean)
             .join(" · "),
         );
-      if (linked.length)
+      if (word.entryType === "expression" && expressionHeads(word).length) {
+        result.collocations = expressionHeads(word)
+          .map((head) => {
+            const match = linked.find(
+              (w) => spellingKey(w.word) === spellingKey(head),
+            );
+            return match
+              ? line(match.word, match.zh, match.en)
+              : "- " + md(head);
+          })
+          .join("\n");
+      } else if (linked.length)
         result.collocations = linked
           .map((w) => line(w.word, w.zh, w.en))
           .join("\n");
-      else if (word.relatedHeadword)
-        result.collocations = md(word.relatedHeadword);
       if (signal.aborted) return result;
       setFetched(result);
       const cacheOnly = !allowInitialGeneration.current;
@@ -507,7 +518,7 @@ export function StudyWord({
                     fetched[task]
                       ? "### " +
                         (word.entryType === "expression"
-                          ? "Related Headword"
+                          ? "Related Headwords"
                           : noteLabels[task]) +
                         "\n\n" +
                         fetched[task]

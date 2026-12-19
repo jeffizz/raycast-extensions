@@ -15,6 +15,7 @@ export type ExpressionDraft = {
   meaning: string;
   en?: string;
   headword?: string;
+  sourceHeadword?: string;
   usage?: string;
   french?: string;
   translation?: string;
@@ -55,6 +56,21 @@ export function expressionsOverlap(a: string, b: string) {
   return patternForms(b).some((form) => forms.includes(form));
 }
 
+export function expressionHeads(word: Word) {
+  return [
+    ...new Set(
+      [word.relatedHeadword, word.sourceHeadword].filter(
+        (h): h is string => !!h,
+      ),
+    ),
+  ];
+}
+export function sourceLink(core: string | undefined, origin: string) {
+  const head = canonical(origin);
+  return validHeadword(head) && spellingKey(head) !== spellingKey(core ?? "")
+    ? head
+    : undefined;
+}
 export function expressionEntry(item: ExpressionDraft, source: ContentSource) {
   const pattern = canonical(item.pattern);
   if (!pattern || pattern.length > 160 || !item.meaning.trim())
@@ -75,6 +91,8 @@ export function expressionEntry(item: ExpressionDraft, source: ContentSource) {
   word.notes = item.usage?.trim() ?? "";
   const head = canonical(item.headword ?? "");
   if (head && validHeadword(head)) word.relatedHeadword = head;
+  const origin = sourceLink(word.relatedHeadword, item.sourceHeadword ?? "");
+  if (origin) word.sourceHeadword = origin;
   if (item.french?.trim() && item.translation?.trim())
     word.examples.push({
       id: uid(),
@@ -137,24 +155,35 @@ export async function studyLinks(
   includeArchived = false,
 ) {
   const reverse = word.entryType !== "expression";
-  const head = reverse ? word.word : word.relatedHeadword;
-  if (!head) return [];
+  const heads = reverse ? [word.word] : expressionHeads(word);
+  if (!heads.length) return [];
   await store.init();
-  const category = reverse ? "IS" : "IS NOT";
+  // Resolve ambiguity per spelling. A missing or ambiguous link must not hide the other.
+  const lookups = heads.map((head, i) => {
+    const target = sql(glob(head));
+    const match = reverse
+      ? "((w.data ->> '$.relatedHeadword') GLOB " +
+        target +
+        " OR (w.data ->> '$.sourceHeadword') GLOB " +
+        target +
+        ")"
+      : "w.word GLOB " + target;
+    return `SELECT * FROM (SELECT ${summary}, ${i} AS slot FROM words w
+ WHERE ${includeArchived ? "1" : "w.archived=0"} AND w.data ->> '$.entryType' ${reverse ? "IS" : "IS NOT"} 'expression'
+ AND ${match} AND EXISTS(SELECT 1 FROM meta WHERE key='header' AND value ->> '$.libraryId'=${sql(libraryId)})
+ ORDER BY w.updated_at DESC,w.id LIMIT ${reverse ? 5 : 2})`;
+  });
   const rows = JSON.parse(
-    (await sqlite(
-      store.path,
-      `SELECT ${summary} FROM words w
- WHERE ${includeArchived ? "1" : "w.archived=0"} AND w.data ->> '$.entryType' ${category} 'expression'
- AND (${reverse ? "w.data ->> '$.relatedHeadword'" : "w.word"}) GLOB ${sql(glob(head))}
- AND EXISTS(SELECT 1 FROM meta WHERE key='header' AND value ->> '$.libraryId'=${sql(libraryId)})
- ORDER BY w.updated_at DESC,w.id LIMIT ${reverse ? 5 : 2}`,
-      true,
-      "json",
-      { signal, maxBytes: 200000 },
-    )) || "[]",
-  ) as Summary[];
-  return reverse || rows.length === 1 ? rows : [];
+    (await sqlite(store.path, lookups.join(" UNION ALL "), true, "json", {
+      signal,
+      maxBytes: 200000,
+    })) || "[]",
+  ) as (Summary & { slot: number })[];
+  if (reverse) return rows;
+  return heads.flatMap((_, i) => {
+    const hits = rows.filter((r) => r.slot === i);
+    return hits.length === 1 ? hits : [];
+  });
 }
 
 export async function setRelatedHeadword(
@@ -162,8 +191,12 @@ export async function setRelatedHeadword(
   word: Word,
   libraryId: string,
   head: string,
+  origin = word.sourceHeadword ?? "",
 ) {
   const value = canonical(head);
+  const other = canonical(origin);
+  if (other && !sourceLink(value, other))
+    throw Error("Enter a distinct source headword or leave it blank.");
   if (value && !validHeadword(value))
     throw Error("Enter a French dictionary headword or leave it blank.");
   await store.updateWord(
@@ -172,11 +205,14 @@ export async function setRelatedHeadword(
       if (
         current.entryType !== "expression" ||
         current.relatedHeadword !== word.relatedHeadword ||
+        current.sourceHeadword !== word.sourceHeadword ||
         current.word !== word.word
       )
         throw Error("Expression changed. Reopen the editor.");
       if (value) current.relatedHeadword = value;
       else delete current.relatedHeadword;
+      if (other) current.sourceHeadword = other;
+      else delete current.sourceHeadword;
     },
     libraryId,
   );
@@ -192,11 +228,12 @@ export async function changeEntryType(
   const expression = word.entryType === "expression";
   if (
     word.relatedHeadword ||
+    word.sourceHeadword ||
     (!expression &&
       (await studyLinks(store, word, libraryId, undefined, true)).length)
   )
     throw Error(
-      "This entry is linked. Clear the related headword on its expressions before converting.",
+      "This entry is linked. Clear both headword fields on its expressions before converting.",
     );
   await store.updateWord(
     word.id,
@@ -204,7 +241,8 @@ export async function changeEntryType(
       if (
         current.word !== word.word ||
         current.entryType !== word.entryType ||
-        current.relatedHeadword
+        current.relatedHeadword ||
+        current.sourceHeadword
       )
         throw Error("Entry changed. Refresh and retry.");
       if (expression) delete current.entryType;

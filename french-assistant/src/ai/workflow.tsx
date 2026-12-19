@@ -9,6 +9,7 @@ import {
 } from "./use-provider";
 import { ExpressionOptions } from "../components/expressions";
 import {
+  sourceLink,
   expressionEntry,
   expressionMatches,
   type ExpressionDraft,
@@ -629,7 +630,10 @@ function CandidateReview({
   const [currentResult, setCurrentResult] = useState(result);
   const reviewItems = (candidates: Candidate[]) =>
     task === "collocations" && word
-      ? candidates.map((c) => ({ ...c, headword: word.word }))
+      ? candidates.map((c) => ({
+          ...c,
+          sourceHeadword: sourceLink(c.headword, word.word),
+        }))
       : candidates;
   const [items, setItems] = useState(() => reviewItems(result.items));
   const [selected, setSelected] = useState<number[]>([]);
@@ -1040,9 +1044,16 @@ function CandidateReview({
                       ? sensePreview(c.headword || spelling, c)
                       : Object.entries(c)
                           .filter(
-                            ([key]) => !["match", "existingRef"].includes(key),
+                            ([key, v]) =>
+                              !!v && !["match", "existingRef"].includes(key),
                           )
-                          .map(([, v]) => v)
+                          .map(([key, v]) =>
+                            key === "sourceHeadword"
+                              ? "Source Headword · " + v
+                              : key === "headword"
+                                ? "Related Headword · " + v
+                                : v,
+                          )
                           .join("\n\n")) +
                     (matchFor(c)
                       ? "\n\n## Existing Match\n\n" +
@@ -1109,7 +1120,9 @@ function CandidateReview({
                           task={task}
                           onSave={(item) => {
                             setItems((old) =>
-                              old.map((v, n) => (n === i ? item : v)),
+                              old.map((v, n) =>
+                                n === i ? reviewItems([item])[0] : v,
+                              ),
                             );
                             setSelected((s) => s.filter((n) => n !== i));
                             setTargets((t) => ({ ...t, [i]: "" }));
@@ -1191,7 +1204,7 @@ function existingContentPreview(
 }
 
 function sensePreview(spelling: string, sense: Candidate) {
-  return `# ${md(spelling)}\n\n/${md((sense.ipa ?? "").replaceAll("/", ""))}/\n\n(${md(sense.pos ?? "")})\n\n${md(sense.zh ?? "")}\n\n${md(sense.en ?? "")}`;
+  return `# ${md(spelling)}${sense.ipa ? "\n\n/" + md(sense.ipa.replaceAll("/", "")) + "/" : ""}\n\n(${md(sense.pos ?? "")})\n\n${md(sense.zh ?? "")}\n\n${md(sense.en ?? "")}`;
 }
 function EditCandidate({
   item,
@@ -1224,7 +1237,9 @@ function EditCandidate({
       }
     >
       {Object.keys(item)
-        .filter((key) => !["match", "existingRef"].includes(key))
+        .filter(
+          (key) => !["match", "existingRef", "sourceHeadword"].includes(key),
+        )
         .map((key) => (
           <Form.TextArea key={key} title={key} {...itemProps[key]} />
         ))}

@@ -165,7 +165,7 @@ export function saveAI(
         word!.senses[index] = {
           ...word!.senses[index],
           pos: item.pos!,
-          ipa: item.ipa!,
+          ipa: item.ipa || word!.senses[index].ipa,
           zh: item.zh!,
           en: item.en!,
           source,

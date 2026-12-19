@@ -11,7 +11,7 @@ test("model selection is a compact full-width list with official pricing access"
   assert.ok(source.includes('title="Open Official Pricing"'));
   assert.ok(!source.includes("subtitle="));
   assert.ok(source.includes("accessories="));
-  assert.ok(source.includes('"Suggested"'));
+  assert.ok(source.includes('[assessment.tier, "Suggested"]'));
   assert.ok(source.includes("modelAssessment"));
   assert.ok(!source.includes("generate("));
   assert.ok(!source.includes("autoAnalyze"));

@@ -25,7 +25,7 @@ export const scopes = {
     "Text Translation",
     "Reading",
     "collection-text-model",
-    "Add, append or replace pasted text and retranslate a sentence.",
+    "Add, append or replace pasted text.",
   ],
   ocr: [
     "Text OCR",

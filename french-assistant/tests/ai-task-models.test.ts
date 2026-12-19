@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildSync } from "esbuild";
@@ -15,7 +18,7 @@ import type { AIConfig } from "../src/ai/client";
 const bundled = buildSync({
   stdin: {
     contents:
-      'export * from "./src/ai/model-preferences"; export {getConfig,getAPIConfig,getCodexConfig} from "./src/ai/client";',
+      'export * from "./src/ai/usage"; export * from "./src/ai/models"; export * from "./src/ai/model-preferences"; export {getConfig,getAPIConfig,getCodexConfig} from "./src/ai/client";',
     resolveDir: process.cwd(),
   },
   bundle: true,
@@ -24,7 +27,7 @@ const bundled = buildSync({
   format: "cjs",
   external: ["@raycast/api"],
 }).outputFiles[0].text;
-function setup() {
+function setup(supportPath = "/unused") {
   const values = new Map<string, string>();
   const LocalStorage = {
     getItem: async (key: string) => values.get(key),
@@ -39,13 +42,15 @@ function setup() {
   const mod = { exports: {} };
   new Function("module", "require", bundled)(mod, (id: string) =>
     id === "@raycast/api"
-      ? { LocalStorage, environment: { supportPath: "/unused" } }
+      ? { LocalStorage, environment: { supportPath } }
       : load(id),
   );
   return {
     values,
     ...(mod.exports as typeof import("../src/ai/model-preferences") &
-      typeof import("../src/ai/client")),
+      typeof import("../src/ai/client") &
+      typeof import("../src/ai/usage") &
+      typeof import("../src/ai/models")),
   };
 }
 const api: AIConfig = {
@@ -205,4 +210,38 @@ test("a missing provider key keeps the pinned choice visible and manual switchin
   assert.equal(pickerConnections(configs, "gemini")[0], "gemini");
   assert.equal(pickerConnections(configs, "codex")[0], "codex");
   await assert.rejects(m.getTaskConfig("reading"), /unavailable/);
+});
+
+test("per-task successful model counts exclude failed usage and reset locally", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "model-recent-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const m = setup(root);
+  for (const name of ["a", "b", "a"])
+    await m.rememberSuccess("senses", "gemini", name);
+  await m.rememberSuccess("reading", "gemini", "c");
+  await m.recordUsage("gemini", "failed", {}, "senses");
+  assert.deepEqual(await m.recentModels("vocabulary", "gemini"), ["a", "b"]);
+  assert.deepEqual(await m.recentModels("reading", "gemini"), ["c"]);
+  assert.deepEqual(await m.recentModels("reading", "openai"), []);
+  await m.resetUsage();
+  assert.deepEqual(await m.recentModels("vocabulary", "gemini"), []);
+});
+test("catalog refresh uses saved data for a week and retains it after failure", async (t) => {
+  const m = setup();
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return calls === 1
+      ? Response.json({ data: [{ id: "gpt-4.1-mini" }] })
+      : new Response(null, { status: 503 });
+  });
+  const load = () =>
+    m.refreshIfStale("openai", "fixture-key", new AbortController().signal);
+  assert.equal((await load())?.length, 1);
+  assert.equal(await load(), undefined);
+  assert.equal(calls, 1);
+  m.values.delete(m.modelCacheKey("openai") + "-date");
+  await assert.rejects(load());
+  assert.equal((await m.cachedModels("openai"))[0].id, "gpt-4.1-mini");
+  assert.ok(!JSON.stringify([...m.values]).includes("fixture-key"));
 });

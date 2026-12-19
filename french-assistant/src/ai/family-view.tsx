@@ -37,9 +37,9 @@ const wordPreview = (word: Word) =>
       (s) =>
         "(" +
         md(s.pos) +
-        ") /" +
-        md(s.ipa) +
-        "/\n\n" +
+        ")" +
+        (s.ipa ? " /" + md(s.ipa) + "/" : "") +
+        "\n\n" +
         md(s.zh) +
         "\n\n" +
         md(s.en),
@@ -417,9 +417,9 @@ function FamilyPage({
                       md(c.headword!) +
                       "\n\n(" +
                       md(c.pos!) +
-                      ") /" +
-                      md(c.ipa!) +
-                      "/\n\n" +
+                      ")" +
+                      (c.ipa ? " /" + md(c.ipa) + "/" : "") +
+                      "\n\n" +
                       md(c.zh!) +
                       "\n\n" +
                       md(c.en!) +

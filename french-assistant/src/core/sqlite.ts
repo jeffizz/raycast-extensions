@@ -723,7 +723,7 @@ export class Store {
       }).join("")}*`,
     );
     const condition = search
-      ? `(w.word GLOB ${needle} OR (w.data ->> '$.relatedHeadword') GLOB ${needle}
+      ? `(w.word GLOB ${needle} OR (w.data ->> '$.relatedHeadword') GLOB ${needle} OR (w.data ->> '$.sourceHeadword') GLOB ${needle}
        OR EXISTS(SELECT 1 FROM json_each(w.data,'$.senses') s WHERE (s.value ->> '$.zh') GLOB ${needle} OR (s.value ->> '$.en') GLOB ${needle}))`
       : "1";
     const active = `w.archived=0 AND w.data ->> '$.entryType'='expression'`;
@@ -737,7 +737,7 @@ export class Store {
       `SELECT (SELECT count(*) FROM words w WHERE ${active}) AS total,
  (SELECT count(*) FROM words w WHERE ${active} AND ${condition}) AS matches,
  (SELECT json_group_array(json(row)) FROM (SELECT json_object(
- 'id',w.id,'pattern',w.word,'word',coalesce(w.data ->> '$.relatedHeadword',''),
+ 'id',w.id,'pattern',w.word,'word',coalesce(w.data ->> '$.relatedHeadword','') || CASE WHEN w.data ->> '$.relatedHeadword' IS NOT NULL AND w.data ->> '$.sourceHeadword' IS NOT NULL THEN ' · ' ELSE '' END || coalesce(w.data ->> '$.sourceHeadword',''),
  'zh',w.data ->> '$.senses[0].zh','en',w.data ->> '$.senses[0].en',
  'french',coalesce(w.data ->> '$.examples[0].french',''),'translation',coalesce(w.data ->> '$.examples[0].translation','')
  ) AS row FROM words w LEFT JOIN expression_views v ON v.word_id=w.id WHERE ${active} AND ${condition}

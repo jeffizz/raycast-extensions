@@ -1,5 +1,5 @@
-import { ModelAction, ModelMenu } from "./model-actions";
-import { getTaskConfig } from "./model-preferences";
+import { ModelMenu } from "./model-actions";
+
 import { aiTitle, useProvider } from "./use-provider";
 import {
   Action,
@@ -32,7 +32,6 @@ import {
   sentenceIndex,
   moveSentence,
   paragraphContext,
-  verifyOriginal,
   validateText,
   type CollectionSentence,
   type CollectionText,
@@ -41,7 +40,6 @@ import {
 import { ImportText } from "./collection-text-import";
 import { previewImages } from "./reading-quick-look";
 import { inspectReadingInput } from "./reading-analysis";
-import { generate } from "./client";
 
 type Props = {
   present: boolean;
@@ -89,11 +87,9 @@ function EditSentence({
   save: (p: CollectionSentence) => void;
 }) {
   const { pop } = useNavigation();
-  const aiProvider = useProvider("translation");
+
   const [original, setOriginal] = useState(sentence.original),
     [translation, setTranslation] = useState(sentence.translation);
-  const job = useRef<AbortController | null>(null);
-  useEffect(() => () => job.current?.abort(), []);
   return (
     <Form
       navigationTitle="Edit Sentence"
@@ -114,47 +110,6 @@ function EditSentence({
               pop();
             }}
           />
-          <Action
-            title={aiTitle("Retranslate Sentence", aiProvider)}
-            onAction={async () => {
-              if (job.current) return;
-              const c = new AbortController();
-              job.current = c;
-              try {
-                const config = await getTaskConfig("collection-text");
-                if (
-                  !(await confirmAlert({
-                    title: "Retranslate Sentence?",
-                    message:
-                      "Send this sentence to " +
-                      (config.connection === "codex"
-                        ? "Codex CLI"
-                        : config.provider) +
-                      " (" +
-                      config.model +
-                      ")?",
-                  }))
-                )
-                  return;
-                const result = await generate(
-                  config,
-                  "collection-text",
-                  JSON.stringify({ text: original }),
-                  c.signal,
-                );
-                const doc = result.items[0]?.collectionText;
-                if (doc) {
-                  verifyOriginal(original, doc);
-                  setTranslation(renderText(doc).translation);
-                }
-              } catch (e) {
-                if (!c.signal.aborted) await report(e);
-              } finally {
-                job.current = null;
-              }
-            }}
-          />
-          <ModelAction scope="translation" named />
         </ActionPanel>
       }
     >

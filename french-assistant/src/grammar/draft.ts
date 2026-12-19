@@ -13,7 +13,7 @@ import { generateCodex } from "../ai/codex-cli";
 export type { GrammarDraft } from "./draft-model";
 import { providers } from "../ai/core";
 import { parseImageDraftResponse } from "./image-response";
-import { recordUsage } from "../ai/usage";
+import { recordUsage, rememberSuccess } from "../ai/usage";
 import { AIRequestError, providerErrorDetail } from "../ai/provider-error";
 import { deepSeekImagePayload } from "./deepseek-image";
 import {
@@ -163,6 +163,9 @@ export async function draftFromImage(
       exchange.usage = usage;
       const draft = generated.items[0]?.grammarDraft;
       if (!draft) throw Error("Codex did not return a usable grammar draft.");
+      await rememberSuccess("image-grammar", "codex-cli", config.model).catch(
+        () => {},
+      );
       return draft;
     } finally {
       await recordUsage(
@@ -281,7 +284,16 @@ export async function draftFromImage(
       );
     }
     usage = gemini ? data.usageMetadata : data.usage;
-    return parseImageDraftResponse(data, config.provider, total, rawResponse);
+    const draft = parseImageDraftResponse(
+      data,
+      config.provider,
+      total,
+      rawResponse,
+    );
+    await rememberSuccess("image-grammar", config.provider, config.model).catch(
+      () => {},
+    );
+    return draft;
   } finally {
     await recordUsage(
       config.provider,

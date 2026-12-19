@@ -69,7 +69,7 @@ export function wordDetails(
   language: LanguageMode = "zh-first",
 ) {
   const phrases = mnemonicPhrases(w);
-  return `${phrases.length ? `*${phrases.map(md).join(" · ")}*\n\n` : ""}${w.senses.map((s) => senseMarkdown(w.entryType === "expression" ? { ...s, pos: EXPRESSION_POS } : s, language, showIPA)).join("\n\n---\n\n")}${w.relatedHeadword ? `\n\n**Related Headword** · ${md(w.relatedHeadword)}` : ""}${w.mnemonic ? `\n\n## Mnemonic\n\n${w.mnemonic}` : ""}${w.notes ? `\n\n## Notes\n\n${w.notes}` : ""}${w.examples.length ? `\n\n## Examples\n\n${w.examples.map((e) => `* ${md(e.french)}${e.translation ? `\n  ${md(e.translation)}` : ""}`).join("\n\n")}` : ""}`;
+  return `${phrases.length ? `*${phrases.map(md).join(" · ")}*\n\n` : ""}${w.senses.map((s) => senseMarkdown(w.entryType === "expression" ? { ...s, pos: EXPRESSION_POS } : s, language, showIPA)).join("\n\n---\n\n")}${w.relatedHeadword ? `\n\n**Related Headword** · ${md(w.relatedHeadword)}` : ""}${w.sourceHeadword ? `\n\n**Source Headword** · ${md(w.sourceHeadword)}` : ""}${w.mnemonic ? `\n\n## Mnemonic\n\n${w.mnemonic}` : ""}${w.notes ? `\n\n## Notes\n\n${w.notes}` : ""}${w.examples.length ? `\n\n## Examples\n\n${w.examples.map((e) => `* ${md(e.french)}${e.translation ? `\n  ${md(e.translation)}` : ""}`).join("\n\n")}` : ""}`;
 }
 export function detailMarkdown(
   w: Word,

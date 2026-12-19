@@ -335,9 +335,9 @@ function ReadingSave({
     >
       <Form.Description
         title="Candidate"
-        text={[v.headword, v.pos, formatReadingIPA(v.ipa), v.zh, v.en].join(
-          " · ",
-        )}
+        text={[v.headword, v.pos, formatReadingIPA(v.ipa), v.zh, v.en]
+          .filter(Boolean)
+          .join(" · ")}
       />
       {invalid && (
         <Form.Description text="The destination could not be loaded or has changed. Go back and refresh the local matches." />
@@ -416,7 +416,9 @@ export function readingVocabularyDetail(item: ReadingWord) {
   return [
     readingDescription(
       item.headword,
-      [item.pos, formatReadingIPA(item.ipa), item.zh, item.en].join(" · "),
+      [item.pos, formatReadingIPA(item.ipa), item.zh, item.en]
+        .filter(Boolean)
+        .join(" · "),
     ),
     md(item.reason),
   ].join("\n\n");

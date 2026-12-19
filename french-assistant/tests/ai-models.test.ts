@@ -2,7 +2,13 @@ import { aiTitle } from "../src/ai/core";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { parseModels, recommendations } from "../src/ai/model-catalog";
+import {
+  parseModels,
+  recommendations,
+  markNew,
+  shortlist,
+  modelAssessment,
+} from "../src/ai/model-catalog";
 test("model discovery normalizes IDs and filters non-generation Gemini models", () => {
   assert.deepEqual(
     parseModels("gemini", {
@@ -57,4 +63,88 @@ test("action labels distinguish saved providers, Codex CLI and unselected models
   assert.equal(aiTitle("Generate", "openrouter"), "Generate (OpenRouter)");
   assert.equal(aiTitle("Generate", "deepseek"), "Generate (DeepSeek)");
   assert.equal(aiTitle("Choose Model"), "Choose Model");
+});
+
+test("shortlists use capability metadata, task, recency and deduplication", () => {
+  const m = (id: string) => ({ id, name: id });
+  assert.equal(modelAssessment(m("gemini-unknown")).recommended, false);
+  for (const id of [
+    "gpt-4o-mini-tts",
+    "openai/gpt-image-1",
+    "embedding",
+    "gpt-realtime",
+    "audio-mini",
+  ])
+    assert.ok(modelAssessment(m(id)).blocked, id);
+  const names = [
+    "gemini-helium",
+    "gemini-3.5-flash-lite",
+    "gemini-4-neon",
+    "gemini-4-neon-preview",
+    "gpt-4o-mini-2025-01-01",
+    "gpt-image-1",
+  ];
+  const options = names.map(m);
+  assert.equal(
+    shortlist(options, "choices", undefined, []).suggested[0].id,
+    names[1],
+  );
+  assert.equal(
+    shortlist(options, "grammar", undefined, []).suggested[0].id,
+    names[2],
+  );
+  const previous = options.slice(0, 2);
+  const now = 100000000;
+  const next = markNew(options, previous, now);
+  assert.equal(
+    markNew(options, [], now).some((v) => v.discovered),
+    false,
+  );
+  const result = shortlist(next, "reading", names[0], [names[1]], now);
+  assert.deepEqual(result.popular, [next[1]]);
+  assert.deepEqual(result.fresh, [next[2]]);
+  assert.deepEqual(result.suggested, []);
+  assert.equal(
+    markNew(options, next, now + 31 * 86400000).some((v) => v.discovered),
+    false,
+  );
+  const [vision, text] = parseModels("openrouter", {
+    data: [
+      {
+        id: "a",
+        architecture: {
+          input_modalities: ["text", "image"],
+          output_modalities: ["text"],
+        },
+        supported_parameters: ["response_format"],
+      },
+      {
+        id: "b",
+        architecture: {
+          input_modalities: ["text"],
+          output_modalities: ["text"],
+        },
+      },
+    ],
+  });
+  assert.ok(modelAssessment(vision, "ocr").recommended);
+  assert.ok(modelAssessment(text, "images").blocked);
+  assert.deepEqual(
+    shortlist([text, vision], "ocr", undefined, ["b"]).suggested,
+    [vision],
+  );
+});
+
+test("guide picks the best available profile and requires vision evidence", async () => {
+  const { guidePick } = await import("../src/ai/model-catalog");
+  const list = [
+    "gpt-4.1-mini",
+    "gpt-4.1",
+    "gpt-5-pro",
+    "gpt-5-pro-preview",
+  ].map((id) => ({ id, name: id }));
+  assert.equal(guidePick(list, "choices", "openai"), "gpt-4.1-mini");
+  assert.equal(guidePick(list, "grammar", "openai"), "gpt-5-pro");
+  assert.equal(guidePick(list, "reading", "openai"), "gpt-4.1");
+  assert.equal(guidePick(list.slice(2), "images", "openai"), "");
 });
